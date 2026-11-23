@@ -1,6 +1,6 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
-import { constants, existsSync } from 'node:fs';
+import { constants, existsSync, realpathSync } from 'node:fs';
 import {
   chmod,
   copyFile,
@@ -16,7 +16,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -85,14 +85,19 @@ const assertWritable = (path: string) => {
   if (refused) throw new RpcError('FORBIDDEN', refused);
 };
 
+/**
+ * Every change of a project through the file API runs alone, checks then act, so another change
+ * can't move a link into a path between its check and its write. One lock per real root, shared by
+ * every instance on it (a project closed and opened again during a long copy gets a new one). It
+ * does not cover anything outside the file API (a game, git, the user's tools): see `copyTree`.
+ */
+const CHANGES = new KeyedMutex();
+
 /** File operations of one project, jailed to its root. */
 export class ProjectFileSystem {
   readonly jail: PathJail;
-  /**
-   * Every change of the project runs alone, checks then act: another change can't move a link
-   * into a path between its check and its write.
-   */
-  private readonly _changes = new KeyedMutex();
+  /** Key of the project in {@link CHANGES}: its real root, the same for every instance on it. */
+  private readonly _changesKey: string;
   private readonly _hashes: FileHashes;
   private _ignore: { mtime: number; rules: Ignore } | undefined;
 
@@ -105,6 +110,13 @@ export class ProjectFileSystem {
   ) {
     this._hashes = hashes ?? new FileHashes({ maxBytes: MAX_READ_BYTES });
     this.jail = new PathJail(root, gitReason);
+    this._changesKey = (() => {
+      try {
+        return realpathSync(root);
+      } catch {
+        return resolve(root);
+      }
+    })();
   }
 
   /** Whether `.nfignore` hides a path (directories are tested with and without a trailing /). */
@@ -425,7 +437,7 @@ export class ProjectFileSystem {
   }
 
   private _serial<T>(task: () => Promise<T>): Promise<T> {
-    return this._changes.run(this.root, task);
+    return CHANGES.run(this._changesKey, task);
   }
 
   private async _readOne(file: ReadRequest): Promise<ReadResult> {

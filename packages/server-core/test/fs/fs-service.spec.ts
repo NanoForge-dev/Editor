@@ -556,6 +556,18 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readFileSync(join(root, 'nf_modules/pkg/index.js'), 'utf8')).toBe('original');
   });
 
+  it('runs the changes of two instances on one folder one at a time', async () => {
+    const { root, fs } = project();
+    const other = new ProjectFileSystem(root);
+    mkdirSync(join(root, 'from'));
+    for (let i = 0; i < 50; i++) writeFileSync(join(root, `from/a${i}`), 'x');
+    const done: string[] = [];
+    const copy = fs.copy('from', 'dst').then(() => done.push('copy'));
+    const write = other.write('src/new.ts', 'x').then(() => done.push('write'));
+    await Promise.all([copy, write]);
+    expect(done).toEqual(['copy', 'write']);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
