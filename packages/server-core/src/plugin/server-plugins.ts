@@ -40,6 +40,14 @@ export interface ServerPluginModule {
 
 export const pluginNamespace = (name: string) => `plugin.${name}`;
 
+/** Which copy of a plugin wins when several sources hold it (later sources shadow earlier ones). */
+const SOURCE_RANK: Record<PluginSourceKind, number> = {
+  bundled: 0,
+  installed: 1,
+  project: 2,
+  dev: 3,
+};
+
 interface ActiveServerPlugin {
   readonly plugin: LocatedPlugin;
   readonly module: ServerPluginModule;
@@ -51,8 +59,8 @@ export class ServerPluginHost implements Disposable {
   private readonly _active = new Map<string, ActiveServerPlugin>();
   /**
    * The last activation asked for, per name: a request for the same folder shares it, one for
-   * another copy runs after it. Requests apply in order, except that a project copy keeps running
-   * over a bundled or installed one asked for later, which becomes its shadowed copy.
+   * another copy runs after it. Requests apply in order, except that a running copy of a higher
+   * source (`SOURCE_RANK`) keeps running over one asked for later, which becomes its shadowed copy.
    */
   private readonly _activating = new Map<
     string,
@@ -63,7 +71,11 @@ export class ServerPluginHost implements Disposable {
    * before it and not wanted by it never starts (its project closed meanwhile).
    */
   private _project = { sync: 0, dirs: new Set<string>() };
-  /** Plugins a project's copy of the same name replaced, run again when that copy stops. */
+  /**
+   * Plugins a copy of the same name and a higher source replaced, run again when that copy stops.
+   * shortcut: one per name (a dev copy over a project copy over an installed one forgets the
+   * installed one), keep a stack if that case shows up.
+   */
   private readonly _shadowed = new Map<string, LocatedPlugin>();
 
   constructor(
@@ -111,6 +123,9 @@ export class ServerPluginHost implements Disposable {
         .filter(([name, pending]) => pending.source === 'project' || names.has(name))
         .map(([, pending]) => pending.done),
     );
+    for (const [name, shadowed] of [...this._shadowed]) {
+      if (shadowed.source === 'project' && !wanted.has(shadowed.dir)) this._shadowed.delete(name);
+    }
     for (const [name, active] of [...this._active]) {
       if (this._project.sync !== sync) return;
       if (active.plugin.source === 'project' && !wanted.has(active.plugin.dir))
@@ -124,13 +139,13 @@ export class ServerPluginHost implements Disposable {
 
   /**
    * Stops a plugin's server entry; with `dir`, only when the running copy is that folder's. A
-   * plugin a stopped project copy had replaced runs again.
+   * plugin the stopped copy had replaced runs again.
    */
   async deactivate(name: string, dir?: string): Promise<void> {
     if (dir && this._shadowed.get(name)?.dir === dir) this._shadowed.delete(name);
     const stopped = await this._stop(name, dir);
     if (!stopped) return;
-    const shadowed = stopped.source === 'project' ? this._shadowed.get(name) : undefined;
+    const shadowed = this._shadowed.get(name);
     this._shadowed.delete(name);
     if (shadowed) await this.activate(shadowed);
   }
@@ -153,19 +168,19 @@ export class ServerPluginHost implements Disposable {
   }
 
   /**
-   * Activates a plugin, stopping first another copy of the same name (it shadows it). A bundled or
-   * installed copy asked for while a project copy runs waits behind it, as the shadowed copy.
+   * Activates a plugin, stopping first another copy of the same name: the lower source of the two
+   * becomes the shadowed copy (a copy asked for under a higher one waits behind it).
    */
   private async _replace(plugin: LocatedPlugin): Promise<void> {
     const name = plugin.manifest!.name;
     const current = this._active.get(name);
     if (current?.plugin.dir === plugin.dir) return;
-    if (current?.plugin.source === 'project' && ['bundled', 'installed'].includes(plugin.source)) {
+    if (current && SOURCE_RANK[current.plugin.source] > SOURCE_RANK[plugin.source]) {
       this._shadowed.set(name, plugin);
       return;
     }
     if (current) {
-      if (plugin.source === 'project' && current.plugin.source !== 'project')
+      if (SOURCE_RANK[plugin.source] > SOURCE_RANK[current.plugin.source])
         this._shadowed.set(name, current.plugin);
       await this._stop(name, undefined, false);
     }

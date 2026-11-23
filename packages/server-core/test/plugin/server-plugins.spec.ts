@@ -307,6 +307,16 @@ describe('ServerPluginHost', () => {
     expect(host.active).toEqual([]);
   });
 
+  it('keeps a dev copy over the project copy asked for meanwhile', async () => {
+    await host.activate(plugin('dev', '@acme/a', 'dev'));
+    await host.syncProject([plugin('project', '@acme/a', 'project')]);
+    expect(events).toEqual(['dev on']);
+
+    await host.syncProject([]);
+    await host.deactivate('@acme/a');
+    expect(events).toEqual(['dev on', 'dev off']);
+  });
+
   it('stops every server entry on dispose', async () => {
     await host.activate(plugin('installed', '@acme/a', 'A'));
     await host.activate(plugin('installed', '@acme/b', 'B'));
