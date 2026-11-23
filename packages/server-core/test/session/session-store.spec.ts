@@ -173,26 +173,33 @@ describe('SessionStore', () => {
     expect(asked).toBe(2);
   });
 
-  it('never hands a request whose check a sign-out dropped the user of a later check', async () => {
+  it('answers requests whose check a sign-out replaced with a signed-out session of their own', async () => {
     const asked: string[] = [];
     const ada = Promise.withResolvers<undefined>();
     const store = new SessionStore(env, {
       verify: async (session) => {
         const token = session.tokens?.accessToken ?? '';
         asked.push(token);
-        if (token === 'access-ada' && asked.length === 1) await ada.promise;
+        if (token === 'access-ada') await ada.promise;
         return { id: token.replace('access-', ''), name: token };
       },
     });
     const cookie = cookieOf((await store.resolve(null)).setCookies);
 
-    const first = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    const ada1 = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    const ada2 = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
     await store.resolve(cookie);
     const bob = await store.resolve(`${cookie}; accessToken=access-bob; refreshToken=r`);
-    expect(bob.session.user?.id).toBe('bob');
+    bob.session.projects.add('bob-project');
     ada.resolve(undefined);
-    expect((await first).session.user?.id).toBe('ada');
-    expect(asked).toEqual(['access-ada', 'access-bob', 'access-ada']);
+    for (const late of await Promise.all([ada1, ada2])) {
+      expect(late.session).not.toBe(bob.session);
+      expect(late.session.user).toBeNull();
+      expect(late.session.tokens).toBeNull();
+    }
+    expect(bob.session.user?.id).toBe('bob');
+    expect([...bob.session.projects]).toEqual(['bob-project']);
+    expect(asked).toEqual(['access-ada', 'access-bob']);
   });
 
   it('lets a request with other tokens wait for a check the API refuses', async () => {
@@ -262,6 +269,7 @@ describe('SessionStore', () => {
     expect(dropped).toEqual([bob.session]);
     ada.resolve(undefined);
     const { session } = await check;
+    expect(session).not.toBe(bob.session);
     expect(session.user).toBeNull();
     expect(session.tokens).toBeNull();
     expect(asked).toBe(2);

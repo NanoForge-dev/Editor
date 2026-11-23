@@ -116,7 +116,9 @@ export class SessionStore {
       this._sessions.set(session.id, session);
     }
     session.lastSeen = Date.now();
-    if (session.mode === 'ONLINE') await this._authenticate(session, cookies);
+    /** A request whose check was replaced while it ran gets a signed-out session of its own. */
+    if (session.mode === 'ONLINE' && !(await this._authenticate(session, cookies)))
+      return { session: this._new(), setCookies };
     return { session, setCookies };
   }
 
@@ -136,30 +138,35 @@ export class SessionStore {
     this._onDidDrop.dispose();
   }
 
-  private async _authenticate(session: Session, cookies: Record<string, string>): Promise<void> {
+  /**
+   * Checks the tokens a request presents. False when a sign-out, a drop or another check
+   * replaced the check it waited on: the session then belongs to someone else's request, and
+   * this one must not touch it nor be answered with it.
+   */
+  private async _authenticate(session: Session, cookies: Record<string, string>): Promise<boolean> {
     const accessToken = cookies[ACCESS_TOKEN_COOKIE];
     const refreshToken = cookies[REFRESH_TOKEN_COOKIE];
     if (!accessToken && !refreshToken) {
       session.tokens = null;
       this._setUser(session, null);
       this._verifications.delete(session.id);
-      return;
+      return true;
     }
-    const key = `${accessToken ?? ''}\0${refreshToken ?? ''}`;
+    const key = JSON.stringify([accessToken ?? '', refreshToken ?? '']);
     const known = this._verifications.get(session.id);
     if (known?.pending) {
       /** Other tokens wait for that check, then get their own: two at once would race on the session. */
       await known.pending;
-      if (known.superseded) return this._afterSuperseded(session, cookies);
+      if (known.superseded) return false;
       if (known.key !== key) return this._authenticate(session, cookies);
-      return;
+      return true;
     }
     if (known?.rejectedUntil !== undefined) {
-      if (known.token === key && Date.now() < known.rejectedUntil) return;
+      if (known.token === key && Date.now() < known.rejectedUntil) return true;
       this._verifications.delete(session.id);
     }
     if (known && (accessToken === known.token || (accessToken && accessToken === known.replaced)))
-      return;
+      return true;
     const presented = { accessToken: accessToken ?? '', refreshToken: refreshToken ?? '' };
     /** Checked on a copy: the session keeps its verified tokens until the API accepts these. */
     const candidate: Session = { ...session, tokens: presented };
@@ -203,22 +210,7 @@ export class SessionStore {
     );
     this._verifications.set(session.id, verification);
     await verification.pending;
-    if (verification.superseded) return this._afterSuperseded(session, cookies);
-  }
-
-  /**
-   * A request whose check was dropped. A dropped session is signed out, and so is one a sign-out
-   * left without a check. Otherwise the session may hold another request's user: the request is
-   * checked again with its own tokens (each pass awaits a check, so this never spins).
-   */
-  private async _afterSuperseded(session: Session, cookies: Record<string, string>): Promise<void> {
-    if (this._sessions.get(session.id) !== session) {
-      session.tokens = null;
-      this._setUser(session, null);
-      return;
-    }
-    if (!session.user && !this._verifications.has(session.id)) return;
-    return this._authenticate(session, cookies);
+    return !verification.superseded;
   }
 
   /**
