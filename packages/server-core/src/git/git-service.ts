@@ -30,6 +30,13 @@ const HOSTED_CONFIG = [
   ['credential.helper', ''],
 ] as const;
 
+/**
+ * A hosted editor's checkouts also hold no link: git writes a committed `link -> /` as a plain
+ * file, so no later file operation can be led out of the tenant's folder. An untrusted local
+ * folder keeps its links (the user's own checkout; the file API checks where they lead).
+ */
+const SERVER_CONFIG = [...HOSTED_CONFIG, ['core.symlinks', 'false']] as const;
+
 /** Git CLI wrapper; operations on the same repository are serialized. */
 export class GitService {
   private readonly _mutex = new KeyedMutex();
@@ -427,7 +434,9 @@ export class GitService {
         GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C',
         ...(batchSsh && { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
-        ...(hosted ? withGitConfig(extraEnv, HOSTED_CONFIG) : extraEnv),
+        ...(hosted
+          ? withGitConfig(extraEnv, this._env.mode === 'ONLINE' ? SERVER_CONFIG : HOSTED_CONFIG)
+          : extraEnv),
       },
       ...(network && { signal: AbortSignal.timeout(this._networkTimeoutMs) }),
     }).done;
