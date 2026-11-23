@@ -2,6 +2,7 @@
  * JSON with a binary-safe envelope: `Uint8Array`/`ArrayBuffer` become `{ "$bin": base64 }` and
  * `Date` becomes `{ "$date": iso }`, so file contents can travel through JSON RPC calls.
  */
+
 /** Native base64 (Bun, Node, recent browsers) handles 8 MiB in a few ms; older browsers loop. */
 const nativeBase64 =
   typeof Uint8Array.prototype.toBase64 === 'function' &&
