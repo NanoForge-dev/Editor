@@ -48,6 +48,14 @@ describe('codec', () => {
     }
   });
 
+  it('encodes a Node Buffer as bytes, not as its toJSON form', () => {
+    /** The package has no Node types: Buffer is reached untyped. */
+    const { Buffer } = globalThis as unknown as { Buffer: { from: (b: number[]) => Uint8Array } };
+    const value = { content: Buffer.from([1, 2]) };
+    expect(encode(value)).toBe('{"content":{"$bin":"AQI="}}');
+    expect(decode<{ content: Uint8Array }>(encode(value)).content).toEqual(new Uint8Array([1, 2]));
+  });
+
   it('keeps objects that only look like tags if they have other keys', () => {
     expect(decode(encode({ $bin: 'x', other: 1 }))).toEqual({ $bin: 'x', other: 1 });
   });

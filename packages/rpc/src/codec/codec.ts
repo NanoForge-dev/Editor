@@ -35,6 +35,8 @@ export const encode = (value: unknown): string =>
   JSON.stringify(value, function (this: Record<string, unknown>, key, current: unknown) {
     const raw = this[key];
     if (raw instanceof Date) return { $date: raw.toISOString() };
+    /** `raw`, not `current`: a Node `Buffer`'s `toJSON` has already run on `current`. */
+    if (raw instanceof Uint8Array) return { $bin: toBase64(raw) };
     if (current instanceof Uint8Array) return { $bin: toBase64(current) };
     if (current instanceof ArrayBuffer) return { $bin: toBase64(new Uint8Array(current)) };
     return current;
