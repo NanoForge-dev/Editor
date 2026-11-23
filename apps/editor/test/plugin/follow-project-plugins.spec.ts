@@ -95,7 +95,9 @@ describe('followProjectPlugins', () => {
     current.set({ id: 'pong', trusted: true });
     release();
 
-    /** The stale run, then the reopened project's (the closed window's is stale before it lists). */
+    /**
+     * The stale run, then the reopened project's (the closed window's is stale before it lists).
+     */
     await expect.poll(() => runProjectServers.mock.calls.length).toBe(2);
     expect(runProjectServers.mock.calls[1]![0].project).toBe('pong');
     expect(error).not.toHaveBeenCalled();

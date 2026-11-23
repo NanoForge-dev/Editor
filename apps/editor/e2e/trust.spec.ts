@@ -1,3 +1,4 @@
+import type { TestInfo } from '@playwright/test';
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -6,11 +7,11 @@ import { expect, test } from './test';
 import { PONG, WORKSPACE } from './workspace';
 
 /**
- * A copy of pong never trusted before, named after the test and its repeat: the server remembers
- * a trusted folder until the run ends.
+ * A copy of pong never trusted before, named after the test, its repeat and its retry: the server
+ * remembers a trusted folder until the run ends.
  */
-const copyPong = (prefix: string, repeat: number) => {
-  const name = `${prefix}-${repeat}`;
+const copyPong = (prefix: string, { repeatEachIndex, retry }: TestInfo) => {
+  const name = `${prefix}-${repeatEachIndex}-${retry}`;
   const folder = join(WORKSPACE, name);
   rmSync(folder, { recursive: true, force: true });
   cpSync(PONG, folder, {
@@ -28,7 +29,7 @@ test.afterAll(() => {
 
 test('opens a folder in restricted mode until it is trusted', async ({ page }, testInfo) => {
   /** With a plugin of its own. */
-  const { name, folder } = copyPong('restricted', testInfo.repeatEachIndex);
+  const { name, folder } = copyPong('restricted', testInfo);
   copies.push(folder);
   const plugin = join(folder, '.nanoforge/plugins/@acme/restricted');
   mkdirSync(plugin, { recursive: true });
@@ -83,17 +84,20 @@ test('opens a folder in restricted mode until it is trusted', async ({ page }, t
 });
 
 test('the first Trust and open of a folder logs no error', async ({ page }, testInfo) => {
-  const { name, folder } = copyPong('first-trust', testInfo.repeatEachIndex);
+  const { name, folder } = copyPong('first-trust', testInfo);
   copies.push(folder);
   const errors: string[] = [];
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
+  /** The last requests of the project opening: the plugins' suggestions and the git state. */
+  const settled = (method: string) =>
+    page.waitForResponse((response) => response.url().endsWith(`/rpc/${method}`));
+  const opened = Promise.all([settled('plugins.suggestions'), settled('git.status')]);
   await openProject(page, name);
   await page.waitForURL(/\/project\//);
   await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
-  /** A request for the instance the server closed would answer after the project shows. */
-  await page.waitForTimeout(1500);
+  await opened;
   await expect(page.getByText('Could not read the repository')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
