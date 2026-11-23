@@ -364,13 +364,6 @@ export class ProjectFileSystem {
         folder = dirname(folder);
       }
       const madeFolders: string[] = [];
-      for (const folder of missing) {
-        const made = await mkdir(folder).then(
-          () => true,
-          (error: unknown) => (errno(error) === 'EEXIST' ? false : mapError(error, to)),
-        );
-        if (made) madeFolders.push(folder);
-      }
       const created = !(await lstat(target).catch(() => undefined));
       const walk: CopyWalk = {
         overwrite,
@@ -380,6 +373,15 @@ export class ProjectFileSystem {
         limit: limiter(COPY_CONCURRENCY),
       };
       try {
+        for (const folder of missing) {
+          const made = await mkdir(folder).then(
+            () => true,
+            (error: unknown) => (errno(error) === 'EEXIST' ? false : Promise.reject(error)),
+          );
+          if (made) madeFolders.push(folder);
+          else if (!(await lstat(folder)).isDirectory())
+            throw new RpcError('FORBIDDEN', `${to}: a folder on its way is not a folder`);
+        }
         /** The walk's paths are where entries really go (`target`), as the guards read them. */
         const realRoot = await realpath(this.root);
         await copyTree(source, target, relative(realRoot, target).split(sep).join('/'), walk);
@@ -547,9 +549,10 @@ const settleAll = async (tasks: Promise<unknown>[]): Promise<void> => {
 /**
  * Copies `from` to `to` entry by entry, never through a link at the destination (Bun's `cp`
  * writes through one, out of the project): a folder is made by a plain `mkdir` or must already
- * be a real folder, a file goes to a temp name renamed over the old entry (a link there is
- * replaced, not followed). Links are only collected (see {@link copyLink}); pipes, sockets and
- * `.git` are left out. `path` (project-relative) names the destination in errors.
+ * be a real folder, a file goes to a temp name renamed over the old entry (a link already
+ * there is a conflict, never followed). Links are only collected (see {@link copyLink});
+ * pipes, sockets and `.git` are left out. `path` (project-relative) names the destination in
+ * errors.
  */
 const copyTree = async (from: string, to: string, path: string, walk: CopyWalk): Promise<void> => {
   const children = await walk
@@ -605,7 +608,7 @@ const copyEntry = async (
  * again at the end. In path order, so what is refused does not depend on timing.
  */
 const copyLinks = async (walk: CopyWalk): Promise<void> => {
-  const links = walk.links.sort((a, b) => a.path.localeCompare(b.path));
+  const links = walk.links.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   let pending = links;
   while (pending.length) {
     const waiting: CopyWalk['links'] = [];
@@ -614,21 +617,26 @@ const copyLinks = async (walk: CopyWalk): Promise<void> => {
       throw new RpcError('FORBIDDEN', `${waiting[0]!.path} is a link that leads nowhere`);
     pending = waiting;
   }
-  /** Every link is checked, every refused one removed, then the first refusal is thrown. */
-  const refusals: unknown[] = [];
+  /** Every link is checked, every refused one removed, then the first error is thrown. */
+  const errors: unknown[] = [];
   for (const { to, path } of links) {
-    const real = await realpath(to).catch(() => undefined);
-    const refused = real
-      ? await walk.checkLink(real, path).then(
-          () => undefined,
-          (error: unknown) => error,
-        )
-      : new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
-    if (!refused) continue;
-    refusals.push(refused);
-    if ((await lstat(to).catch(() => undefined))?.isSymbolicLink()) await rm(to);
+    try {
+      const real = await realpath(to).catch(() => undefined);
+      const refused = real
+        ? await walk.checkLink(real, path).then(
+            () => undefined,
+            (error: unknown) => error,
+          )
+        : new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
+      if (!refused) continue;
+      errors.push(refused);
+      await assertSameFolder(dirname(to), path);
+      if ((await lstat(to).catch(() => undefined))?.isSymbolicLink()) await rm(to);
+    } catch (error) {
+      errors.push(error);
+    }
   }
-  if (refusals.length) throw refusals[0];
+  if (errors.length) throw errors[0];
 };
 
 /** Thrown inside {@link copyLink} for a link that leads nowhere (yet). */
@@ -679,6 +687,8 @@ const assertSameFolder = async (folder: string, path: string): Promise<void> => 
  * Removes what a failed copy made, only while its folder still really is that path (swapped for a
  * link, the removal would reach outside). It is moved to a temp name in that folder first, so
  * what is removed is what was checked; a link moved in is removed, never followed.
+ * shortcut: the folder can still be swapped between the realpath check and the rename (Node has
+ * no `openat`), upgrade if Node or Bun gets one.
  */
 const removeMade = async (made: string): Promise<void> => {
   const folder = dirname(made);

@@ -526,6 +526,9 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     /** Nor the folders made to hold it. */
     await expect(fs.copy('from', 'new/deep/to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(existsSync(join(root, 'new'))).toBe(false);
+    /** Nor when making one of those folders fails (a name too long). */
+    await expect(fs.copy('from', `n1/n2/${'n'.repeat(300)}/x`)).rejects.toBeDefined();
+    expect(existsSync(join(root, 'n1'))).toBe(false);
   });
 
   it('copies a link named by the copy as a link, and never copies into a link', async () => {
