@@ -8,6 +8,8 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -378,7 +380,8 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     mkdirSync(join(root, 'dst'));
     symlinkSync(join(outside, 'f'), join(root, 'dst/f'));
     symlinkSync('../nf_modules/pkg', join(root, 'dst/sub'));
-    await expect(fs.copy('from', 'dst', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    /** `dst/f` (a link) is in the way, with or without overwrite. */
+    await expect(fs.copy('from', 'dst', true)).rejects.toMatchObject({ code: 'CONFLICT' });
     await expect(fs.copy('from', 'dst')).rejects.toMatchObject({ code: 'CONFLICT' });
     /** Only new names: nothing in the way but the linked folder. */
     mkdirSync(join(root, 'dst2'));
@@ -572,7 +575,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
   });
 
   it('checks copied links once they are all made, whatever their names', async () => {
-    /** `a` sorts before `b`, `z` after: either way `b` is replaced by the copy. */
+    /** `a` sorts before `b`, `z` after: `b`, a link already there, is in the way either way. */
     for (const name of ['a', 'z']) {
       const { root, fs } = project();
       mkdirSync(join(root, 'deep/from'), { recursive: true });
@@ -582,9 +585,12 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
       symlinkSync('b/../../x', join(root, `deep/from/${name}`));
       symlinkSync('.', join(root, 'deep/from/b'));
       await expect(fs.copy('deep/from', 'dst', true), name).rejects.toMatchObject({
-        code: 'FORBIDDEN',
+        code: 'CONFLICT',
       });
-      expect(lstatSync(join(root, `dst/${name}`), { throwIfNoEntry: false }), name).toBeUndefined();
+      /** What it made before stopping still leads inside (`b` was never replaced). */
+      const made = join(root, `dst/${name}`);
+      if (existsSync(made))
+        expect(realpathSync.native(made), name).toBe(join(realpathSync.native(root), 'dst/x'));
     }
   });
 
@@ -608,6 +614,27 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     await expect(fs.copy('from', 'ex')).rejects.toMatchObject({ code: 'CONFLICT' });
     /** `a0` and at most the 15 entries copied with it (16 at a time, in name order), not 19 more. */
     expect(readdirSync(join(root, 'ex')).length).toBeLessThanOrEqual(16);
+  });
+
+  it('never replaces a link already in the destination, even with overwrite', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'dst'));
+    symlinkSync('../src', join(root, 'dst/b'));
+    symlinkSync('../src/main.ts', join(root, 'dst/f'));
+    mkdirSync(join(root, 'from'));
+    writeFileSync(join(root, 'from/f'), 'new');
+    await expect(fs.copy('from', 'dst', true)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'Already exists: dst/f',
+    });
+    rmSync(join(root, 'from/f'));
+    symlinkSync('.', join(root, 'from/b'));
+    await expect(fs.copy('from', 'dst', true)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'Already exists: dst/b',
+    });
+    expect(lstatSync(join(root, 'dst/f')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(root, 'dst/b'))).toBe('../src');
   });
 
   it('restores deleted entries from the trash', async () => {

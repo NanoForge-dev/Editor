@@ -585,7 +585,9 @@ const copyEntry = async (
     return (await readdir(from)).filter((name) => !isGitPath(name)).sort();
   }
   if (!info.isFile()) return [];
-  if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
+  /** A link already there is never replaced: it could change where other links lead. */
+  if (existing && (!walk.overwrite || existing.isDirectory() || existing.isSymbolicLink()))
+    throw inTheWay(path);
   if (walk.failed) return [];
   await replaceWith(to, path, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
   return [];
@@ -638,7 +640,9 @@ const copyLink = async (
 ): Promise<boolean> => {
   assertCopyTarget(path);
   const existing = await lstat(to).catch(() => undefined);
-  if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
+  /** A link already there is never replaced: it could change where other links lead. */
+  if (existing && (!walk.overwrite || existing.isDirectory() || existing.isSymbolicLink()))
+    throw inTheWay(path);
   const link = await readlink(from);
   return replaceWith(to, path, async (temp) => {
     await symlink(link, temp);
