@@ -54,6 +54,7 @@ export class ClientProject implements Disposable, EngineLibProvider {
    * The server closed the project and it could not be opened again here (no recent entry, another
    * folder or trust, a failed open, or lost again at once): the tab should say it is not open
    * anymore. Fires once.
+   * @internal for the project page.
    */
   readonly onDidLose: Event<void> = this._onDidLose.event;
 

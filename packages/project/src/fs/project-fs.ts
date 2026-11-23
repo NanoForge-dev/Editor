@@ -109,6 +109,7 @@ export class ProjectFs implements Disposable {
   /**
    * The server does not have the project open anymore (the idle sweep closed it while this tab
    * was away): the change stream is gone, and calls fail until it is opened again (`reattach`).
+   * @internal for `ClientProject`, which opens it again.
    */
   readonly onDidLose: Event<void> = this._onDidLose.event;
 
@@ -142,7 +143,10 @@ export class ProjectFs implements Disposable {
     await this.refresh();
   }
 
-  /** Once the server has the project open again: follows its changes again and catches up. */
+  /**
+   * Once the server has the project open again: follows its changes again and catches up.
+   * @internal for `ClientProject`, which opens it again.
+   */
   async reattach(): Promise<void> {
     this._attached++;
     this._subscribe();
