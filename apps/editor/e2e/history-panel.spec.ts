@@ -37,7 +37,7 @@ test('follows the focused history, jumps to steps, searches and clears', async (
   await expect.poll(() => existsSync(join(PONG, 'history/format copy copy.ts'))).toBe(false);
   expect(existsSync(join(PONG, 'history/format copy.ts'))).toBe(true);
   await expect(steps.first()).toHaveAttribute('aria-current', 'step');
-  /** The faint time color is below 4.5:1 on the selection: the current row's time takes its color. */
+  /** The faint time color is below 4.5:1 on the selection: the current time takes the row's. */
   const color = (element: Element) => getComputedStyle(element).color;
   expect(await steps.first().locator('time').evaluate(color)).toBe(
     await steps.first().evaluate(color),
