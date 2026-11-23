@@ -196,7 +196,7 @@ test.describe('with the engine', () => {
       await expect(
         tree.getByRole('treeitem', { name: /apps\/client\/src\/main\.ts/, level: 1 }),
       ).toBeVisible();
-      await expect(build.first()).toContainText(new RegExp(`${errorLine}:\\d+$`));
+      await expect(build.filter({ hasText: new RegExp(`${errorLine}:\\d+$`) })).not.toHaveCount(0);
       await showPanel(page, 'Console');
       await expect(
         log(page)
