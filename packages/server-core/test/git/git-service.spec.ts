@@ -244,7 +244,8 @@ describe('an untrusted folder', () => {
     try {
       await service.projectStatus(root);
     } finally {
-      process.env.HOME = previous;
+      if (previous === undefined) delete process.env.HOME;
+      else process.env.HOME = previous;
     }
     expect(existsSync(join(marks, 'process'))).toBe(false);
   });
@@ -263,7 +264,22 @@ describe('an untrusted folder', () => {
     mkdirSync(linked);
     symlinkSync(join(outside, '.git'), join(linked, '.git'));
     await expect(service.branches(linked)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const common = await repository('untrusted-commondir');
+    writeFileSync(join(common, '.git/commondir'), `${join(outside, '.git')}\n`);
+    await expect(service.branches(common)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const borrowing = await repository('untrusted-alternates');
+    writeFileSync(
+      join(borrowing, '.git/objects/info/alternates'),
+      `${join(outside, '.git/objects')}\n`,
+    );
+    await expect(service.branches(borrowing)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect((await service.log(outside)).length).toBe(1);
+  });
+
+  it('still says a plain folder is not a repository', async () => {
+    const plain = join(workspace, 'untrusted-plain');
+    mkdirSync(plain);
+    await expect(untrusted().branches(plain)).rejects.toThrow(/not a git repository/);
   });
 
   it("does not run a submodule's own commands either", async () => {

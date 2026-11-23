@@ -483,7 +483,8 @@ export class GitService {
    * Checks a restricted repository and returns the driver settings to turn off: every scope's,
    * since the folder's `.gitattributes` picks which driver runs (git-lfs reads the repository's
    * own `lfs.*` commands). The repository and its work tree must be the folder itself (no
-   * gitfile, `.git` link or `core.worktree` elsewhere). Anything it cannot check is refused.
+   * gitfile, `.git` link, `commondir`, `core.worktree` or object alternates elsewhere).
+   * Anything it cannot check is refused.
    */
   private async _restrictedDrivers(cwd: string): Promise<string[]> {
     const git = (args: string[]) =>
@@ -501,17 +502,28 @@ export class GitService {
       new RpcError('FORBIDDEN', `${why}: trust this folder to use git here`);
     const [config, where] = await Promise.all([
       git(['config', '--list', '--name-only', '--includes', '-z']),
-      git(['rev-parse', '--show-toplevel', '--absolute-git-dir']),
+      git([
+        'rev-parse',
+        '--path-format=absolute',
+        '--show-toplevel',
+        '--git-dir',
+        '--git-common-dir',
+      ]),
     ]);
     if (config.exitCode !== 0 || config.truncated)
       throw refuse("This folder's git config could not be checked");
-    const [top = '', gitDir = ''] = where.stdout.split('\n');
+    /** No `.git` at all: the command fails as in any folder ("not a git repository"). */
+    if (where.exitCode !== 0 && !existsSync(join(cwd, '.git'))) return [];
+    const [top = '', gitDir = '', commonDir = ''] = where.stdout.split('\n');
     const folder = await realpath(cwd);
+    const own = join(folder, '.git');
     const real = (path: string) => realpath(path).catch(() => '');
     if (
       where.exitCode !== 0 ||
       (await real(top)) !== folder ||
-      (await real(gitDir)) !== join(folder, '.git')
+      (await real(gitDir)) !== own ||
+      (await real(commonDir)) !== own ||
+      existsSync(join(own, 'objects/info/alternates'))
     ) {
       throw refuse("This folder's repository is not inside it");
     }
