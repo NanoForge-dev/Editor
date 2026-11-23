@@ -24,6 +24,15 @@ import { ProjectWatcher } from '../../src/fs/watcher';
 import { sha1 } from '../../src/util/hash';
 
 const roots: string[] = [];
+/** Folders made unreadable by a test: given back their mode so they can be removed. */
+const locked: string[] = [];
+/** Root reads every folder whatever its mode. */
+const asRoot = process.getuid?.() === 0;
+const lock = (path: string) => {
+  mkdirSync(path, { recursive: true });
+  chmodSync(path, 0o000);
+  locked.push(path);
+};
 const project = () => {
   const root = mkdtempSync(join(tmpdir(), 'nf-fs-'));
   roots.push(root);
@@ -32,6 +41,7 @@ const project = () => {
   return { root, fs: new ProjectFileSystem(root) };
 };
 afterEach(() => {
+  for (const path of locked.splice(0)) chmodSync(path, 0o755);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -331,5 +341,23 @@ describe('ProjectWatcher', () => {
     await new Promise((r) => setTimeout(r, 150));
     subscription.dispose();
     expect(batches.flat().map((change) => change.path)).toEqual(['src/new.ts']);
+  });
+
+  it.skipIf(asRoot)('keeps watching past a folder it cannot read', async () => {
+    const { root, fs } = project();
+    lock(join(root, 'pgdata'));
+    const errors: unknown[] = [];
+    const watcher = new ProjectWatcher(fs.jail, { onError: (error) => errors.push(error) });
+    const batches: FileChange[][] = [];
+    const subscription = watcher.onDidChange((changes) => batches.push(changes));
+    await watcher.ready;
+    writeFileSync(join(root, 'src/new.ts'), 'x');
+    const start = Date.now();
+    while (!batches.length && Date.now() - start < 1000) await new Promise((r) => setTimeout(r, 5));
+    const limit = Object.assign(new Error('watch limit'), { code: 'ENOSPC' });
+    watcher['_watcher']?.emit('error', limit);
+    subscription.dispose();
+    expect(batches.flat().map((change) => change.path)).toEqual(['src/new.ts']);
+    expect(errors).toEqual([limit]);
   });
 });

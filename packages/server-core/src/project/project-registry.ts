@@ -61,6 +61,7 @@ export class OpenProject implements Disposable {
     this.watcher = new ProjectWatcher(this.fs.jail, {
       ignoredPaths: () => this._model.get().apps.flatMap((app) => (app.outDir ? [app.outDir] : [])),
       isIgnored: (path, directory) => this.fs.isIgnored(path, directory),
+      onError: (error) => this._logger.warn(`Could not watch part of ${location}`, error),
     });
     void this.fs.refreshIgnore();
     void this.fs
