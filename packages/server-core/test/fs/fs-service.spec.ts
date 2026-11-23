@@ -345,6 +345,16 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readdirSync(join(root, 'nf_modules'))).toEqual([]);
   });
 
+  it('never writes the editor .gitignore through a dangling link', async () => {
+    const { root, fs } = project();
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(outside);
+    mkdirSync(join(root, '.nanoforge/editor'), { recursive: true });
+    symlinkSync(join(outside, 'planted'), join(root, '.nanoforge/editor/.gitignore'));
+    await fs.delete('src/main.ts');
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');

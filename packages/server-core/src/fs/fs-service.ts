@@ -387,8 +387,14 @@ export class ProjectFileSystem {
   }
 
   private async _ensureEditorGitignore(): Promise<void> {
-    const file = await this.jail.resolve(`${EDITOR_DIR}/.gitignore`, packagesReason);
-    if (!existsSync(file)) await writeFile(file, EDITOR_GITIGNORE);
+    const { real } = await this.jail.locate(`${EDITOR_DIR}/.gitignore`, packagesReason);
+    /**
+     * Created only where nothing is (`wx` never follows a link, even a dangling one, whose
+     * target the jail could not check): an existing file or link is left as it is.
+     */
+    await writeFile(real, EDITOR_GITIGNORE, { flag: 'wx' }).catch((error: unknown) => {
+      if (errno(error) !== 'EEXIST') throw error;
+    });
   }
 }
 
