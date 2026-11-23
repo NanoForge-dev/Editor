@@ -39,9 +39,12 @@
     color: var(--nf-color-text-faint);
   }
   .invalid,
+  .invalid:hover,
   .invalid:focus {
     border-color: var(--nf-color-danger);
-    /* Thicker too, so the state does not rest on colour alone (WCAG 1.4.1). */
-    box-shadow: inset 0 0 0 1px var(--nf-color-danger);
+    /* Thicker too, so the state does not rest on colour alone (WCAG 1.4.1); an outline,
+       unlike a shadow, stays in forced-colors mode. */
+    outline: 1px solid var(--nf-color-danger);
+    outline-offset: -2px;
   }
 </style>

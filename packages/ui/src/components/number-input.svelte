@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from './icon.svelte';
+
   interface Props {
     value: number;
     /** Called while typing/scrubbing (`final: false`) and once committed (`final: true`). */
@@ -117,6 +119,9 @@
   {#if prefix}
     <span class="prefix" onpointerdown={scrub} aria-hidden="true">{prefix}</span>
   {/if}
+  {#if invalid}
+    <span class="mark" aria-hidden="true"><Icon name="circle-alert" size={12} /></span>
+  {/if}
   <input
     type="text"
     inputmode="decimal"
@@ -149,8 +154,10 @@
   .number.invalid,
   .number.invalid:focus-within {
     border-color: var(--nf-color-danger);
-    /* Thicker too, so the state does not rest on colour alone (WCAG 1.4.1). */
-    box-shadow: inset 0 0 0 1px var(--nf-color-danger);
+    /* Thicker too, so the state does not rest on colour alone (WCAG 1.4.1); an outline,
+       unlike a shadow, stays in forced-colors mode. */
+    outline: 1px solid var(--nf-color-danger);
+    outline-offset: -2px;
   }
   .prefix {
     display: grid;
@@ -176,6 +183,19 @@
     background: transparent;
     outline: none;
     text-align: right;
+  }
+  /* Takes no room: the icon sits over the start of the field, so nothing moves. */
+  .mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    width: 0;
+    color: var(--nf-color-danger);
+    pointer-events: none;
+  }
+  .mark :global(svg) {
+    flex: none;
+    margin-left: 4px;
   }
   .disabled {
     opacity: 0.5;

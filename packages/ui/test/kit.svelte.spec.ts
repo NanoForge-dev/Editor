@@ -73,27 +73,39 @@ describe('NumberInput', () => {
 });
 
 describe('invalid fields', () => {
-  /** A sign besides the border colour (WCAG 1.4.1): a thicker border, drawn as an inset shadow. */
-  const thickBorder = (element: Element) => getComputedStyle(element).boxShadow;
+  /** A sign besides the border colour (WCAG 1.4.1) that forced-colors mode keeps: an inner outline. */
+  const thickBorder = (element: Element) => {
+    const { outlineStyle, outlineWidth } = getComputedStyle(element);
+    return `${outlineStyle} ${outlineWidth}`;
+  };
 
-  it('Input marks an invalid value with more than colour', async () => {
+  it('Input marks an invalid value with more than colour, hovered too', async () => {
     const screen = await render(Input, { value: 'x', invalid: true, 'aria-label': 'Name' });
     const input = screen.getByRole('textbox', { name: 'Name' });
     await expect.element(input).toHaveAttribute('aria-invalid', 'true');
-    expect(thickBorder(input.element())).toMatch(/inset/);
+    expect(thickBorder(input.element())).toBe('solid 1px');
+    await input.hover();
+    expect(getComputedStyle(input.element()).borderColor).toBe(TOKENS['--nf-color-danger']);
     await screen.rerender({ invalid: false });
-    expect(thickBorder(input.element())).toBe('none');
+    expect(thickBorder(input.element())).toMatch(/^none/);
   });
 
   it('NumberInput marks text that is not a number with more than colour', async () => {
     const screen = await render(NumberInput, { value: 1, label: 'X' });
     const input = screen.getByRole('textbox', { name: 'X' });
     const field = screen.container.querySelector('.number')!;
+    const marker = () => field.querySelector('.mark svg');
     await input.fill('1');
-    expect(thickBorder(field)).toBe('none');
+    expect(thickBorder(field)).toMatch(/^none/);
+    expect(marker()).toBeNull();
+    const width = () => input.element().getBoundingClientRect().width;
+    const before = width();
     await input.fill('abc');
     await expect.element(input).toHaveAttribute('aria-invalid', 'true');
-    expect(thickBorder(field)).toMatch(/inset/);
+    expect(thickBorder(field)).toBe('solid 1px');
+    expect(marker()).not.toBeNull();
+    expect(field.querySelector('.mark')!.getAttribute('aria-hidden')).toBe('true');
+    expect(width()).toBe(before);
   });
 });
 
