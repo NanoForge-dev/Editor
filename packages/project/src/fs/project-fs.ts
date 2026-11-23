@@ -22,6 +22,8 @@ import { sha1Hex } from '../cache/sha1';
 const decoder = new TextDecoder();
 /** Stats of a remote change batch on their way at once (a checkout touches thousands). */
 const CONCURRENT_STATS = 16;
+/** Cache lookups on their way at once: each one is a read of the browser's storage and a hash. */
+const CONCURRENT_LOOKUPS = 32;
 
 /** Hides files from the whole editor (see the server's file system). */
 export const NFIGNORE_FILE = '.nfignore';
@@ -374,14 +376,17 @@ export class ProjectFs implements Disposable {
     const found = new Map<string, FileContent>();
     const cached = new Map<string, Uint8Array>();
     const ask: { path: string; knownHash?: string }[] = [];
-    /** Cache lookups run together: each one is a read of the browser's storage. */
-    const lookups = await Promise.all(
-      paths.map(async (path) => {
+    const lookups: { path: string; known?: FileEntry; bytes?: Uint8Array }[] = [];
+    let next = 0;
+    const lookup = async () => {
+      for (let index = next++; index < paths.length; index = next++) {
+        const path = paths[index]!;
         const known = this._tree.get(path);
         const bytes = known?.hash ? await this._contents.get(known.hash) : undefined;
-        return { path, known, bytes };
-      }),
-    );
+        lookups[index] = { path, known, bytes };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENT_LOOKUPS, paths.length) }, lookup));
     for (const { path, known, bytes } of lookups) {
       if (known?.hash && bytes) {
         if (!fresh) {

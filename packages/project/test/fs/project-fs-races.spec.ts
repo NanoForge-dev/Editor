@@ -389,6 +389,29 @@ describe('ProjectFs races', () => {
     fs.dispose();
   });
 
+  it('looks up at most 32 cached files at once, and gives them in their order', async () => {
+    const texts = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`f${i}.ts`, `${i}`]));
+    const server = fakeServer(texts);
+    const memory = new MemoryContentCache();
+    for (const text of Object.values(texts)) await memory.set(sha1(text), encoder.encode(text));
+    let inFlight = 0;
+    let peak = 0;
+    const contents: ContentCache = {
+      get: async (hash) => {
+        peak = Math.max(peak, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, Math.random() * 3));
+        inFlight--;
+        return memory.get(hash);
+      },
+      set: (hash, bytes) => memory.set(hash, bytes),
+    };
+    const fs = await open(server, contents);
+    const read = await fs.readMany(Object.keys(texts));
+    expect(peak).toBe(32);
+    expect([...read.keys()]).toEqual(Object.keys(texts));
+    fs.dispose();
+  });
+
   it('saves without waiting for the content cache', async () => {
     const server = fakeServer({ 'a.ts': 'old' });
     const stuck: ContentCache = {
