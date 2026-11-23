@@ -274,11 +274,11 @@ export class ProjectFileSystem {
         dirname(target),
         `.${basename(target)}.nf-${randomBytes(4).toString('hex')}`,
       );
-      /** The new file keeps the old one's mode (an executable script or hook stays one). */
+      /** The new file keeps the old one's permissions (a script stays executable), never setuid. */
       const mode = (await stat(target).catch(() => undefined))?.mode;
       try {
         await writeFile(temp, content);
-        if (mode !== undefined) await chmod(temp, mode & 0o7777);
+        if (mode !== undefined) await chmod(temp, mode & 0o777);
         await rename(temp, target);
       } catch (error) {
         await rm(temp, { force: true });

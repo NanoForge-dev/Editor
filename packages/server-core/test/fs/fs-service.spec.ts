@@ -240,6 +240,14 @@ describe('ProjectFileSystem', () => {
       expect(lstatSync(join(root, link)).isSymbolicLink()).toBe(true);
   });
 
+  it('never gives a saved file the setuid or setgid bit', async () => {
+    const { root, fs } = project();
+    writeFileSync(join(root, 'tool'), 'x');
+    chmodSync(join(root, 'tool'), 0o6755);
+    await fs.write('tool', 'y');
+    expect(statSync(join(root, 'tool')).mode & 0o7777).toBe(0o755);
+  });
+
   it('replaces a dangling link rather than writing outside the project', async () => {
     const { root, fs } = project();
     const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
