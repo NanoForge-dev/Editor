@@ -246,21 +246,25 @@ describe('RPC stream events on the wire', () => {
     expect((received[0] as { when: unknown }).when).toBeInstanceOf(Date);
   });
 
-  it('quotes a subscription id the client sent as a string', async () => {
-    let emit: (event: unknown) => void = () => undefined;
+  it('ignores a subscription whose id is not an integer', async () => {
+    const handler = vi.fn();
     const router = new RpcRouter<{ user: string }>();
-    router.implement(Frames, {
-      methods: {},
-      streams: { tick: (_params, _context, sink) => void (emit = (event) => sink.emit(event)) },
-    });
+    router.implement(Frames, { methods: {}, streams: { tick: handler } });
     const sent: string[] = [];
     const session = router.createSession({ user: 'alice' }, (message) => sent.push(message) > 0);
-    const id = '1,"t":"end"';
+    for (const id of ['1,"t":"end"', { n: 1 }, null, 1.5, Number.NaN, undefined]) {
+      await session.receive(
+        JSON.stringify({ t: 'sub', id, ns: 'frames', topic: 'tick', params: null }),
+      );
+      await session.receive(JSON.stringify({ t: 'unsub', id }));
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(session.subscriptionCount).toBe(0);
+    expect(sent).toEqual([]);
     await session.receive(
-      JSON.stringify({ t: 'sub', id, ns: 'frames', topic: 'tick', params: null }),
+      JSON.stringify({ t: 'sub', id: 7, ns: 'frames', topic: 'tick', params: null }),
     );
-    emit({ n: 1 });
-    expect(sent).toEqual([JSON.stringify({ t: 'event', id, data: { n: 1 } })]);
+    expect(handler).toHaveBeenCalledOnce();
   });
 
   it('refuses an event JSON cannot hold, as before', async () => {
