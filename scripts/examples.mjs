@@ -3,7 +3,8 @@
  * `pnpm examples`: copies games of a local checkout of the examples repository into `.examples/`
  * (ignored by git, outside the pnpm workspace), then installs each copy's own dependencies, so the
  * editor can be tried on them (`pnpm example <name>`). The checkout is never written to: a copy
- * replaces the previous copy of the same game, without its `node_modules`, `dist` and `.nanoforge`.
+ * replaces the previous copy of the same game, without its `node_modules`, `dist`, `.nanoforge` and
+ * symlinks (left out, never followed).
  *
  * pnpm examples [--from <checkout>] [--games a,b | --all] [--engine <engine checkout>]
  *
@@ -14,7 +15,7 @@
  *   place of the published ones the copy installed.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -31,14 +32,20 @@ const fail = (message) => {
   process.exit(1);
 };
 
-/** The examples of a checkout: the folders of its groups that hold a `package.json`. */
+/**
+ * The examples of a checkout: the folders of its groups that hold a `package.json`. A hidden folder
+ * is never one: its copy could replace `.examples/.data`, the data folder of `pnpm example`.
+ */
 const examplesOf = (checkout) =>
   GROUPS.flatMap((group) => {
     const folder = join(checkout, group);
     if (!existsSync(folder)) return [];
     return readdirSync(folder, { withFileTypes: true })
       .filter(
-        (entry) => entry.isDirectory() && existsSync(join(folder, entry.name, 'package.json')),
+        (entry) =>
+          entry.isDirectory() &&
+          !entry.name.startsWith('.') &&
+          existsSync(join(folder, entry.name, 'package.json')),
       )
       .map((entry) => ({ name: entry.name, group, path: join(folder, entry.name) }));
   });
@@ -129,10 +136,15 @@ for (const example of chosen) {
   const copy = join(COPIES, example.name);
   console.log(`\n${example.group}/${example.name} → ${copy}`);
   rmSync(copy, { recursive: true, force: true });
+  /** A symlink is left out, never followed: it could point out of the game, or to a parent. */
   cpSync(example.path, copy, {
     recursive: true,
-    dereference: true,
-    filter: (path) => !SKIPPED.has(basename(path)),
+    filter: (path) => {
+      if (SKIPPED.has(basename(path))) return false;
+      if (!lstatSync(path).isSymbolicLink()) return true;
+      console.warn(`  skipped symlink ${path.slice(example.path.length + 1)}`);
+      return false;
+    },
   });
   /**
    * A copy without a pnpm workspace of its own would join the editor's and change its lockfile
