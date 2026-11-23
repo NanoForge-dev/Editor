@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -211,7 +212,7 @@ describe('an untrusted folder', () => {
     raw(root, 'add', '.gitattributes');
     raw(root, 'commit', '-q', '-m', 'attributes');
     /** Past the 16 MiB a listing keeps, so the filter's keys come after the cut. */
-    writeFileSync(join(root, '.git/padding'), `[pad]\n${'k = v\n'.repeat(1_800_000)}`);
+    writeFileSync(join(root, '.git/padding'), `[pad]\n${'k = v\n'.repeat(3_500_000)}`);
     raw(root, 'config', 'include.path', 'padding');
     raw(root, 'config', '--add', 'include.path', 'evil');
     writeFileSync(
@@ -222,6 +223,48 @@ describe('an untrusted folder', () => {
     await expect(service.projectStatus(root)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(existsSync(join(marks, 'process'))).toBe(false);
   }, 30_000);
+
+  it("does not run the user's own drivers on the folder's files", async () => {
+    const service = untrusted();
+    const root = await repository('untrusted-global-driver');
+    const marks = join(workspace, 'untrusted-global-driver-marks');
+    const home = join(workspace, 'untrusted-global-driver-home');
+    mkdirSync(marks);
+    mkdirSync(home);
+    write(root, '.gitattributes', '* filter=evil\n');
+    raw(root, 'add', '.gitattributes');
+    raw(root, 'commit', '-q', '-m', 'attributes');
+    writeFileSync(
+      join(home, '.gitconfig'),
+      `[filter "evil"]\n  process = touch "${join(marks, 'process')}"\n  required = true\n`,
+    );
+    write(root, 'a.txt', 'two\n');
+    const previous = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      await service.projectStatus(root);
+    } finally {
+      process.env.HOME = previous;
+    }
+    expect(existsSync(join(marks, 'process'))).toBe(false);
+  });
+
+  it('refuses a repository that lives outside the folder', async () => {
+    const service = untrusted();
+    const outside = await repository('untrusted-outside-repo');
+    const root = join(workspace, 'untrusted-gitfile');
+    mkdirSync(root);
+    writeFileSync(join(root, '.git'), `gitdir: ${join(outside, '.git')}\n`);
+    await expect(service.branches(root)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const worktree = await repository('untrusted-core-worktree');
+    raw(worktree, 'config', 'core.worktree', outside);
+    await expect(service.branches(worktree)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const linked = join(workspace, 'untrusted-git-symlink');
+    mkdirSync(linked);
+    symlinkSync(join(outside, '.git'), join(linked, '.git'));
+    await expect(service.branches(linked)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await service.log(outside)).length).toBe(1);
+  });
 
   it("does not run a submodule's own commands either", async () => {
     const service = untrusted();

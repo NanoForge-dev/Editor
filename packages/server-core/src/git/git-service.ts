@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import type {
@@ -49,7 +50,7 @@ const readsOnly = (args: readonly string[]): boolean => {
 
 /**
  * Driver settings of `.gitattributes` that run a command; `status` hashes changed files through
- * the filters. Turned off (`''`) when the folder's own config sets them.
+ * the filters. Restricted mode turns off (`''`) every one it finds, whatever config sets it.
  */
 const DRIVER_COMMAND =
   /^(?:filter\..+\.(?:clean|smudge|process|required)|diff\..+\.(?:textconv|command)|merge\..+\.driver)$/;
@@ -67,8 +68,8 @@ export class GitService {
     private readonly _networkTimeoutMs = 60_000,
     /**
      * Whether a local repository is in a trusted folder. In an untrusted one git only reads
-     * (`readsOnly`), with the hosted hardening, no remote, and the folder's own drivers turned
-     * off: nothing its `.git` sets runs. Trusted when not given.
+     * (`readsOnly`) a repository that is the folder's own, with the hosted hardening, no remote,
+     * and every attribute driver turned off: nothing its `.git` sets runs. Trusted when not given.
      */
     private readonly _trusted?: (root: string) => Promise<boolean>,
   ) {}
@@ -449,7 +450,10 @@ export class GitService {
       );
     }
     const hardening = restricted
-      ? [...RESTRICTED_CONFIG, ...(await this._ownDrivers(cwd)).map((key) => [key, ''] as const)]
+      ? [
+          ...RESTRICTED_CONFIG,
+          ...(await this._restrictedDrivers(cwd)).map((key) => [key, ''] as const),
+        ]
       : HOSTED_CONFIG;
     const batchSsh =
       network &&
@@ -476,35 +480,42 @@ export class GitService {
   }
 
   /**
-   * The driver settings of the repository's own config (local, worktree and what they include).
-   * A listing that failed or was cut short could hide one: the command is refused.
+   * Checks a restricted repository and returns the driver settings to turn off: every scope's,
+   * since the folder's `.gitattributes` picks which driver runs (git-lfs reads the repository's
+   * own `lfs.*` commands). The repository and its work tree must be the folder itself (no
+   * gitfile, `.git` link or `core.worktree` elsewhere). Anything it cannot check is refused.
    */
-  private async _ownDrivers(cwd: string): Promise<string[]> {
-    const { stdout, exitCode, truncated } = await runProcess(
-      this._env.gitPath,
-      ['config', '--list', '--show-scope', '--includes', '--name-only', '-z'],
-      {
+  private async _restrictedDrivers(cwd: string): Promise<string[]> {
+    const git = (args: string[]) =>
+      runProcess(this._env.gitPath, args, {
         cwd,
         env: {
           GIT_CEILING_DIRECTORIES: dirname(cwd),
+          GIT_NO_LAZY_FETCH: '1',
+          GIT_ALLOW_PROTOCOL: '',
           LC_ALL: 'C',
-          ...withGitConfig({}, HOSTED_CONFIG),
+          ...withGitConfig({}, RESTRICTED_CONFIG),
         },
-      },
-    ).done;
-    if (exitCode !== 0 || truncated) {
-      throw new RpcError(
-        'FORBIDDEN',
-        "This folder's git config could not be checked: trust this folder to use git here",
-      );
+      }).done;
+    const refuse = (why: string) =>
+      new RpcError('FORBIDDEN', `${why}: trust this folder to use git here`);
+    const [config, where] = await Promise.all([
+      git(['config', '--list', '--name-only', '--includes', '-z']),
+      git(['rev-parse', '--show-toplevel', '--absolute-git-dir']),
+    ]);
+    if (config.exitCode !== 0 || config.truncated)
+      throw refuse("This folder's git config could not be checked");
+    const [top = '', gitDir = ''] = where.stdout.split('\n');
+    const folder = await realpath(cwd);
+    const real = (path: string) => realpath(path).catch(() => '');
+    if (
+      where.exitCode !== 0 ||
+      (await real(top)) !== folder ||
+      (await real(gitDir)) !== join(folder, '.git')
+    ) {
+      throw refuse("This folder's repository is not inside it");
     }
-    const fields = stdout.split('\0');
-    return fields.filter(
-      (key, index) =>
-        index % 2 === 1 &&
-        (fields[index - 1] === 'local' || fields[index - 1] === 'worktree') &&
-        DRIVER_COMMAND.test(key),
-    );
+    return config.stdout.split('\0').filter((key) => DRIVER_COMMAND.test(key));
   }
 
   private async _configured(cwd: string, key: string): Promise<boolean> {
