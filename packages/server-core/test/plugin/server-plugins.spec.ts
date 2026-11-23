@@ -67,6 +67,109 @@ export const deactivate = async () => { events.push('${label} off'); ${options.d
 const errors = () => entries.filter((entry) => entry.level === 4).map((entry) => entry.message);
 
 describe('ServerPluginHost', () => {
+  it('runs a server entry once, even when asked again while it activates', async () => {
+    const a = plugin('installed', '@acme/a', 'A');
+    await Promise.all([host.activate(a), host.activate(a)]);
+    await host.activate(a);
+    expect(events).toEqual(['A on']);
+    expect(host.active).toEqual(['@acme/a']);
+  });
+
+  it('ignores a plugin with no server entry', async () => {
+    const a = plugin('installed', '@acme/a', 'A');
+    await host.activate({ ...a, manifest: { ...a.manifest!, entry: {} } });
+    expect(host.active).toEqual([]);
+  });
+
+  it('does not keep a server entry whose activate throws, and logs it', async () => {
+    await host.activate(
+      plugin('installed', '@acme/a', 'A', { activate: 'throw new Error("boom")' }),
+    );
+    expect(host.active).toEqual([]);
+    expect(errors()).toEqual(['Server entry failed to activate']);
+  });
+
+  it('refuses a contract outside the plugin namespace, and keeps no handler', async () => {
+    const router = new RpcRouter<RequestContext>();
+    host = new ServerPluginHost(router, {}, logs);
+    const contract = (namespace: string) =>
+      `context.implement({ namespace: '${namespace}', methods: {} }, {});`;
+    await host.activate(
+      plugin('installed', '@acme/a', 'A', { activate: contract('plugin.@acme/b') }),
+    );
+    expect(host.active).toEqual([]);
+    await host.activate(
+      plugin('installed', '@acme/a', 'A2', { activate: contract('plugin.@acme/a') }),
+    );
+    expect(host.active).toEqual(['@acme/a']);
+  });
+
+  it('shadows an installed copy with the project copy, then runs it again', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed');
+    const project = plugin('project', '@acme/a', 'project');
+    await host.activate(installed);
+    await host.syncProject([project]);
+    expect(events).toEqual(['installed on', 'installed off', 'project on']);
+
+    await host.syncProject([]);
+    expect(events.slice(3)).toEqual(['project off', 'installed on']);
+    expect(host.active).toEqual(['@acme/a']);
+  });
+
+  /**
+   * Fails: `deactivate(name, dir)` forgets the shadowed copy even when `dir` is not the running
+   * copy's folder (nothing stopped), so installing the plugin in a third folder loses the copy to
+   * restore. Kept as `fails` until that bug is fixed on its own branch (issue candidate).
+   */
+  it.fails(
+    'runs the shadowed copy again when the project copy is deactivated by folder',
+    async () => {
+      const installed = plugin('installed', '@acme/a', 'installed');
+      const project = plugin('project', '@acme/a', 'project');
+      await host.activate(installed);
+      await host.activate(project);
+
+      await host.deactivate('@acme/a', join(root, 'elsewhere'));
+      expect(events.at(-1)).toBe('project on');
+      await host.deactivate('@acme/a', project.dir);
+      expect(events.slice(-2)).toEqual(['project off', 'installed on']);
+    },
+  );
+
+  it('does not run a shadowed copy that was removed meanwhile', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed');
+    const project = plugin('project', '@acme/a', 'project');
+    await host.activate(installed);
+    await host.activate(project);
+    await host.deactivate('@acme/a', installed.dir);
+    await host.deactivate('@acme/a');
+    expect(events.at(-1)).toBe('project off');
+    expect(host.active).toEqual([]);
+  });
+
+  it('stops only the plugins of the previous project', async () => {
+    const shared = plugin('installed', '@acme/shared', 'shared');
+    const a = plugin('project', '@acme/a', 'A');
+    const b = plugin('project', '@acme/b', 'B');
+    await host.activate(shared);
+    await host.syncProject([a]);
+    await host.syncProject([b]);
+    expect(events).toEqual(['shared on', 'A on', 'A off', 'B on']);
+    expect(host.active.sort()).toEqual(['@acme/b', '@acme/shared']);
+  });
+
+  it('waits for an activation in progress before stopping it', async () => {
+    const a = plugin('project', '@acme/a', 'A', {
+      activate: 'await new Promise((resolve) => setTimeout(resolve, 20));',
+    });
+    const activating = host.activate(a);
+    await host.deactivate('@acme/a');
+    await activating;
+    expect(events).toEqual(['A on', 'A off']);
+    expect(host.active).toEqual([]);
+  });
+
+  /** #255: the error of a deactivate stopped the switch to the next project. */
   it('starts the next project when a deactivate throws, and logs the error', async () => {
     const a = plugin('project', '@acme/a', 'A', { deactivate: 'throw new Error("boom")' });
     const b = plugin('project', '@acme/b', 'B');
@@ -95,5 +198,28 @@ describe('ServerPluginHost', () => {
     await host.activate(installed);
     await expect(host.activate(plugin('project', '@acme/a', 'project'))).resolves.toBeUndefined();
     expect(events.at(-1)).toBe('project on');
+  });
+
+  /**
+   * Fails: while one copy activates, `activate` hands back that activation for any copy of the
+   * same name, so the project copy asked for meanwhile never runs. Kept as `fails` until that bug
+   * is fixed on its own branch (issue candidate).
+   */
+  it.fails('runs a project copy asked for while the installed copy activates', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed', {
+      activate: 'await new Promise((resolve) => setTimeout(resolve, 20));',
+    });
+    const project = plugin('project', '@acme/a', 'project');
+    await Promise.all([host.activate(installed), host.syncProject([project])]);
+    expect(events).toEqual(['installed on', 'installed off', 'project on']);
+  });
+
+  it('stops every server entry on dispose', async () => {
+    await host.activate(plugin('installed', '@acme/a', 'A'));
+    await host.activate(plugin('installed', '@acme/b', 'B'));
+    host.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events.slice(2).sort()).toEqual(['A off', 'B off']);
+    expect(host.active).toEqual([]);
   });
 });
