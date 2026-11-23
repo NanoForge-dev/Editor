@@ -245,6 +245,20 @@ describe('ServerPluginHost', () => {
     expect(host.active).toEqual([]);
   });
 
+  it('stops a project copy still activating behind an installed copy asked for later', async () => {
+    const release = gate();
+    const opening = host.syncProject([
+      plugin('project', '@acme/a', 'project', { activate: GATED }),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const installing = host.activate(plugin('installed', '@acme/a', 'installed'));
+    const closing = host.syncProject([]);
+    release();
+    await Promise.all([opening, installing, closing]);
+    expect(events).toEqual(['project on', 'project off', 'installed on']);
+    expect(host.active).toEqual(['@acme/a']);
+  });
+
   it('runs the installed copy again when the project copy fails to activate', async () => {
     const installed = plugin('installed', '@acme/a', 'installed');
     await host.activate(installed);

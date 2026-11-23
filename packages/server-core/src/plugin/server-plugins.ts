@@ -61,10 +61,11 @@ export class ServerPluginHost implements Disposable {
    * The last activation asked for, per name: a request for the same folder shares it, one for
    * another copy runs after it. Requests apply in order, except that a running copy of a higher
    * source (`SOURCE_RANK`) keeps running over one asked for later, which becomes its shadowed copy.
+   * `project`: a project copy is somewhere in the chain (a project sync waits for it).
    */
   private readonly _activating = new Map<
     string,
-    { dir: string; source: PluginSourceKind; done: Promise<void> }
+    { dir: string; project: boolean; done: Promise<void> }
   >();
   /**
    * The project plugins the last `syncProject` wanted, and its count: a project copy asked for
@@ -104,7 +105,11 @@ export class ServerPluginHost implements Disposable {
       .finally(() => {
         if (this._activating.get(name)?.done === done) this._activating.delete(name);
       });
-    this._activating.set(name, { dir: plugin.dir, source: plugin.source, done });
+    this._activating.set(name, {
+      dir: plugin.dir,
+      project: plugin.source === 'project' || pending?.project === true,
+      done,
+    });
     return done;
   }
 
@@ -120,9 +125,10 @@ export class ServerPluginHost implements Disposable {
     const names = new Set(plugins.map((plugin) => plugin.manifest?.name));
     await Promise.all(
       [...this._activating]
-        .filter(([name, pending]) => pending.source === 'project' || names.has(name))
+        .filter(([name, pending]) => pending.project || names.has(name))
         .map(([, pending]) => pending.done),
     );
+    if (this._project.sync !== sync) return;
     for (const [name, shadowed] of [...this._shadowed]) {
       if (shadowed.source === 'project' && !wanted.has(shadowed.dir)) this._shadowed.delete(name);
     }
@@ -139,7 +145,9 @@ export class ServerPluginHost implements Disposable {
 
   /**
    * Stops a plugin's server entry; with `dir`, only when the running copy is that folder's. A
-   * plugin the stopped copy had replaced runs again.
+   * plugin the stopped copy had replaced runs again. shortcut: updating an installed copy that
+   * shadows a bundled one starts the bundled copy for a moment (this restores it, the next `activate`
+   * replaces it); skip the restore during an update if that ever matters.
    */
   async deactivate(name: string, dir?: string): Promise<void> {
     if (dir && this._shadowed.get(name)?.dir === dir) this._shadowed.delete(name);
@@ -150,7 +158,11 @@ export class ServerPluginHost implements Disposable {
     if (shadowed) await this.activate(shadowed);
   }
 
-  /** Stops every server entry; no shadowed copy runs again. `_stop` logs its own errors. */
+  /**
+   * Stops every server entry; no shadowed copy runs again. `_stop` logs its own errors.
+   * shortcut: an activation still pending for a name not yet active is not stopped (it can start
+   * after this); cancel pending activations if the host is ever disposed before shutdown.
+   */
   dispose(): void {
     this._shadowed.clear();
     for (const name of [...this._active.keys()]) void this._stop(name);
