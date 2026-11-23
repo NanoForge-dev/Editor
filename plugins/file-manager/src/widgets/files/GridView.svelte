@@ -108,6 +108,8 @@
       void service.open(path);
     } else if (
       event.key.toLowerCase() === 'p' &&
+      !event.repeat &&
+      !event.shiftKey &&
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&

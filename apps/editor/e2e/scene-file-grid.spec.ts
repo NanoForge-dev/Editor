@@ -70,6 +70,11 @@ test('a sound tile plays from the keyboard, its play button is no tab stop', asy
   await expect(tile).toBeFocused();
   await page.keyboard.press('p');
   await expect(tile.getByRole('button', { name: 'Stop beep.wav' })).toBeVisible();
+  /** Holding P (a repeated keydown) or Shift+P doesn't toggle it again. */
+  await tile.dispatchEvent('keydown', { key: 'p', repeat: true, bubbles: true });
+  await expect(tile.getByRole('button', { name: 'Stop beep.wav' })).toBeVisible();
+  await page.keyboard.press('Shift+P');
+  await expect(tile.getByRole('button', { name: 'Stop beep.wav' })).toBeVisible();
   await page.keyboard.press('p');
   await expect(tile.getByRole('button', { name: 'Play beep.wav' })).toBeVisible();
 });
