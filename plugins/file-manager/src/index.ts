@@ -7,7 +7,6 @@ import {
   RuntimeServiceToken,
   SettingsServiceToken,
   definePlugin,
-  observe,
 } from '@nanoforge-dev/editor-sdk';
 import {
   FILE_ICONS,
@@ -86,11 +85,6 @@ export default definePlugin({
         : undefined;
     const folder = (value: unknown) => (typeof value === 'string' ? value : undefined);
     const settings = services.get(SettingsServiceToken);
-    context.subscriptions.add(
-      observe(settings.observe<boolean>(SETTING.showHidden), (shown) =>
-        services.get(EditorServices.ContextKeys).set('fileManager.showHidden', !!shown),
-      ),
-    );
 
     let dialog: ReturnType<typeof mount> | undefined;
     const closePreview = () => {
