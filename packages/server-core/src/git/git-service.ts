@@ -31,9 +31,10 @@ const HOSTED_CONFIG = [
 ] as const;
 
 /**
- * A hosted editor's checkouts also hold no link: git writes a committed `link -> /` as a plain
- * file, so no later file operation can be led out of the tenant's folder. An untrusted local
- * folder keeps its links (the user's own checkout; the file API checks where they lead).
+ * A hosted editor's git also writes a committed link (`link -> /`) as a plain file, in what it
+ * clones, pulls or checks out from now on. A clone made before keeps the links it has: the file
+ * API still checks where every path leads. An untrusted local folder keeps its links (the user's
+ * own checkout).
  */
 const SERVER_CONFIG = [...HOSTED_CONFIG, ['core.symlinks', 'false']] as const;
 

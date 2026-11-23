@@ -60,6 +60,14 @@ Browse and organize a game's files: a folder tree, plus a grid of the selected f
 - `nf_modules/**` is read-only for every write, and so is a link that leads there (the check uses where a path really leads; `.git` is refused the same way).
 - A write through a link goes to the link's real target and keeps the file's mode.
 - A subfolder the server cannot read (permission denied) is skipped in listings and does not stop the watcher; the rest of the project still shows.
+- Changes through the file API (write, create a folder, rename, copy, delete, restore, empty the trash) run one at a time per project folder.
+- `fs.copy` never writes through a link:
+  - a link in the destination where a folder goes is refused, and a destination that is a link is refused;
+  - a file or link already there is replaced (with `overwrite`) or is a conflict that names that entry;
+  - no entry goes into `nf_modules` or `.git`, even from a copy into the project root, and `.git` folders of the source are left out;
+  - links are copied as links, after the rest of the tree, and only when they still lead inside the project from their new place (a link that leads nowhere is refused); a copied link named by the copy stays a link;
+  - a copy to a new place that fails leaves nothing behind; one into an existing folder keeps what it had copied;
+  - a folder swapped for a link by another program during the copy stops it.
 
 ## Done when
 
