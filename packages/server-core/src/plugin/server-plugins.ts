@@ -137,6 +137,8 @@ export class ServerPluginHost implements Disposable {
     this._active.delete(name);
     try {
       await active.module.deactivate?.();
+    } catch (error) {
+      this._logs.getLogger(`${name}(server)`).error('Server entry failed to deactivate', error);
     } finally {
       active.store.dispose();
     }
