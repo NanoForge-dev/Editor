@@ -56,3 +56,26 @@ test('tabbing into the file grid shows a focus outline', async ({ page }) => {
   expect(outline.style).not.toBe('none');
   expect(outline.width).toBeGreaterThan(0);
 });
+
+test('a sound tile plays from the keyboard, its play button is no tab stop', async ({ page }) => {
+  await expandFolders(page, 'apps', 'client', 'assets');
+  const files = grid(page);
+  const tile = files.getByRole('option', { name: /beep\.wav/ });
+  await expect(tile).toHaveAttribute('aria-keyshortcuts', 'P');
+  await expect(tile.getByRole('button', { name: 'Play beep.wav' })).toHaveAttribute(
+    'tabindex',
+    '-1',
+  );
+  await tile.click();
+  await expect(tile).toBeFocused();
+  await page.keyboard.press('p');
+  await expect(tile.getByRole('button', { name: 'Stop beep.wav' })).toBeVisible();
+  await page.keyboard.press('p');
+  await expect(tile.getByRole('button', { name: 'Play beep.wav' })).toBeVisible();
+});
+
+test('the scene zoom readout is a status that says what it measures', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Scene', exact: true }).click();
+  await expect(page.getByRole('application', { name: '2D scene' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Zoom' })).toHaveText(/^Zoom \d+%$/);
+});

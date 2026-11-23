@@ -40,16 +40,21 @@
       playing = undefined;
       return;
     }
-    audio = new Audio(service.fileUrl(path));
-    audio.onended = () => (playing = undefined);
-    void audio.play();
+    const sound = new Audio(service.fileUrl(path));
+    audio = sound;
+    sound.onended = () => (playing = undefined);
+    /** A stop before it starts, or a file that can't play, rejects. */
+    sound.play().catch(() => {
+      if (audio === sound) playing = undefined;
+    });
     playing = path;
   };
   $effect(() => () => audio?.pause());
 
   /**
    * Keyboard of the grid: the arrows move between tiles (Up and Down by a row), Home and End to
-   * the ends; Enter opens, Space selects (Ctrl adds), Backspace or Alt+Up goes to the parent.
+   * the ends; Enter opens, Space selects (Ctrl adds), P plays or stops a sound, Backspace or
+   * Alt+Up goes to the parent.
    * The parent folder's `..` tile is one of them: it takes the first cell, but the first arrow
    * into the grid goes to its first file.
    */
@@ -101,6 +106,16 @@
     } else if (event.key === 'Enter') {
       event.preventDefault();
       void service.open(path);
+    } else if (
+      event.key.toLowerCase() === 'p' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      SOUND.test(path) &&
+      entries.some((entry) => entry.path === path && entry.kind === 'file')
+    ) {
+      event.preventDefault();
+      togglePlay(path);
     }
   };
 
@@ -176,6 +191,7 @@
       aria-selected={selected}
       tabindex="-1"
       data-path={entry.path}
+      aria-keyshortcuts={entry.kind === 'file' && SOUND.test(entry.path) ? 'P' : undefined}
       title={entry.path}
       draggable={!service.readOnly(entry.path)}
       onclick={(event) => select(event, entry.path)}
@@ -200,6 +216,7 @@
                 ? `Stop ${basename(entry.path)}`
                 : `Play ${basename(entry.path)}`}
               size={14}
+              tabindex={-1}
               onclick={(event) => {
                 event.stopPropagation();
                 togglePlay(entry.path);
