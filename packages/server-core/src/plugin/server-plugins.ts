@@ -51,7 +51,8 @@ export class ServerPluginHost implements Disposable {
   private readonly _active = new Map<string, ActiveServerPlugin>();
   /**
    * The last activation asked for, per name: a request for the same folder shares it, one for
-   * another copy runs after it.
+   * another copy runs after it. Requests apply in order, except that a project copy keeps running
+   * over a bundled or installed one asked for later, which becomes its shadowed copy.
    */
   private readonly _activating = new Map<string, { dir: string; done: Promise<void> }>();
   /**
@@ -138,11 +139,18 @@ export class ServerPluginHost implements Disposable {
     );
   }
 
-  /** Activates a plugin, stopping first another copy of the same name (it shadows it). */
+  /**
+   * Activates a plugin, stopping first another copy of the same name (it shadows it). A bundled or
+   * installed copy asked for while a project copy runs waits behind it, as the shadowed copy.
+   */
   private async _replace(plugin: LocatedPlugin): Promise<void> {
     const name = plugin.manifest!.name;
     const current = this._active.get(name);
     if (current?.plugin.dir === plugin.dir) return;
+    if (current?.plugin.source === 'project' && ['bundled', 'installed'].includes(plugin.source)) {
+      this._shadowed.set(name, plugin);
+      return;
+    }
     if (current) {
       if (plugin.source === 'project' && current.plugin.source !== 'project')
         this._shadowed.set(name, current.plugin);

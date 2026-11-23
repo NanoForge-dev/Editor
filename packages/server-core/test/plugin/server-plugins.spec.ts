@@ -256,6 +256,31 @@ describe('ServerPluginHost', () => {
     expect(errors()).toEqual(['Server entry failed to activate']);
   });
 
+  it('keeps the project copy when the installed copy is updated, and runs the new one after', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed');
+    const project = plugin('project', '@acme/a', 'project');
+    await host.activate(installed);
+    await host.syncProject([project]);
+
+    await host.deactivate('@acme/a', installed.dir);
+    await host.activate({ ...installed, manifest: { ...installed.manifest!, version: '2.0.0' } });
+    expect(events.slice(-1)).toEqual(['project on']);
+
+    await host.syncProject([]);
+    expect(events.slice(-2)).toEqual(['project off', 'installed on']);
+  });
+
+  /** A request for the running installed copy while a project copy is asked for: the project copy shadows it. */
+  it('keeps the project copy asked for while the installed copy runs', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed');
+    await host.activate(installed);
+    await Promise.all([
+      host.activate(plugin('project', '@acme/a', 'project')),
+      host.activate(installed),
+    ]);
+    expect(events.at(-1)).toBe('project on');
+  });
+
   it('stops every server entry on dispose', async () => {
     await host.activate(plugin('installed', '@acme/a', 'A'));
     await host.activate(plugin('installed', '@acme/b', 'B'));
