@@ -108,9 +108,11 @@ export class HistoryStack {
         }
         return;
       }
-      for (;;) {
-        const last = this._past.findLast((entry) => entry.undoable);
-        if (!last || last.id <= entryId) return;
+      /** Positions, not ids: restored and recorded steps are numbered out of stack order. */
+      const target =
+        entryId === SAVED_AT_START ? -1 : this._past.findIndex((entry) => entry.id === entryId);
+      if (target < 0 && entryId !== SAVED_AT_START) return;
+      while (this._past.findLastIndex((entry) => entry.undoable) > target) {
         if (!(await this._undoOne())) return;
       }
     });

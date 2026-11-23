@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { type HistoryCommand, compositeCommand } from '../../src';
+import { type HistoryCommand, type HistoryEntry, compositeCommand } from '../../src';
 import { cell, setup } from '../fixtures/history';
 
 describe('HistoryStack', () => {
@@ -150,6 +150,48 @@ describe('HistoryStack', () => {
     expect(stack.state.dirty).toBe(true);
     await stack.undo();
     expect(stack.state.dirty).toBe(false);
+  });
+
+  describe('goTo', () => {
+    const labels = (entries: readonly HistoryEntry[]) =>
+      entries.map((entry) => entry.command.label);
+
+    it('reaches steps restored under the steps made while loading', async () => {
+      const { history, stack } = setup();
+      const { set } = cell(0);
+      const restored = (value: number) => ({
+        command: set(value),
+        origin: history.localOrigin,
+        time: 0,
+      });
+      await stack.push(set(3));
+      await stack.restore([restored(1), restored(2)]);
+      await stack.goTo(stack.state.past[0]!.id);
+      expect(labels(stack.state.past)).toEqual(['set 1']);
+    });
+
+    it('keeps an id read before a queued restore pointing at its step', async () => {
+      const { history, stack } = setup();
+      const { set } = cell(0);
+      await stack.push(set(3));
+      const id = stack.state.past[0]!.id;
+      await stack.push(set(4));
+      void stack.restore([{ command: set(1), origin: history.localOrigin, time: 0 }]);
+      await stack.goTo(id);
+      expect(labels(stack.state.past)).toEqual(['set 1', 'set 3']);
+    });
+
+    it('reaches a change of another origin recorded before a redo', async () => {
+      const { stack } = setup();
+      const { set } = cell(0);
+      await stack.push(set(1));
+      await stack.push(set(2));
+      await stack.undo();
+      await stack.record({ ...set(9), origin: { kind: 'remote', id: 'peer' } });
+      await stack.redo();
+      await stack.goTo(stack.state.past[1]!.id);
+      expect(labels(stack.state.past)).toEqual(['set 1', 'set 9']);
+    });
   });
 
   it('drops the history when a command is no longer valid', async () => {
