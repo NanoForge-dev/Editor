@@ -127,6 +127,17 @@ describe('ProjectFileSystem', () => {
     ]);
   });
 
+  it.skipIf(asRoot)('lists past a subfolder it cannot read, not past the root', async () => {
+    const { root, fs } = project();
+    lock(join(root, 'pgdata'));
+    expect((await fs.list('', true)).map((e) => [e.path, e.kind])).toEqual([
+      ['pgdata', 'directory'],
+      ['src', 'directory'],
+      ['src/main.ts', 'file'],
+    ]);
+    await expect(fs.list('pgdata', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
   it('never reaches a .git folder', async () => {
     const { root, fs } = project();
     mkdirSync(join(root, '.git/hooks'), { recursive: true });

@@ -145,6 +145,9 @@ export class ProjectFileSystem {
       try {
         names = await readdir(dir, { withFileTypes: true });
       } catch (error) {
+        /** One unreadable subfolder (a root-owned `pgdata/`) must not hide the whole project. */
+        const code = errno(error);
+        if (dir !== absolute && (code === 'EACCES' || code === 'EPERM')) return;
         return mapError(error, rel);
       }
       for (const entry of names.sort((a, b) => a.name.localeCompare(b.name))) {
