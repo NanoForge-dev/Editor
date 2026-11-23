@@ -149,6 +149,11 @@ export class ServerPluginHost implements Disposable {
       await this._stop(name, undefined, false);
     }
     await this._activate(plugin);
+    const shadowed = this._shadowed.get(name);
+    if (shadowed && !this._active.has(name)) {
+      this._shadowed.delete(name);
+      await this._activate(shadowed);
+    }
   }
 
   /**

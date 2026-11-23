@@ -245,6 +245,17 @@ describe('ServerPluginHost', () => {
     expect(host.active).toEqual([]);
   });
 
+  it('runs the installed copy again when the project copy fails to activate', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed');
+    await host.activate(installed);
+    await host.syncProject([
+      plugin('project', '@acme/a', 'project', { activate: 'throw new Error("boom")' }),
+    ]);
+    expect(events.at(-1)).toBe('installed on');
+    expect(host.active).toEqual(['@acme/a']);
+    expect(errors()).toEqual(['Server entry failed to activate']);
+  });
+
   it('stops every server entry on dispose', async () => {
     await host.activate(plugin('installed', '@acme/a', 'A'));
     await host.activate(plugin('installed', '@acme/b', 'B'));
