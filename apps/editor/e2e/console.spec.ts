@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { openProject, resetLayout, saved, showPanel } from './helpers';
 import { type Page, expect, test } from './test';
@@ -103,6 +103,33 @@ test('console: groups, levels, search, repeats, values and file links', async ({
   await expect(chip(page, 'Plugins')).toHaveAttribute('aria-pressed', 'false');
   await page.getByRole('tab', { name: 'main.ts' }).click({ button: 'middle' });
   await saved(page);
+});
+
+test('console: the open Sources menu lists a source that logs while it is open', async ({
+  page,
+}) => {
+  const file = join(PONG, '.nanoforge/editor/settings.json');
+  const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+  await open(page);
+  await page.getByRole('button', { name: 'Sources' }).click();
+  const editor = page.getByRole('menuitem', { name: 'Editor', exact: true });
+  const settings = page.getByRole('menuitem', { name: 'settings', exact: true });
+  if (await editor.isVisible()) {
+    await editor.click();
+    await expect(settings).toHaveCount(0);
+  }
+  try {
+    /** The theme can't be set for a project: the settings service warns, as source `settings`. */
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(before ?? '{}'), 'appearance.theme': 'x' }));
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await expect(settings).toBeVisible();
+  } finally {
+    if (before === undefined) rmSync(file, { force: true });
+    else writeFileSync(file, before);
+  }
+  await page.keyboard.press('Escape');
 });
 
 test('problems: a file that is not open, grouped by file, opens at its position', async ({
