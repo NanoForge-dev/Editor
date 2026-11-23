@@ -24,7 +24,7 @@ const open = async (page: Page, project = 'pong') => {
 };
 
 const logHello = async (page: Page) => {
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Log hello' }).click();
 };
 

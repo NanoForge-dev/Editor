@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Layout } from '@nanoforge-dev/editor-layout';
+  import { Menubar } from 'bits-ui';
   import type { Snippet } from 'svelte';
 
   import Icon from '../../components/icon.svelte';
@@ -15,6 +16,12 @@
   const context = getWorkbenchContext();
   const menuBar = context.extensions.observe(MENU_BAR);
   const toolbar = context.extensions.observe(TOOLBAR_ITEMS);
+  const menus = $derived([...$menuBar].map(({ value }) => value).sort((a, b) => a.order - b.order));
+  /** The menu that holds the bar's Tab stop; the first one when it is unset or went away. */
+  let tabStop = $state('');
+  const currentTabStop = $derived(
+    menus.some((menu) => menu.id === tabStop) ? tabStop : menus[0]?.id,
+  );
 
   /** Bumped when context keys change, so `when` and `toggled` clauses are re-evaluated. */
   let keys = $state(0);
@@ -61,10 +68,29 @@
 <header class="top">
   <div class="start">
     {@render brand?.()}
-    <nav class="menus" aria-label="Main menu">
-      {#each [...$menuBar].sort((a, b) => a.value.order - b.value.order) as entry (entry.value.id)}
-        <MenuBarMenu id={entry.value.id} title={entry.value.title} />
-      {/each}
+    <nav aria-label="Main menu">
+      <Menubar.Root aria-label="Main menu">
+        {#snippet child({ props })}
+          <div
+            {...props}
+            class="menus"
+            onkeydown={() => {
+              /** The arrows moved the focus to another title: it becomes the Tab stop. */
+              const menu = (document.activeElement as HTMLElement | null)?.dataset.menu;
+              if (menu) tabStop = menu;
+            }}
+          >
+            {#each menus as menu (menu.id)}
+              <MenuBarMenu
+                id={menu.id}
+                title={menu.title}
+                tabStop={menu.id === currentTabStop}
+                onactivate={() => (tabStop = menu.id)}
+              />
+            {/each}
+          </div>
+        {/snippet}
+      </Menubar.Root>
     </nav>
   </div>
 
