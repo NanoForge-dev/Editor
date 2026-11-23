@@ -3,8 +3,10 @@ import {
   DisposableStore,
   Emitter,
   type Event,
+  MutableDisposable,
   type Observable,
   ObservableValue,
+  errorCodeOf,
 } from '@nanoforge-dev/editor-kernel';
 import {
   type FileChange,
@@ -46,6 +48,8 @@ export class ProjectFs implements Disposable {
   private readonly _ready = new ObservableValue(false);
   private readonly _onDidChange = new Emitter<readonly FileChange[]>();
   private readonly _store = new DisposableStore();
+  private readonly _changes = this._store.add(new MutableDisposable());
+  private readonly _onDidLose = new Emitter<void>();
   private _treeSave: ReturnType<typeof setTimeout> | undefined;
   /**
    * Ticks at each change of the tree. A reply only updates the paths nothing changed since its
@@ -61,6 +65,11 @@ export class ProjectFs implements Disposable {
 
   /** Batched changes (from the server watcher and this client's own writes). */
   readonly onDidChange: Event<readonly FileChange[]> = this._onDidChange.event;
+  /**
+   * The server does not have the project open anymore (the idle sweep closed it while this tab
+   * was away): the change stream is gone, and calls fail until it is opened again (`reattach`).
+   */
+  readonly onDidLose: Event<void> = this._onDidLose.event;
 
   constructor(
     readonly projectId: string,
@@ -80,15 +89,14 @@ export class ProjectFs implements Disposable {
   async initialize(): Promise<void> {
     const cached = await this._treeCache.load();
     for (const entry of cached ?? []) this._tree.set(entry.path, entry);
-    this._store.add(
-      this._rpc.subscribe(
-        FsContract,
-        'changes',
-        { project: this.projectId },
-        ({ changes }) => void this._applyRemote(changes),
-      ),
-    );
-    this._store.add(this._rpc.onDidReconnect(() => void this.refresh().catch(() => undefined)));
+    this._subscribe();
+    this._store.add(this._rpc.onDidReconnect(() => void this.refresh().catch(this._lost)));
+    await this.refresh();
+  }
+
+  /** Once the server has the project open again: follows its changes again and catches up. */
+  async reattach(): Promise<void> {
+    this._subscribe();
     await this.refresh();
   }
 
@@ -275,7 +283,23 @@ export class ProjectFs implements Disposable {
     }
     this._store.dispose();
     this._onDidChange.dispose();
+    this._onDidLose.dispose();
   }
+
+  /** The client drops a stream the server refused: a new one replaces it. */
+  private _subscribe(): void {
+    this._changes.value = this._rpc.subscribe(
+      FsContract,
+      'changes',
+      { project: this.projectId },
+      ({ changes }) => void this._applyRemote(changes),
+      { onError: this._lost },
+    );
+  }
+
+  private readonly _lost = (error: unknown): void => {
+    if (errorCodeOf(error) === 'NOT_FOUND') this._onDidLose.fire();
+  };
 
   private async _applyRemote(changes: readonly FileChange[]): Promise<void> {
     const relevant: FileChange[] = [];
