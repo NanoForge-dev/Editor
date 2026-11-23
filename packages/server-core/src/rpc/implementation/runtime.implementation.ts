@@ -35,7 +35,7 @@ export const implementRuntimeRpc = (
         };
       },
       manifest: ({ project, app }, { session }) =>
-        runtimeOf(projects.get(session, project)).manifest(app),
+        runnable(projects.get(session, project), 'Playing').manifest(app),
       env: ({ project, app, overrides }, { session }) =>
         runtimeOf(projects.get(session, project)).env(app, overrides),
       startServer: async ({ project, app, overrides }, { session }) => {
