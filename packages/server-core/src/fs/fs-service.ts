@@ -9,13 +9,14 @@ import {
   readFile,
   readdir,
   readlink,
+  realpath,
   rename,
   rm,
   stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -452,8 +453,9 @@ const exists = (path: string) => Object.assign(new Error(path), { code: 'EEXIST'
  * writes through one, out of the project): a folder is made by a plain `mkdir` or must already
  * be a real folder, a file or link goes to a temp name renamed over the old entry (a link there
  * is replaced, not followed). Links of the source are copied as links, once `checkLink` accepts
- * where they lead from their new folder (a relative `../../x` may leave the project there); pipes,
- * sockets and `.git` are left out. `path` (project-relative) names the destination in errors.
+ * the real path they lead to from their new folder (a relative `../../x` may leave the project
+ * there; one that leads nowhere is refused); pipes, sockets and `.git` are left out. `path`
+ * (project-relative) names the destination in errors.
  */
 const copyTree = async (
   from: string,
@@ -469,7 +471,13 @@ const copyTree = async (
       throw new RpcError('FORBIDDEN', `${path} is a link: copy somewhere else`);
     if (!existing) await mkdir(to);
     else if (!existing.isDirectory()) throw exists(to);
-    for (const name of await readdir(from)) {
+    /** Links last: one may lead to an entry of the same folder, which must be there to check. */
+    const entries = await readdir(from, { withFileTypes: true });
+    const ordered = [
+      ...entries.filter((entry) => !entry.isSymbolicLink()),
+      ...entries.filter((entry) => entry.isSymbolicLink()),
+    ];
+    for (const { name } of ordered) {
       if (!isGitPath(name))
         await copyTree(join(from, name), join(to, name), `${path}/${name}`, overwrite, checkLink);
     }
@@ -481,7 +489,12 @@ const copyTree = async (
   try {
     if (info.isSymbolicLink()) {
       const link = await readlink(from);
-      await checkLink(resolve(dirname(to), link), path);
+      /** Followed as the system does: `..` is never collapsed as text (`hop/..` is above `hop`). */
+      const real = await realpath(isAbsolute(link) ? link : `${dirname(to)}${sep}${link}`).catch(
+        () => undefined,
+      );
+      if (!real) throw new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
+      await checkLink(real, path);
       await symlink(link, temp);
     } else await copyFile(from, temp, constants.COPYFILE_EXCL);
     await rename(temp, to);

@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { FileChange } from '@nanoforge-dev/editor-protocol';
@@ -452,8 +452,32 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     /** A link that still leads inside from its new folder is copied as a link. */
     mkdirSync(join(root, 'src/links'));
     symlinkSync('../main.ts', join(root, 'src/links/self'));
+    /** And one to an entry of its own folder, whatever order the folder lists them in. */
+    symlinkSync('z-target', join(root, 'src/links/a-link'));
+    writeFileSync(join(root, 'src/links/z-target'), 'x');
     await fs.copy('src/links', 'src/copied');
     expect(lstatSync(join(root, 'src/copied/self')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(root, 'src/copied/a-link')).isSymbolicLink()).toBe(true);
+  });
+
+  it('checks a copied link the way the system follows it, not by collapsing .. as text', async () => {
+    const { root, fs } = project();
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(outside);
+    writeFileSync(join(outside, 'f'), 'secret');
+    mkdirSync(join(root, 'from'));
+    /** Copied to p/q/r/to, `hop` leads to the project root, so `hop/..` is above it. */
+    symlinkSync('../../../..', join(root, 'from/hop'));
+    symlinkSync(`hop/../${basename(outside)}/f`, join(root, 'from/l'));
+    await expect(fs.copy('from', 'p/q/r/to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(lstatSync(join(root, 'p/q/r/to/l'), { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it('never copies a link that leads nowhere', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'from'));
+    symlinkSync('missing', join(root, 'from/l'));
+    await expect(fs.copy('from', 'to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it('restores deleted entries from the trash', async () => {
