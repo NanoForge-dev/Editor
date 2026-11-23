@@ -93,6 +93,8 @@ export class ProjectFileSystem {
     readonly root: string,
     /** Hashes shared by the server's projects (kept between runs); its own otherwise. */
     hashes?: FileHashes,
+    /** Told of a subfolder a recursive listing skips because it can't be read. */
+    private readonly _onSkip?: (path: string, error: unknown) => void,
   ) {
     this._hashes = hashes ?? new FileHashes({ maxBytes: MAX_READ_BYTES });
     this.jail = new PathJail(root, gitReason);
@@ -158,7 +160,10 @@ export class ProjectFileSystem {
       } catch (error) {
         /** One unreadable subfolder (a root-owned `pgdata/`) must not hide the whole project. */
         const code = errno(error);
-        if (dir !== absolute && (code === 'EACCES' || code === 'EPERM')) return;
+        if (dir !== absolute && (code === 'EACCES' || code === 'EPERM')) {
+          this._onSkip?.(rel, error);
+          return;
+        }
         return mapError(error, rel);
       }
       for (const entry of names.sort((a, b) => a.name.localeCompare(b.name))) {

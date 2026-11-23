@@ -130,14 +130,17 @@ describe('ProjectFileSystem', () => {
   });
 
   it.skipIf(asRoot)('lists past a subfolder it cannot read, not past the root', async () => {
-    const { root, fs } = project();
+    const { root } = project();
     lock(join(root, 'pgdata'));
+    const skipped: string[] = [];
+    const fs = new ProjectFileSystem(root, undefined, (path) => skipped.push(path));
     expect((await fs.list('', true)).map((e) => [e.path, e.kind])).toEqual([
       ['pgdata', 'directory'],
       ['src', 'directory'],
       ['src/main.ts', 'file'],
     ]);
     await expect(fs.list('pgdata', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(skipped).toEqual(['pgdata']);
   });
 
   it('lists without hashes and without the folders left out, when asked', async () => {

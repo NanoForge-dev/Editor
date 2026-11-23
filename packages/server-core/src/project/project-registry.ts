@@ -64,7 +64,9 @@ export class OpenProject implements Disposable {
     private readonly _logger: Logger,
     hashes?: FileHashes,
   ) {
-    this.fs = new ProjectFileSystem(root, hashes);
+    this.fs = new ProjectFileSystem(root, hashes, (path, error) =>
+      this._logger.warn(`Skipped ${path}, which cannot be read, in ${location}`, error),
+    );
     this._model = new ObservableValue(initial);
     this.watcher = new ProjectWatcher(this.fs.jail, {
       ignoredPaths: () => this._model.get().apps.flatMap((app) => (app.outDir ? [app.outDir] : [])),
