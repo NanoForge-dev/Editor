@@ -599,6 +599,17 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(existsSync(join(root, 'dst'))).toBe(false);
   });
 
+  it('stops copying once an entry fails', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'from'));
+    for (let i = 0; i < 20; i++) writeFileSync(join(root, `from/a${i}`), 'x');
+    mkdirSync(join(root, 'ex'));
+    writeFileSync(join(root, 'ex/a0'), 'old');
+    await expect(fs.copy('from', 'ex')).rejects.toMatchObject({ code: 'CONFLICT' });
+    /** `a0` and at most the 15 entries copied with it (16 at a time, in name order), not 19 more. */
+    expect(readdirSync(join(root, 'ex')).length).toBeLessThanOrEqual(16);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');

@@ -363,6 +363,7 @@ export class ProjectFileSystem {
         overwrite,
         checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
         links: [],
+        failed: false,
         limit: limiter(COPY_CONCURRENCY),
       };
       try {
@@ -496,6 +497,8 @@ interface CopyWalk {
   readonly checkLink: (real: string, path: string) => Promise<unknown>;
   /** Links met by the walk: made once the whole tree is there, so any target they have exists. */
   readonly links: { from: string; to: string; path: string }[];
+  /** Set once an entry failed: the entries not started yet are skipped. */
+  failed: boolean;
   /** Runs one entry's file operations, {@link COPY_CONCURRENCY} at a time over the whole walk. */
   readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
 }
@@ -535,7 +538,12 @@ const settleAll = async (tasks: Promise<unknown>[]): Promise<void> => {
  * `.git` are left out. `path` (project-relative) names the destination in errors.
  */
 const copyTree = async (from: string, to: string, path: string, walk: CopyWalk): Promise<void> => {
-  const children = await walk.limit(() => copyEntry(from, to, path, walk));
+  const children = await walk
+    .limit(() => copyEntry(from, to, path, walk))
+    .catch((error: unknown) => {
+      walk.failed = true;
+      throw error;
+    });
   await settleAll(
     children.map((name) => copyTree(join(from, name), join(to, name), childPath(path, name), walk)),
   );
@@ -548,6 +556,7 @@ const copyEntry = async (
   path: string,
   walk: CopyWalk,
 ): Promise<string[]> => {
+  if (walk.failed) return [];
   assertCopyTarget(path);
   const info = await lstat(from);
   if (info.isSymbolicLink()) {
@@ -562,10 +571,12 @@ const copyEntry = async (
       await assertSameFolder(dirname(to), path);
       await mkdir(to);
     } else if (!existing.isDirectory()) throw inTheWay(path);
-    return (await readdir(from)).filter((name) => !isGitPath(name));
+    /** In name order, the same on every runtime: what is copied before a failure is predictable. */
+    return (await readdir(from)).filter((name) => !isGitPath(name)).sort();
   }
   if (!info.isFile()) return [];
   if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
+  if (walk.failed) return [];
   await replaceWith(to, path, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
   return [];
 };
