@@ -66,6 +66,14 @@ execFileSync('node', ['build.mjs'], {
   cwd: join(import.meta.dirname, '../../../tooling/example-theme'),
   stdio: 'ignore',
 });
+/**
+ * The example plugin (`@acme/hello`) is a dev plugin of every run, but the editor build filter
+ * leaves it out: built here, so a fresh worktree has it and a changed manifest is picked up.
+ */
+execFileSync('pnpm', ['run', 'build'], {
+  cwd: join(import.meta.dirname, '../../../tooling/example-plugin'),
+  stdio: 'ignore',
+});
 
 const registry = {
   '@acme/badge/1.0.0/nanoforge.manifest.json': JSON.stringify({
