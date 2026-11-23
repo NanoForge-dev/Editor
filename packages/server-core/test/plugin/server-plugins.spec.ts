@@ -270,6 +270,16 @@ describe('ServerPluginHost', () => {
     expect(events.slice(-2)).toEqual(['project off', 'installed on']);
   });
 
+  it('does not wait for the activation of another plugin to sync a project', async () => {
+    const release = gate();
+    const hung = host.activate(plugin('installed', '@acme/x', 'hung', { activate: GATED }));
+    const synced = host.syncProject([plugin('project', '@acme/b', 'B')]);
+    const first = await Promise.race([synced.then(() => 'synced'), hung.then(() => 'hung')]);
+    release();
+    await Promise.all([hung, synced]);
+    expect(first).toBe('synced');
+  });
+
   /** A request for the running installed copy while a project copy is asked for: the project copy shadows it. */
   it('keeps the project copy asked for while the installed copy runs', async () => {
     const installed = plugin('installed', '@acme/a', 'installed');

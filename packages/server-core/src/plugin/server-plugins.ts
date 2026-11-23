@@ -11,7 +11,7 @@ import {
 import type { Contract, Implementation, RpcRouter } from '@nanoforge-dev/editor-rpc';
 
 import type { RequestContext } from '../session/auth';
-import type { LocatedPlugin } from './plugin-sources';
+import type { LocatedPlugin, PluginSourceKind } from './plugin-sources';
 
 /** Server-side services a plugin server entry may use. */
 export interface ServerPluginServices {
@@ -54,7 +54,10 @@ export class ServerPluginHost implements Disposable {
    * another copy runs after it. Requests apply in order, except that a project copy keeps running
    * over a bundled or installed one asked for later, which becomes its shadowed copy.
    */
-  private readonly _activating = new Map<string, { dir: string; done: Promise<void> }>();
+  private readonly _activating = new Map<
+    string,
+    { dir: string; source: PluginSourceKind; done: Promise<void> }
+  >();
   /**
    * The project plugins the last `syncProject` wanted, and its count: a project copy asked for
    * before it and not wanted by it never starts (its project closed meanwhile).
@@ -89,7 +92,7 @@ export class ServerPluginHost implements Disposable {
       .finally(() => {
         if (this._activating.get(name)?.done === done) this._activating.delete(name);
       });
-    this._activating.set(name, { dir: plugin.dir, done });
+    this._activating.set(name, { dir: plugin.dir, source: plugin.source, done });
     return done;
   }
 
@@ -102,7 +105,12 @@ export class ServerPluginHost implements Disposable {
     const wanted = new Set(plugins.map((plugin) => plugin.dir));
     const sync = this._project.sync + 1;
     this._project = { sync, dirs: wanted };
-    await Promise.all([...this._activating.values()].map((pending) => pending.done));
+    const names = new Set(plugins.map((plugin) => plugin.manifest?.name));
+    await Promise.all(
+      [...this._activating]
+        .filter(([name, pending]) => pending.source === 'project' || names.has(name))
+        .map(([, pending]) => pending.done),
+    );
     for (const [name, active] of [...this._active]) {
       if (this._project.sync !== sync) return;
       if (active.plugin.source === 'project' && !wanted.has(active.plugin.dir))
