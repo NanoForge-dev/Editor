@@ -26,8 +26,9 @@ beforeEach(() => {
   host = new ServerPluginHost(new RpcRouter<RequestContext>(), {}, logs);
 });
 
-afterEach(() => {
-  host.dispose();
+afterEach(async () => {
+  /** Stops what the test left running before its folders go, a shadowed copy run again included. */
+  while (host.active.length) await Promise.all(host.active.map((name) => host.deactivate(name)));
   rmSync(root, { recursive: true, force: true });
 });
 
