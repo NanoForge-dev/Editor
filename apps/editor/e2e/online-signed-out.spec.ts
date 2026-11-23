@@ -87,3 +87,12 @@ test('a hosted editor asks a signed-out visitor to sign in', async ({ page }) =>
   /** Signed out, the editor makes no call that needs a user. */
   expect(refused, 'calls refused for want of a user').toEqual([]);
 });
+
+test('a signed-out visitor opening a project is asked to sign in', async ({ page }) => {
+  await page.goto(`${URL}/project/any`);
+  await expect(page.getByRole('heading', { name: 'Sign in to open this project' })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText('Your session expired')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+});
