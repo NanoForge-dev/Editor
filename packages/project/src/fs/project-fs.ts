@@ -20,6 +20,8 @@ import type { ContentCache, TreeCache } from '../cache/cache.type';
 import { sha1Hex } from '../cache/sha1';
 
 const decoder = new TextDecoder();
+/** Stats of a remote change batch on their way at once (a checkout touches thousands). */
+const CONCURRENT_STATS = 16;
 
 /** Hides files from the whole editor (see the server's file system). */
 export const NFIGNORE_FILE = '.nfignore';
@@ -319,24 +321,35 @@ export class ProjectFs implements Disposable {
     /**
      * Every change is checked with a stat, deletions included: events come late and out of order
      * (the echo of a deletion after the file was made again), the stat tells what is there now.
+     * A few stats are on their way at once; their answers are applied in the batch's order.
      */
-    for (const change of changes) {
+    const stats: Promise<{ sent: number; entry: FileEntry | null }>[] = [];
+    const stat = (path: string) => {
       const sent = this._clock;
-      const entry = await this._fs
-        .stat({ project: this.projectId, path: change.path })
-        .catch(() => null);
+      return this._fs
+        .stat({ project: this.projectId, path })
+        .catch(() => null)
+        .then((entry) => ({ sent, entry }));
+    };
+    /** Removals of this batch: the stats sent with them are not older than them. */
+    const own = new Set<number>();
+    for (const [index, change] of changes.entries()) {
+      while (stats.length < Math.min(changes.length, index + CONCURRENT_STATS))
+        stats.push(stat(changes[stats.length]!.path));
+      const { sent, entry } = await stats[index]!;
       if (!entry) {
-        if (change.type !== 'deleted' || this._changedSince(change.path, sent)) continue;
+        if (change.type !== 'deleted' || this._changedSince(change.path, sent, own)) continue;
         const prefix = `${change.path}/`;
         if (![...this._tree.keys()].some((key) => key === change.path || key.startsWith(prefix)))
           continue;
         this._removeFromTree(change.path);
+        own.add(this._clock);
         relevant.push(change);
         continue;
       }
       const previous = before.get(change.path) ?? this._tree.get(change.path);
       /** A newer update already has the path: a read's is still told, a save told itself. */
-      if (!this._changedSince(change.path, sent)) this._setEntry(change.path, entry);
+      if (!this._changedSince(change.path, sent, own)) this._setEntry(change.path, entry);
       const now = this._tree.get(change.path);
       /** A save's own echo is absorbed once; any other content lands and forgets the save. */
       const saved = this._saved.get(change.path);
@@ -446,15 +459,19 @@ export class ProjectFs implements Disposable {
     this._changedAt.set(path, ++this._clock);
   }
 
-  /** Whether the tree changed at `path` (or removed a folder holding it) after tick `sent`. */
-  private _changedSince(path: string, sent: number): boolean {
-    return (this._changedAt.get(path) ?? 0) > sent || this._removedSince(path, sent);
+  /**
+   * Whether the tree changed at `path` (or removed a folder holding it) after tick `sent`,
+   * removals at the `ignored` ticks aside.
+   */
+  private _changedSince(path: string, sent: number, ignored?: ReadonlySet<number>): boolean {
+    return (this._changedAt.get(path) ?? 0) > sent || this._removedSince(path, sent, ignored);
   }
 
   /** Whether `path`, or a folder holding it, left the tree after tick `sent`. */
-  private _removedSince(path: string, sent: number): boolean {
+  private _removedSince(path: string, sent: number, ignored?: ReadonlySet<number>): boolean {
     for (let at = path; ; at = at.slice(0, at.lastIndexOf('/'))) {
-      if ((this._removedAt.get(at) ?? 0) > sent) return true;
+      const removed = this._removedAt.get(at) ?? 0;
+      if (removed > sent && !ignored?.has(removed)) return true;
       if (!at.includes('/')) return false;
     }
   }

@@ -278,6 +278,41 @@ describe('ProjectFs races', () => {
     fs.dispose();
   });
 
+  it('checks a large change batch 16 stats at a time, and tells it in its order', async () => {
+    const server = fakeServer({});
+    const fs = await open(server, new MemoryContentCache());
+    const paths = Array.from({ length: 40 }, (_, index) => `f${index}.ts`);
+    const answers = paths.map(() => held<FileEntry | null>());
+    server.stats.push(...answers.map((answer) => answer.promise));
+    const changes: FileChange[] = [];
+    const subscription = fs.onDidChange((batch) => changes.push(...batch));
+    server.change(paths.map((path) => ({ type: 'created', path, kind: 'file' })));
+    await settle();
+    expect(server.stats).toHaveLength(40 - 16);
+    for (const [index, answer] of [...answers.entries()].reverse())
+      answer.release(fileEntry(paths[index]!, 'x'));
+    await settle();
+    expect(changes.map((change) => change.path)).toEqual(paths);
+    subscription.dispose();
+    fs.dispose();
+  });
+
+  it('keeps a file a batch made in a folder the same batch saw deleted', async () => {
+    const server = fakeServer({});
+    const folder: FileEntry = { path: 'dist', kind: 'directory', size: 0, mtime: 1 };
+    server.lists.push(Promise.resolve([folder]));
+    const fs = await open(server, new MemoryContentCache());
+    server.stats.push(Promise.resolve(null), Promise.resolve(fileEntry('dist/a.js', 'a')));
+    server.change([
+      { type: 'deleted', path: 'dist', kind: 'directory' },
+      { type: 'created', path: 'dist/a.js', kind: 'file' },
+    ]);
+    await settle();
+    expect(fs.entry('dist')).toBeUndefined();
+    expect(fs.entry('dist/a.js')?.hash).toBe(sha1('a'));
+    fs.dispose();
+  });
+
   it('tells an outside change back to what the editor saved', async () => {
     const server = fakeServer({ 'a.ts': 'old' });
     const fs = await open(server, new MemoryContentCache());
