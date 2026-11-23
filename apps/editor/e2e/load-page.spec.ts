@@ -13,7 +13,9 @@ test('an error that replaces the loading view takes focus', async ({ page }) => 
   await page.getByRole('button', { name: 'Open in restricted mode', exact: true }).click();
   const title = page.getByRole('heading', { name: 'No project folder at missing-folder' });
   await expect(title).toBeFocused();
-  await expect(title).toHaveAccessibleDescription(/Check the path/);
+  await expect(title).toHaveAccessibleDescription(
+    /Check the path.*No project directory at missing-folder/,
+  );
 });
 
 test('the error of a project page takes focus', async ({ page }) => {
@@ -35,6 +37,9 @@ test('a failed new project keeps its dialog and the focus', async ({ page }) => 
   await dialog.getByPlaceholder('my-game').fill('pong');
   const submit = dialog.getByRole('button', { name: 'Create project' });
   await submit.click();
+  /** Closing while the project is made would leave the request running. */
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('alert')).toContainText('A folder named pong already exists');
   await expect(dialog.getByPlaceholder('my-game')).toHaveValue('pong');
   await expect(submit).toBeFocused();

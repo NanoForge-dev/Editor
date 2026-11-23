@@ -17,6 +17,7 @@
    * out (its hint as the description) rather than focus falling to the page body.
    */
   const focusOn = (shown: ErrorDescription) => (title: HTMLElement) => {
+    /** Reading `shown` makes the attachment re-run, and focus again, on each new error. */
     void shown;
     title.focus();
   };
@@ -37,7 +38,9 @@
     <h1
       class="title"
       tabindex="-1"
-      aria-describedby={error.hint ? 'loading-hint' : undefined}
+      aria-describedby={[error.hint && 'loading-hint', error.detail && 'loading-detail']
+        .filter(Boolean)
+        .join(' ') || undefined}
       {@attach focusOn(error)}
     >
       {error.title}
@@ -57,7 +60,7 @@
         {/each}
       </div>
     {/if}
-    {#if error.detail}<p class="detail" role="alert">{error.detail}</p>{/if}
+    {#if error.detail}<p class="detail" id="loading-detail">{error.detail}</p>{/if}
   {:else}
     <div
       class="bar"

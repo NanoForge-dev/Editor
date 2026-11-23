@@ -223,6 +223,8 @@
 
 <Dialog
   bind:open={creating}
+  beforeclose={() => !busy}
+  onclose={() => (error = undefined)}
   title="New project"
   description="Creates a NanoForge game workspace with nf new."
 >
@@ -277,7 +279,13 @@
     {#if busy}<p class="status" role="status">{busy}…</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="buttons">
-      <Button onclick={() => (creating = false)}>Cancel</Button>
+      <Button
+        onclick={() => {
+          if (busy) return;
+          creating = false;
+          error = undefined;
+        }}>Cancel</Button
+      >
       <Button variant="primary" type="submit" disabled={!draft.name || !!nameError}
         >Create project</Button
       >
