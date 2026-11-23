@@ -232,7 +232,6 @@
     height: 100%;
     padding: var(--nf-space-2);
     overflow: auto;
-    outline: none;
   }
   .grid.drop {
     box-shadow: inset 0 0 0 2px var(--nf-color-accent);
