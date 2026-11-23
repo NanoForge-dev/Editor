@@ -219,6 +219,26 @@ describe('overlays', () => {
     expect(onSelect).toHaveBeenCalledOnce();
   });
 
+  it('Menu announces the on or off state of toggle items', async () => {
+    const onSelect = vi.fn();
+    const screen = await render(MenuHarness, {
+      items: [
+        { kind: 'item', id: 'hidden', label: 'Hidden files', checked: true, onSelect },
+        { kind: 'item', id: 'wrap', label: 'Word wrap', checked: false, onSelect: vi.fn() },
+        { kind: 'item', id: 'save', label: 'Save', onSelect: vi.fn() },
+      ],
+    });
+    await screen.getByRole('button', { name: 'File' }).click();
+    const hidden = page.getByRole('menuitemcheckbox', { name: 'Hidden files' });
+    await expect.element(hidden).toHaveAttribute('aria-checked', 'true');
+    await expect
+      .element(page.getByRole('menuitemcheckbox', { name: 'Word wrap' }))
+      .toHaveAttribute('aria-checked', 'false');
+    await expect.element(page.getByRole('menuitem', { name: 'Save' })).toBeVisible();
+    await hidden.click();
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
   it('Dialog closes with Escape', async () => {
     const onclose = vi.fn();
     await render(Dialog, {

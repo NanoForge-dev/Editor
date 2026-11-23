@@ -22,6 +22,19 @@
         <MenuEntries items={entry.items} />
       </DropdownMenu.SubContent>
     </DropdownMenu.Sub>
+  {:else if entry.checked !== undefined}
+    <DropdownMenu.CheckboxItem
+      class="nf-menu-item"
+      checked={entry.checked}
+      disabled={entry.disabled ?? false}
+      onSelect={entry.onSelect}
+    >
+      <span class="nf-menu-check" aria-hidden="true">
+        {#if entry.checked}<Icon name="check" size={14} />{/if}
+      </span>
+      <span class="nf-menu-label">{entry.label}</span>
+      {#if entry.shortcut}<kbd class="nf-menu-shortcut">{entry.shortcut}</kbd>{/if}
+    </DropdownMenu.CheckboxItem>
   {:else}
     <DropdownMenu.Item
       class="nf-menu-item"
@@ -29,10 +42,7 @@
       onSelect={entry.onSelect}
     >
       <span class="nf-menu-check">
-        {#if entry.checked}<Icon name="check" size={14} />{:else if entry.icon}<Icon
-            name={entry.icon}
-            size={14}
-          />{/if}
+        {#if entry.icon}<Icon name={entry.icon} size={14} />{/if}
       </span>
       <span class="nf-menu-label">{entry.label}</span>
       {#if entry.shortcut}<kbd class="nf-menu-shortcut">{entry.shortcut}</kbd>{/if}

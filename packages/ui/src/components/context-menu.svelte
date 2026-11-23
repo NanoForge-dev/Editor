@@ -33,7 +33,19 @@
             </BitsContextMenu.SubTrigger>
             <BitsContextMenu.SubContent class="nf-popover nf-menu">
               {#each entry.items as child, childIndex (childIndex)}
-                {#if child.kind === 'item'}
+                {#if child.kind === 'item' && child.checked !== undefined}
+                  <BitsContextMenu.CheckboxItem
+                    class="nf-menu-item"
+                    checked={child.checked}
+                    disabled={child.disabled ?? false}
+                    onSelect={child.onSelect}
+                  >
+                    <span class="nf-menu-check" aria-hidden="true">
+                      {#if child.checked}<Icon name="check" size={14} />{/if}
+                    </span>
+                    <span class="nf-menu-label">{child.label}</span>
+                  </BitsContextMenu.CheckboxItem>
+                {:else if child.kind === 'item'}
                   <BitsContextMenu.Item
                     class="nf-menu-item"
                     disabled={child.disabled ?? false}
@@ -48,6 +60,19 @@
               {/each}
             </BitsContextMenu.SubContent>
           </BitsContextMenu.Sub>
+        {:else if entry.checked !== undefined}
+          <BitsContextMenu.CheckboxItem
+            class="nf-menu-item"
+            checked={entry.checked}
+            disabled={entry.disabled ?? false}
+            onSelect={entry.onSelect}
+          >
+            <span class="nf-menu-check" aria-hidden="true">
+              {#if entry.checked}<Icon name="check" size={14} />{/if}
+            </span>
+            <span class="nf-menu-label">{entry.label}</span>
+            {#if entry.shortcut}<kbd class="nf-menu-shortcut">{entry.shortcut}</kbd>{/if}
+          </BitsContextMenu.CheckboxItem>
         {:else}
           <BitsContextMenu.Item
             class="nf-menu-item"
@@ -55,10 +80,7 @@
             onSelect={entry.onSelect}
           >
             <span class="nf-menu-check">
-              {#if entry.checked}<Icon name="check" size={14} />{:else if entry.icon}<Icon
-                  name={entry.icon}
-                  size={14}
-                />{/if}
+              {#if entry.icon}<Icon name={entry.icon} size={14} />{/if}
             </span>
             <span class="nf-menu-label">{entry.label}</span>
             {#if entry.shortcut}<kbd class="nf-menu-shortcut">{entry.shortcut}</kbd>{/if}

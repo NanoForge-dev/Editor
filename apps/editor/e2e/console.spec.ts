@@ -86,8 +86,14 @@ test('console: groups, levels, search, repeats, values and file links', async ({
 
   await page.getByRole('button', { name: 'Sources' }).click();
   await page.getByRole('menuitem', { name: 'Plugins' }).click();
-  await page.getByRole('menuitem', { name: '@acme/hello' }).click();
+  const source = page.getByRole('menuitemcheckbox', { name: '@acme/hello' });
+  await expect(source).toHaveAttribute('aria-checked', 'true');
+  await source.click();
   await expect(hello).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sources' }).click();
+  await page.getByRole('menuitem', { name: 'Plugins' }).click();
+  await expect(source).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Sources' }).click();
   await page.getByRole('menuitem', { name: 'Show every source' }).click();
   await expect(hello.filter({ hasText: 'Hello state' })).toHaveCount(1);

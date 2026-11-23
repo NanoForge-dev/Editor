@@ -7,6 +7,7 @@ export type MenuEntry =
       readonly shortcut?: string;
       readonly icon?: string;
       readonly disabled?: boolean;
+      /** Set on a toggle: a `menuitemcheckbox` with a check icon when true. */
       readonly checked?: boolean;
       readonly onSelect: () => void;
     }
