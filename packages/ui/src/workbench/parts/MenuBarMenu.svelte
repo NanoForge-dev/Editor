@@ -21,8 +21,12 @@
   let items = $state<MenuEntry[]>([]);
   /** Opened by hover while another menu was open: the click that follows keeps it open. */
   let openedOnEnter = false;
-  /** Where a click or focus outside the bar went: the menu gives the focus there on close. */
+  let trigger = $state<HTMLElement | null>(null);
+  let content = $state<HTMLElement | null>(null);
+  /** Clicked outside the bar while the menu was open. */
   let outside: Element | null = null;
+  /** Focused outside the bar while the menu was open (Monaco focuses a sibling of the click). */
+  let focusTarget: HTMLElement | null = null;
 
   /**
    * shortcut: the handlers below wrap bits-ui 2.19.5 internals (held there by Editor #285): the
@@ -31,14 +35,36 @@
    */
   type Handler<E extends Event> = (event: E) => void;
 
-  const leftBar = (target: Element) => {
-    outside = target.closest('[role="menubar"]') ? null : target;
+  const inBar = (target: Element) =>
+    Boolean(trigger?.closest('[role="menubar"]')?.contains(target));
+  const forget = () => {
+    outside = null;
+    focusTarget = null;
   };
-  /** The menu traps the focus, so the field clicked outside lost it: give it back. */
-  const FOCUSABLE = 'input, textarea, select, button, a[href], [tabindex], [contenteditable]';
+  /** The menu traps the focus, so what was clicked outside lost it: give it back. */
+  const CLICK_FOCUSABLE = [
+    'input:not(:disabled)',
+    'textarea:not(:disabled)',
+    'select:not(:disabled)',
+    'button:not(:disabled)',
+    'a[href]',
+    '[tabindex]',
+    '[contenteditable]:not([contenteditable="false"])',
+  ].join(', ');
 
   $effect(() => {
     if (open) items = resolveMenu(context, id);
+  });
+
+  $effect(() => {
+    if (!open) return;
+    const onfocusin = (event: FocusEvent) => {
+      const [target] = event.composedPath();
+      if (target instanceof HTMLElement && !content?.contains(target) && !inBar(target))
+        focusTarget = target;
+    };
+    document.addEventListener('focusin', onfocusin, true);
+    return () => document.removeEventListener('focusin', onfocusin, true);
   });
 </script>
 
@@ -47,12 +73,12 @@
     open = value;
     if (!value) openedOnEnter = false;
     if (value) {
-      outside = null;
+      forget();
       onactivate();
     }
   }}
 >
-  <Menubar.Trigger>
+  <Menubar.Trigger bind:ref={trigger}>
     {#snippet child({ props })}
       <button
         {...props}
@@ -76,6 +102,7 @@
   </Menubar.Trigger>
   <Menubar.Portal>
     <Menubar.Content
+      bind:ref={content}
       class="nf-popover nf-menu"
       align="start"
       sideOffset={2}
@@ -83,14 +110,15 @@
         const target = event.target as Element;
         /** bits-ui spares only a dropdown's own trigger: a click on this title is not outside. */
         if (target.closest(`[data-menu="${CSS.escape(id)}"]`)) event.preventDefault();
-        else leftBar(target);
+        else outside = inBar(target) ? null : target;
       }}
-      onFocusOutside={(event) => leftBar(event.target as Element)}
+      onEscapeKeydown={forget}
       onCloseAutoFocus={(event) => {
-        if (!outside) return;
+        const target = focusTarget ?? outside?.closest<HTMLElement>(CLICK_FOCUSABLE);
+        forget();
+        if (!target) return;
         event.preventDefault();
-        outside.closest<HTMLElement>(FOCUSABLE)?.focus();
-        outside = null;
+        target.focus();
       }}
     >
       <MenuEntries {items} />

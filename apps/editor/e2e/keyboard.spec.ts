@@ -170,7 +170,11 @@ test('a command picked with the mouse gives the focus back to its menu title', a
   const theme = () => page.evaluate(() => document.documentElement.dataset.nfTheme);
   const toggleTheme = async () => {
     await view.click();
-    await page.getByRole('menuitem', { name: 'Toggle light/dark theme' }).click();
+    /** A checkbox item once the menu items show their toggle state (Editor #311). */
+    await page
+      .getByRole('menuitem', { name: 'Toggle light/dark theme' })
+      .or(page.getByRole('menuitemcheckbox', { name: 'Dark theme' }))
+      .click();
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(view).toBeFocused();
   };

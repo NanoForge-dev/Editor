@@ -68,7 +68,7 @@
 <header class="top">
   <div class="start">
     {@render brand?.()}
-    <nav aria-label="Main menu">
+    <nav>
       <Menubar.Root aria-label="Main menu">
         {#snippet child({ props })}
           <div
