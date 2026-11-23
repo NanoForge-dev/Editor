@@ -7,7 +7,9 @@ import { type InstalledPackage, RegistryContract } from '@nanoforge-dev/editor-p
 import { RpcError, type RpcRouter } from '@nanoforge-dev/editor-rpc';
 import {
   DirectoryRegistry,
+  LOCK_FILE,
   type OutdatedPackage,
+  PACKAGES_FILE,
   ProjectPackages,
   type Registry,
   RegistryClient,
@@ -93,13 +95,16 @@ export const implementRegistryRpc = (
         await refuseLinks(root, ['nf_modules', scope, entry]);
     }
   };
-  /** A project's packages; `what` (a change) needs a trusted project with no link in nf_modules. */
+  /** A project's packages; `what` (a change) needs a trusted project, with no link in its way. */
   const packagesOf = async (session: RequestContext['session'], project: string, what?: string) => {
     localOnly();
     const open = projects.get(session, project);
     if (what) {
       projects.assertTrusted(open, what);
       await refuseModuleLinks(open.root);
+      /** Registry 3.0.1 reads these through a link and writes tsconfig.json through one. */
+      for (const file of ['tsconfig.json', PACKAGES_FILE, LOCK_FILE])
+        await refuseLinks(open.root, [file]);
     }
     return new ProjectPackages(open.root, registry);
   };

@@ -1,6 +1,7 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -295,6 +296,41 @@ describe('registry', () => {
       registry.installPackage({ project: id, name: '@acme/shapes' }),
     ).rejects.toMatchObject(refused);
     expect(readdirSync(victim).sort()).toEqual(['documents', 'notes.txt']);
+  });
+
+  it('never reads or writes the project files of packages through a symbolic link', async () => {
+    const registry = client.api(RegistryContract);
+    const root = join(workspace, 'linked-files');
+    cpSync(join(FIXTURES, 'pong-network'), root, { recursive: true });
+    const id = await openTrustedProject(client, 'linked-files');
+    await registry.installPackage({ project: id, name: '@acme/shapes' });
+    const refused = { code: 'BAD_REQUEST', message: expect.stringMatching(/symbolic link/) };
+    const link = (file: string, target: string) => {
+      rmSync(join(root, file), { force: true });
+      symlinkSync(target, join(root, file));
+    };
+
+    const outside = join(workspace, 'linked-files-tsconfig.json');
+    writeFileSync(outside, '{}\n');
+    link('tsconfig.json', outside);
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    expect(readFileSync(outside, 'utf8')).toBe('{}\n');
+
+    const nowhere = join(workspace, 'linked-files-nowhere.json');
+    link('tsconfig.json', nowhere);
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    expect(existsSync(nowhere)).toBe(false);
+    rmSync(join(root, 'tsconfig.json'));
+
+    const list = join(workspace, 'linked-files-list.json');
+    writeFileSync(list, JSON.stringify({ packages: { '@acme/render': '^1.0.0' } }));
+    link('nanoforge.packages.json', list);
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    await expect(
+      registry.installPackage({ project: id, name: '@acme/shapes' }),
+    ).rejects.toMatchObject(refused);
+    expect(lstatSync(join(root, 'nanoforge.packages.json')).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(root, 'nf_modules/@acme/render'))).toBe(false);
   });
 
   it('never installs or removes project plugins through a symbolic link', async () => {
