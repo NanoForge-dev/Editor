@@ -122,6 +122,23 @@ describe('ClientProject reopen', () => {
     project.dispose();
   });
 
+  it('opens nothing once disposed during the reopen', async () => {
+    let answer!: (recent: RecentProject[]) => void;
+    const projects = {
+      recent: vi.fn(() => new Promise<RecentProject[]>((resolve) => (answer = resolve))),
+      open: vi.fn(() => Promise.resolve({ id: 'p', name: 'p', trusted: false })),
+    };
+    const server = fakeRpc(projects);
+    const { project, lost } = await start(server);
+    server.lose();
+    await settle();
+    project.dispose();
+    answer([RECENT]);
+    await settle();
+    expect(projects.open).not.toHaveBeenCalled();
+    expect(lost).not.toHaveBeenCalled();
+  });
+
   it('opens a project lost again and again only once', async () => {
     const projects = {
       recent: vi.fn(() => Promise.resolve([RECENT])),

@@ -42,7 +42,7 @@ export class ClientProject implements Disposable, EngineLibProvider {
   private _reopening: Promise<void> | undefined;
   /** When the last reopen began: a project lost again right after it is given up. */
   private _reopenedAt = -Infinity;
-  /** Given up: nothing is opened again. */
+  /** Given up or disposed: nothing is opened again. */
   private _done = false;
   /** Lost again while the reopen was following the project again. */
   private _lostAgain = false;
@@ -54,7 +54,6 @@ export class ClientProject implements Disposable, EngineLibProvider {
    * The server closed the project and it could not be opened again here (no recent entry, another
    * folder or trust, a failed open, or lost again at once): the tab should say it is not open
    * anymore. Fires once.
-   * @internal for the project page.
    */
   readonly onDidLose: Event<void> = this._onDidLose.event;
 
@@ -95,6 +94,7 @@ export class ClientProject implements Disposable, EngineLibProvider {
   }
 
   dispose(): void {
+    this._done = true;
     this._store.dispose();
     this._onDidLose.dispose();
   }
@@ -135,8 +135,10 @@ export class ClientProject implements Disposable, EngineLibProvider {
       this._reopenedAt = Date.now();
       const api = this._rpc.api(ProjectsContract);
       const known = (await api.recent(null)).find((project) => project.id === this.id);
+      if (this._done) return;
       if (!known) return this._giveUp();
       const opened = await api.open(known.ref);
+      if (this._done) return;
       /**
        * shortcut: the server copy opened here stays open (the contract has no close, and the
        * session holds it); the sweep frees it once the tab is gone. Add a close when it matters.
@@ -146,9 +148,11 @@ export class ClientProject implements Disposable, EngineLibProvider {
       this._lostAgain = false;
       this._subscribeModel();
       await this.fs.reattach();
-      if (this._lostAgain) this._giveUp();
+      if (this._lostAgain && !this._done) this._giveUp();
     })()
-      .catch(() => this._giveUp())
+      .catch(() => {
+        if (!this._done) this._giveUp();
+      })
       .finally(() => (this._reopening = undefined));
     return this._reopening;
   }
