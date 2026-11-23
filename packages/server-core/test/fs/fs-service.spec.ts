@@ -520,6 +520,9 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     symlinkSync('missing', join(root, 'from/l'));
     await expect(fs.copy('from', 'to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(existsSync(join(root, 'to'))).toBe(false);
+    /** Nor the folders made to hold it. */
+    await expect(fs.copy('from', 'new/deep/to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(existsSync(join(root, 'new'))).toBe(false);
   });
 
   it('copies a link named by the copy as a link, and never copies into a link', async () => {

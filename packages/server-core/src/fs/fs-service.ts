@@ -352,6 +352,12 @@ export class ProjectFileSystem {
       const source = isLink ? named.target : named.real;
       if (!isLink && (target === source || target.startsWith(`${source}${sep}`)))
         throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
+      /** What a failed copy to a new place removes: the first folder it had to make, or `target`. */
+      let made: string | undefined;
+      for (let folder = target; !(await lstat(folder).catch(() => undefined));) {
+        made = folder;
+        folder = dirname(folder);
+      }
       await mkdir(dirname(target), { recursive: true });
       const walk: CopyWalk = {
         overwrite,
@@ -359,7 +365,6 @@ export class ProjectFileSystem {
         links: [],
         limit: limiter(COPY_CONCURRENCY),
       };
-      const created = !(await lstat(target).catch(() => undefined));
       try {
         /** Paths of the walk are where the entries really go (`target`), as the guards read them. */
         const realRoot = await realpath(this.root);
@@ -367,7 +372,7 @@ export class ProjectFileSystem {
         await copyLinks(walk);
       } catch (error) {
         /** A copy to a new place is all or nothing. */
-        if (created) await removeMade(target);
+        if (made) await removeMade(made);
         return mapError(error, to);
       }
       return (await this.stat(to))!;
