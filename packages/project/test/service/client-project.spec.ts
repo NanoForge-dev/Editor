@@ -28,9 +28,14 @@ const fakeRpc = (projects: {
   const streams: Record<string, OnError[]> = { changes: [], model: [] };
   /** Every new `fs.changes` stream after the first is refused at once. */
   let refuseNewStreams = false;
+  /** Answers of `fs.list` the test holds back, in call order (else an empty tree). */
+  const lists: Promise<[]>[] = [];
+  let reconnected: (() => void) | undefined;
   const rpc = {
     api: (contract: unknown) =>
-      contract === ProjectsContract ? projects : { list: () => Promise.resolve([]) },
+      contract === ProjectsContract
+        ? projects
+        : { list: () => lists.shift() ?? Promise.resolve([]) },
     subscribe: (
       _contract: unknown,
       topic: string,
@@ -43,12 +48,17 @@ const fakeRpc = (projects: {
         queueMicrotask(() => handlers.onError(new RpcError('NOT_FOUND', 'Project p is not open')));
       return { dispose: () => undefined };
     },
-    onDidReconnect: () => ({ dispose: () => undefined }),
+    onDidReconnect: (listener: () => void) => {
+      reconnected = listener;
+      return { dispose: () => undefined };
+    },
   } as unknown as RpcClient;
   return {
     rpc,
     streams,
+    lists,
     refuseNewStreams: () => (refuseNewStreams = true),
+    reconnect: () => reconnected?.(),
     /** The server's sweep closed the project: its change stream is refused. */
     lose: () => streams.changes!.at(-1)!(new RpcError('NOT_FOUND', 'Project p is not open')),
   };
@@ -154,6 +164,27 @@ describe('ClientProject reopen', () => {
     await settle();
     expect(projects.open).toHaveBeenCalledOnce();
     expect(lost).toHaveBeenCalledOnce();
+    project.dispose();
+  });
+
+  it('tries again on the next loss when the open may pass', async () => {
+    const projects = {
+      recent: vi.fn(() => Promise.resolve([RECENT])),
+      open: vi
+        .fn()
+        .mockRejectedValueOnce(new RpcError('UNAVAILABLE', 'Editor server unreachable'))
+        .mockResolvedValue({ id: 'p', name: 'p', trusted: false }),
+    };
+    const server = fakeRpc(projects);
+    const { project, lost } = await start(server);
+    server.lose();
+    await settle();
+    expect(lost).not.toHaveBeenCalled();
+    server.lose();
+    await settle();
+    expect(projects.open).toHaveBeenCalledTimes(2);
+    expect(server.streams.changes).toHaveLength(2);
+    expect(lost).not.toHaveBeenCalled();
     project.dispose();
   });
 });

@@ -33,6 +33,9 @@ export const memoryCacheFactory = (): CacheFactory => {
   return { contents: () => contents, tree: () => new MemoryTreeCache() };
 };
 
+/** Answers that say the project can't be opened again here (others may pass: offline, timeout). */
+const DEFINITE = new Set(['NOT_FOUND', 'FORBIDDEN', 'UNAUTHORIZED']);
+
 /** A project opened in this editor window. */
 export class ClientProject implements Disposable, EngineLibProvider {
   private readonly _store = new DisposableStore();
@@ -51,9 +54,9 @@ export class ClientProject implements Disposable, EngineLibProvider {
   /** Apps as the kernel sees them (engine lib gating). */
   readonly apps: Observable<readonly AppInfo[]>;
   /**
-   * The server closed the project and it could not be opened again here (no recent entry, another
-   * folder or trust, a failed open, or lost again at once): the tab should say it is not open
-   * anymore. Fires once.
+   * The server closed the project and it can't be opened again here (no recent entry, another id
+   * or trust, a refused request, or lost again at once): the tab should say it is not open
+   * anymore. Fires once. A failure that may pass (offline, timeout) waits for the next loss.
    * @internal for the project page.
    */
   readonly onDidLose: Event<void> = this._onDidLose.event;
@@ -151,8 +154,11 @@ export class ClientProject implements Disposable, EngineLibProvider {
       await this.fs.reattach();
       if (this._lostAgain && !this._done) this._giveUp();
     })()
-      .catch(() => {
-        if (!this._done) this._giveUp();
+      .catch((error: unknown) => {
+        if (this._done) return;
+        if (DEFINITE.has(errorCodeOf(error) ?? '')) return this._giveUp();
+        /** It may pass: the next reconnect's refusal tries again. */
+        this._reopenedAt = -Infinity;
       })
       .finally(() => (this._reopening = undefined));
     return this._reopening;
