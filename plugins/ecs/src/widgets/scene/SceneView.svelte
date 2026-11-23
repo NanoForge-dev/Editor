@@ -1,11 +1,17 @@
 <script lang="ts">
   import { documentHistoryId } from '@nanoforge-dev/editor-sdk';
-  import { Button, EmptyState, type WidgetInstance } from '@nanoforge-dev/editor-sdk/ui';
+  import {
+    Button,
+    EmptyState,
+    type WidgetInstance,
+    formatKeybinding,
+  } from '@nanoforge-dev/editor-sdk/ui';
 
   import { EcsServiceToken } from '../../service/ecs-service';
   import { ecsData } from '../../service/ecs-data';
   import { LiveServiceToken } from '../../live/live-service';
   import { type SceneShape, buildScene, withLivePositions } from '../../scene/build-scene';
+  import { addSceneCamera } from '../../scene/scene-cameras';
   import { panelServices } from '../../session/panel-services';
   import { type KeyMove, keyNudges, nudgeStep } from './key-nudges';
   import { moveShape } from './move-shape';
@@ -70,6 +76,13 @@
   let svg = $state<SVGSVGElement>();
   let pan = $state<{ clientX: number; clientY: number; x: number; y: number }>();
   let drag = $state<{ entity: string; dx: number; dy: number; startX: number; startY: number }>();
+  /** The zoom and pan commands (keys from the keymap) move this view. */
+  $effect(() =>
+    addSceneCamera({
+      contains: (element) => !!element && !!root?.contains(element),
+      change: (next) => (view = next(view)),
+    }),
+  );
 
   const toScene = (event: MouseEvent) => {
     const point = svg!.createSVGPoint();
@@ -210,7 +223,7 @@
       role="application"
       aria-label="2D scene"
       aria-roledescription="scene"
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown = - 0"
       tabindex="0"
       onkeydown={nudge}
       onblur={nudges.flush}
@@ -284,8 +297,8 @@
         : $playing
           ? 'Dragging moves the entity in the running game.'
           : `Drag an entity to move it in ${$location?.label ?? 'main.ts'}.`}
-      Arrow keys move the selected entity (Shift: 10 units). Scroll to zoom; drag the background or use
-      the middle button to pan.
+      Arrow keys move the selected entity (Shift: 10 units). Scroll or press + and - to zoom, 0 to fit;
+      drag the background, use the middle button or {formatKeybinding('Mod')}+arrows to pan.
     </p>
   {/if}
 </div>

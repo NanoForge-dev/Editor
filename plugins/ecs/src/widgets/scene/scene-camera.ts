@@ -43,3 +43,17 @@ export const zoomAround = (
     height: view.height * ratio,
   };
 };
+
+/** The view one wheel step in (`direction` 1) or out (-1), around its centre: the keys' zoom. */
+export const zoomCentered = (view: SceneViewBox, direction: 1 | -1): SceneViewBox =>
+  zoomAround(view, { x: view.x + view.width / 2, y: view.y + view.height / 2 }, -direction);
+
+/** The share of the view one pan key press moves it by. */
+const PAN_STEP = 0.1;
+
+/** The view moved by `dx`, `dy` steps of a tenth of its size (the zoom stays). */
+export const panBy = (view: SceneViewBox, dx: number, dy: number): SceneViewBox => ({
+  ...view,
+  x: view.x + dx * view.width * PAN_STEP,
+  y: view.y + dy * view.height * PAN_STEP,
+});

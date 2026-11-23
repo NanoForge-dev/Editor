@@ -266,6 +266,42 @@ test('drags an entity in the 2D scene: its position is written to main.ts', asyn
   await page.getByRole('tab', { name: 'Project' }).click();
 });
 
+test('zooms and pans the 2D scene from the keyboard', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Scene', exact: true }).click();
+  const scene = page.getByRole('application', { name: '2D scene' });
+  await expect(scene).toBeVisible();
+  const zoom = page.getByLabel('Zoom', { exact: true });
+  const fit = page.getByRole('button', { name: 'Fit', exact: true });
+  const viewBox = async () => (await scene.getAttribute('viewBox'))!.split(' ').map(Number);
+  const fitted = await viewBox();
+
+  /** Keys typed in a text field elsewhere leave the view alone. */
+  await page.keyboard.press('ControlOrMeta+Shift+P');
+  const palette = page.getByRole('combobox', { name: 'Command palette' });
+  await expect(palette).toBeFocused();
+  await palette.pressSequentially('=-0');
+  await page.keyboard.press('Escape');
+  expect(await viewBox()).toEqual(fitted);
+
+  await scene.focus();
+  await page.keyboard.press('=');
+  await expect(zoom).toHaveText('115%');
+  await page.keyboard.press('-');
+  await expect(zoom).toHaveText('100%');
+  await page.keyboard.press('=');
+  await expect(zoom).toHaveText('115%');
+  const zoomed = await viewBox();
+  await page.keyboard.press('ControlOrMeta+ArrowRight');
+  await page.keyboard.press('ControlOrMeta+ArrowDown');
+  await expect.poll(async () => (await viewBox())[0]).toBeGreaterThan(zoomed[0]!);
+  await expect.poll(async () => (await viewBox())[1]).toBeGreaterThan(zoomed[1]!);
+  await expect(fit).toBeEnabled();
+  await page.keyboard.press('0');
+  await expect(fit).toBeDisabled();
+  expect(await viewBox()).toEqual(fitted);
+  await page.getByRole('tab', { name: 'Project' }).click();
+});
+
 test('opens a component in code at its declaration, shown in the Component panel', async ({
   page,
 }) => {
