@@ -172,9 +172,12 @@ export class SessionStore {
         rejectedUntil: Date.now() + REJECTED_TTL_MS,
       });
     };
+    /** A sign-out or a drop while this check ran replaced it: its answer no longer applies. */
+    const current = () => this._verifications.get(session.id) === verification;
     verification.pending = this._options.verify(candidate).then(
       (user) => {
         delete verification.pending;
+        if (!current()) return;
         if (!user || !candidate.tokens) return reject();
         session.tokens = candidate.tokens;
         this._setUser(session, user);
@@ -183,9 +186,9 @@ export class SessionStore {
       },
       (error: unknown) => {
         delete verification.pending;
+        if (!current()) return;
         if (error instanceof RpcError && error.code !== 'UNAVAILABLE') return reject();
-        if (this._verifications.get(session.id) === verification)
-          this._verifications.delete(session.id);
+        this._verifications.delete(session.id);
         const verified =
           session.tokens?.accessToken === presented.accessToken &&
           session.tokens.refreshToken === presented.refreshToken;

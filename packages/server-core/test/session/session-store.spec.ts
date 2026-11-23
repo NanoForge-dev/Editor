@@ -148,6 +148,31 @@ describe('SessionStore', () => {
     expect(asked).toHaveLength(2);
   });
 
+  it('keeps a session signed out by a request without tokens while a check was pending', async () => {
+    let asked = 0;
+    const ada = Promise.withResolvers<undefined>();
+    const store = new SessionStore(env, {
+      verify: async () => {
+        asked++;
+        await ada.promise;
+        return { id: 'ada', name: 'Ada' };
+      },
+    });
+    const cookie = cookieOf((await store.resolve(null)).setCookies);
+
+    const check = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    const out = await store.resolve(cookie);
+    expect(out.session.user).toBeNull();
+    ada.resolve(undefined);
+    await check;
+    expect(out.session.user).toBeNull();
+    expect(out.session.tokens).toBeNull();
+
+    const back = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    await expect(back).resolves.toMatchObject({ session: { user: { id: 'ada' } } });
+    expect(asked).toBe(2);
+  });
+
   it('asks the API once about tokens it refused, and keeps signed-in users over anonymous ones', async () => {
     let asked = 0;
     const store = new SessionStore(env, {
