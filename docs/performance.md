@@ -100,6 +100,6 @@ The model is nowhere near a frame's budget: layout cost is rendering, not comput
 - The code worker script is 6.9 MiB (ts-morph and the compiler). Shrinking it means replacing ts-morph with the bare compiler API, a rewrite of the engine.
 - No budget is enforced in CI: the numbers depend on the machine.
 - The Console is not virtualized (2 000 lines by default): its re-render measured under 1 ms per frame, and `content-visibility` would make the stick-to-bottom scroll guess row heights.
-- The Console derives its view from the store's array without copying it, and builds the Sources menu only while it is open: on 2 000 lines from 40 sources, the per-frame filter dropped from 107–167 µs to 21–66 µs (Bun micro-benchmark, #272).
+- The Console derives its view from the store's array without copying it, and builds the Sources menu only while it is open: on 2 000 lines from 40 sources, the per-frame filter dropped from 107–167 µs to 21–66 µs (a Bun micro-benchmark on one machine: the figures depend on the machine, #272).
 - Monaco ships all its editor features; trimming them means listing each contribution the code editor needs.
 - Each app with its own `node_modules` has a TypeScript program of its own in the code worker, with a copy of the shared files.

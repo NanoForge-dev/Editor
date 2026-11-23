@@ -29,7 +29,10 @@ export const sourcesMenu = (
   toggle: (source: string) => void,
   showAll: () => void,
 ): MenuEntry[] => {
-  /** One pass: a source belongs to the group of its first line; a hidden source with no line is left out. */
+  /**
+   * One pass: a source belongs to the group of its first line; a hidden source with no line is
+   * left out.
+   */
   const groupOfSource = new Map<string, GroupId>();
   for (const line of lines)
     if (!groupOfSource.has(line.source)) groupOfSource.set(line.source, line.group);

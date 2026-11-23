@@ -94,8 +94,9 @@
     };
   });
   /**
-   * Every revision derives new values from the store's own array: no copy of the whole buffer. A
-   * `$derived` returning `store.lines` itself would never update (same array), so each reads `revision`.
+   * Every revision derives new values from the store's own array: no copy of the whole buffer.
+   * A `$derived` returning `store.lines` itself would never update (same array), so each reads
+   * `revision`.
    */
   const lineCount = $derived.by(() => {
     void revision;
