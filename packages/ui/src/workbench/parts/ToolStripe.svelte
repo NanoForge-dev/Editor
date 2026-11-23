@@ -47,7 +47,10 @@
   type Handler = ((event: Event) => void) | undefined;
   type TriggerProps = Record<string, unknown>;
 
-  /** The tooltip's trigger props over the context menu's, both handlers called when both set one. */
+  /**
+   * The tooltip's trigger props over the context menu's (the tab is the trigger of both), both
+   * handlers called when both set one.
+   */
   const triggerProps = (menu: TriggerProps, tip: TriggerProps): TriggerProps => {
     const merged: TriggerProps = { ...menu, ...tip };
     for (const key of Object.keys(tip)) {

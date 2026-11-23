@@ -18,7 +18,7 @@
     /** A dock slot: its tabs are icons in a stripe, the stack shows the active one's header. */
     slot?: SlotId;
     floatId?: string;
-    /** Extra controls at the start of the tab strip (float grip). */
+    /** Controls before the tab strip (float grip), outside its tab list: it owns tabs only. */
     leading?: Snippet;
   }
 
@@ -81,6 +81,11 @@
     );
   const active = $derived(stack.tabs.find((tab) => tab.instanceId === stack.active));
 
+  /**
+   * A tab is the trigger of its context menu only, so it spreads the menu's props as they are (a
+   * stripe tool is a tooltip trigger too and merges both); a handler the tab sets itself calls the
+   * menu's first.
+   */
   type Handler = ((event: Event) => void) | undefined;
 </script>
 
@@ -133,6 +138,7 @@
     </div>
   {:else}
     <div class="head">
+      {@render leading?.()}
       <div
         class="strip"
         role="tablist"
@@ -147,7 +153,6 @@
         data-count={stack.tabs.length}
         data-contains={contains}
       >
-        {@render leading?.()}
         {#each stack.tabs as tab, index (tab.instanceId)}
           <ContextMenu items={() => menu(tab.instanceId)}>
             {#snippet child({ props })}

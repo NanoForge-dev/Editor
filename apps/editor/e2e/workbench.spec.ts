@@ -231,3 +231,20 @@ test('says what each screen is for', async ({ page }) => {
     screens.getByRole('tab', { name: 'Project', exact: true }),
   ).toHaveAccessibleDescription(/apps and shared libraries/);
 });
+
+test('opens the menu of a floating tab and docks it back by dragging', async ({ page }) => {
+  await openPong(page);
+  await panelTab(page, 'Console').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Float' }).click();
+  const float = page.getByRole('dialog', { name: /\(floating\)$|^Floating panel$/ });
+  const tab = float.getByRole('tab', { name: 'Console' });
+  await tab.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await drag(page, tab, stackOf(page, 'Files'));
+  await expect(float).toHaveCount(0);
+  await expect(stackOf(page, 'Files')).toHaveAttribute('data-contains', /console\.console/);
+  await resetLayout(page);
+  await saved(page);
+});

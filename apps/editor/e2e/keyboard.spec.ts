@@ -115,23 +115,59 @@ test('moves the focus with F6 while a panel is maximized', async ({ page }) => {
 test('keeps every panel tab a direct child of its tab list', async ({ page }) => {
   await panelTab(page, 'Console').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Float' }).click();
-  await expect(page.getByRole('dialog', { name: 'Floating panel' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /\(floating\)$|^Floating panel$/ })).toBeVisible();
   const lists = await page.locator('[role="tablist"][data-nf-drop="stack"]').evaluateAll((lists) =>
     lists.map((list) => ({
       float: list.hasAttribute('data-float'),
       tabs: list.querySelectorAll('[role="tab"]').length,
       direct: [...list.children].filter((child) => child.getAttribute('role') === 'tab').length,
+      children: list.children.length,
       stops: list.querySelectorAll('[role="tab"][tabindex="0"]').length,
     })),
   );
   const used = lists.filter((list) => list.tabs > 0);
   expect(used.some((list) => list.float)).toBe(true);
   expect(used.some((list) => !list.float)).toBe(true);
-  for (const list of used) expect(list).toEqual({ ...list, direct: list.tabs, stops: 1 });
+  for (const list of used) {
+    expect(list.direct).toBe(list.tabs);
+    expect(list.stops).toBe(1);
+    if (list.float) expect(list.children).toBe(list.tabs);
+  }
 
   await page
     .getByRole('tablist', { name: 'Left top panels' })
     .getByRole('tab', { name: 'Files' })
     .hover();
   await expect(page.locator('.nf-tooltip', { hasText: 'Files' })).toBeVisible();
+});
+
+test('opens the menu of a stripe tab from the keyboard', async ({ page }) => {
+  const tab = page.getByRole('tablist', { name: 'Left top panels' }).getByRole('tab', {
+    name: 'Files',
+  });
+  await tab.focus();
+  /** Shift+F10 fires `contextmenu` at the focused element in a browser, not Playwright's keys. */
+  await page.evaluate(() =>
+    document.activeElement?.dispatchEvent(
+      new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: '' }),
+    ),
+  );
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toHaveCount(0);
+});
+
+test('shows no tooltip on a stripe tab when its menu closes', async ({ page }) => {
+  const tab = page.getByRole('tablist', { name: 'Left top panels' }).getByRole('tab', {
+    name: 'Files',
+  });
+  await tab.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toHaveCount(0);
+  await page.mouse.move(0, 400);
+  await expect(tab).toBeFocused();
+  /** The tooltip opens after 500 ms: wait past it. */
+  await page.waitForTimeout(800);
+  await expect(page.locator('.nf-tooltip', { hasText: 'Files' })).toHaveCount(0);
 });
