@@ -135,40 +135,37 @@
         actions: [{ ...back, primary: true }],
       };
     } else {
-      void editor.projects
-        .locate(ref.path)
-        .then(() => known(ref.path))
-        .then(
-          (trusted) => {
-            if (disposed) return;
-            if (trusted) return void open();
-            error = {
-              title: `Open ${ref.path}?`,
-              hint: 'Trusting a folder lets the editor run its code on this computer: its nanoforge.config.ts, its plugins, its builds and games. Trust it only if you trust where it comes from; otherwise open it in restricted mode, with its code off.',
-              actions: [
-                {
-                  label: 'Trust and open',
-                  primary: true,
-                  run: () => {
-                    error = undefined;
-                    void open(true);
-                  },
+      void Promise.all([editor.projects.locate(ref.path), known(ref.path)]).then(
+        ([, trusted]) => {
+          if (disposed) return;
+          if (trusted) return void open();
+          error = {
+            title: `Open ${ref.path}?`,
+            hint: 'Trusting a folder lets the editor run its code on this computer: its nanoforge.config.ts, its plugins, its builds and games. Trust it only if you trust where it comes from; otherwise open it in restricted mode, with its code off.',
+            actions: [
+              {
+                label: 'Trust and open',
+                primary: true,
+                run: () => {
+                  error = undefined;
+                  void open(true);
                 },
-                {
-                  label: 'Open in restricted mode',
-                  run: () => {
-                    error = undefined;
-                    void open();
-                  },
+              },
+              {
+                label: 'Open in restricted mode',
+                run: () => {
+                  error = undefined;
+                  void open();
                 },
-                back,
-              ],
-            };
-          },
-          (reason: unknown) => {
-            if (!disposed) error = describe(reason, ref);
-          },
-        );
+              },
+              back,
+            ],
+          };
+        },
+        (reason: unknown) => {
+          if (!disposed) error = describe(reason, ref);
+        },
+      );
     }
     return () => {
       disposed = true;
