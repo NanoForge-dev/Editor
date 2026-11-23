@@ -160,6 +160,8 @@
       {
         "menu": "view",
         "command": "fileManager.toggleHidden",
+        "title": "Show hidden files",
+        "checked": "fileManager.showHidden",
         "group": "files"
       }
     ],
