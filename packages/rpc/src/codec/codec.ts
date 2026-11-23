@@ -33,6 +33,10 @@ export const encode = (value: unknown): string =>
     return current;
   });
 
+/** Whether a text from `encode` may hold a `$bin` or `$date` tag (`JSON.stringify` never escapes `$`). */
+export const hasTags = (text: string): boolean =>
+  text.includes('"$bin":') || text.includes('"$date":');
+
 export const decode = <T = unknown>(text: string): T =>
   JSON.parse(text, (_key, value: unknown) => {
     if (isPlainTagged(value, '$bin')) return fromBase64(value.$bin!);

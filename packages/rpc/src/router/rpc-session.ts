@@ -118,7 +118,11 @@ export class RpcSession implements Disposable {
   }
 
   private _emit(id: number, subscription: Subscription, event: unknown): void {
-    const text = JSON.stringify({ t: 'event', id, data: JSON.parse(encode(event)) });
+    const data = encode(event);
+    /** `encode` gives undefined for a value JSON can't hold: throw, as the parse used to. */
+    if (data === undefined) throw new TypeError('A stream event must be a JSON value');
+    /** Splice the encoded event: same text as `JSON.stringify({ t, id, data })`, without re-parsing it. The id comes unchecked from the client, so it is stringified too. */
+    const text = `{"t":"event","id":${JSON.stringify(id)},"data":${data}}`;
     if (this._blocked) {
       if (subscription.coalesce) subscription.queue = [text];
       else {
