@@ -80,9 +80,15 @@
     ArrowUp: [0, -1],
     ArrowDown: [0, 1],
   };
+  /** A size after a key press: never below `min`, and never grown past `room`. */
+  const resized = (size: number, delta: number, room: number, min: number) => {
+    if (delta > 0) return Math.max(size, Math.min(size + delta, room));
+    return delta < 0 ? Math.max(min, size + delta) : size;
+  };
   /**
    * Arrow keys move or resize the window by 10 px (40 with Shift), from where it is shown, so
-   * presses past an edge don't build up. Presses in a row merge into one undo step (`float:` key).
+   * presses past an edge don't build up. Resizing changes only the pressed axis, capped at the screen
+   * when it grows. Quick presses in a row (under half a second apart) are one undo step (`float:` key).
    */
   const nudge = (event: KeyboardEvent, mode: 'move' | 'resize') => {
     const arrow = ARROWS[event.key];
@@ -99,8 +105,8 @@
         : {
             x,
             y,
-            width: Math.max(MIN_FLOAT.width, Math.min(width + dx, innerWidth - layer.left - x)),
-            height: Math.max(MIN_FLOAT.height, Math.min(height + dy, innerHeight - layer.top - y)),
+            width: resized(width, dx, innerWidth - layer.left - x, MIN_FLOAT.width),
+            height: resized(height, dy, innerHeight - layer.top - y, MIN_FLOAT.height),
           };
     preview = next;
     void save(rect, mode).then(() => {
@@ -123,6 +129,7 @@
   style:height="{rect.height}px"
   style:z-index={100 + float.z}
   onpointerdowncapture={() => layout.raise(float.id)}
+  onfocusin={() => layout.raise(float.id)}
 >
   <DockStack stack={float.stack} floatId={float.id}>
     {#snippet leading()}
@@ -163,11 +170,6 @@
   .resize {
     padding: 0;
     border: 0;
-  }
-  .grip:focus-visible,
-  .resize:focus-visible {
-    outline: 2px solid var(--nf-color-focus);
-    outline-offset: -2px;
   }
   .grip {
     display: grid;

@@ -94,3 +94,39 @@ test('moves and resizes a floating window with the keyboard, keeping it on scree
   await resetLayout(page);
   await saved(page);
 });
+
+test('brings a floating window to the front when the keyboard focus moves into it', async ({
+  page,
+}) => {
+  await openProject(page, 'pong');
+  await page.waitForURL(/\/project\//);
+  await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
+  await resetLayout(page);
+
+  for (const name of ['Console', 'Files']) {
+    await panelTab(page, name).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Float' }).click();
+    await expect(page.getByRole('dialog', { name: `${name} (floating)` })).toBeVisible();
+  }
+  const z = (name: string) =>
+    page
+      .getByRole('dialog', { name: `${name} (floating)` })
+      .evaluate((element) => Number(getComputedStyle(element).zIndex));
+  expect(await z('Files')).toBeGreaterThan(await z('Console'));
+
+  /** Shift+Tab from the front window until the focus lands in the one behind it (earlier in the page). */
+  const console = page.getByRole('dialog', { name: 'Console (floating)' });
+  await page
+    .getByRole('dialog', { name: 'Files (floating)' })
+    .getByRole('button', { name: 'Move window' })
+    .focus();
+  for (let i = 0; i < 50; i++) {
+    if (await console.evaluate((element) => element.contains(document.activeElement))) break;
+    await page.keyboard.press('Shift+Tab');
+  }
+  await expect(console.locator(':focus')).toHaveCount(1);
+  await expect.poll(async () => (await z('Console')) > (await z('Files'))).toBe(true);
+
+  await resetLayout(page);
+  await saved(page);
+});
