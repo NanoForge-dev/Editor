@@ -68,10 +68,22 @@ test.afterAll(async () => {
 });
 
 test('a hosted editor asks a signed-out visitor to sign in', async ({ page }) => {
+  const refused: string[] = [];
+  page.on('response', (response) => {
+    if (response.status() === 401) refused.push(response.url());
+  });
+  /** Subscriptions are refused over the WebSocket, not as a 401 response. */
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', ({ payload }) => {
+      if (String(payload).includes('UNAUTHORIZED')) refused.push(String(payload));
+    }),
+  );
   await page.goto(URL);
   await expect(page.getByRole('heading', { name: 'Sign in to open your projects' })).toBeVisible({
     timeout: 15_000,
   });
   await expect(page.getByRole('button', { name: 'Sign in on NanoForge' })).toBeVisible();
   await expect(page.getByText('The editor failed to start')).toHaveCount(0);
+  /** Signed out, the editor makes no call that needs a user. */
+  expect(refused, 'calls refused for want of a user').toEqual([]);
 });
