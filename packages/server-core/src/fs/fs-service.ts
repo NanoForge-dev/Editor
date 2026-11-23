@@ -510,8 +510,10 @@ const copyTree = async (from: string, to: string, path: string, walk: CopyWalk):
   if (info.isDirectory()) {
     if (existing?.isSymbolicLink())
       throw new RpcError('FORBIDDEN', `${path} is a link: copy somewhere else`);
-    if (!existing) await mkdir(to);
-    else if (!existing.isDirectory()) throw inTheWay(path);
+    if (!existing) {
+      await assertSameFolder(dirname(to), path);
+      await mkdir(to);
+    } else if (!existing.isDirectory()) throw inTheWay(path);
     for (const name of await readdir(from)) {
       if (!isGitPath(name))
         await copyTree(join(from, name), join(to, name), childPath(path, name), walk);
@@ -520,7 +522,7 @@ const copyTree = async (from: string, to: string, path: string, walk: CopyWalk):
   }
   if (!info.isFile()) return;
   if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
-  await replaceWith(to, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
+  await replaceWith(to, path, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
 };
 
 /**
@@ -555,12 +557,28 @@ const copyLink = async (
   );
   if (!real) return false;
   await walk.checkLink(real, path);
-  await replaceWith(to, (temp) => symlink(link, temp));
+  await replaceWith(to, path, (temp) => symlink(link, temp));
   return true;
 };
 
+/**
+ * Refuses to write into `folder` unless it still really is that path. The walk only makes real
+ * folders, but something outside the file API (a game, git, the user's tools) can swap one for a
+ * link while it copies; the file API's lock can't stop that. shortcut: this narrows the window to
+ * the time between this check and the write, Node has no `openat` to close it.
+ */
+const assertSameFolder = async (folder: string, path: string): Promise<void> => {
+  if ((await realpath(folder).catch(() => undefined)) !== folder)
+    throw new RpcError('FORBIDDEN', `${path} was moved while it was copied`);
+};
+
 /** Makes `to` through a temp name next to it, renamed over what was there (never followed). */
-const replaceWith = async (to: string, make: (temp: string) => Promise<void>): Promise<void> => {
+const replaceWith = async (
+  to: string,
+  path: string,
+  make: (temp: string) => Promise<void>,
+): Promise<void> => {
+  await assertSameFolder(dirname(to), path);
   const temp = join(dirname(to), `.${basename(to)}.nf-${randomBytes(4).toString('hex')}`);
   try {
     await make(temp);
