@@ -485,8 +485,26 @@ test('fits the log filter bar in a 1280x720 window', async ({ page }) => {
         .filter((trigger) => lines(trigger.querySelector('span')!) > 1)
         .map((trigger) => trigger.getAttribute('aria-label')),
       input: filters.querySelector('input')!.getBoundingClientRect().width,
+      wide: [...filters.querySelectorAll('[aria-label="User"], [aria-label="Date"]')]
+        .filter((trigger) => trigger.getBoundingClientRect().width >= box.width / 2)
+        .map((trigger) => trigger.getAttribute('aria-label')),
+      rows: new Set(
+        [...filters.children]
+          .map((child) => child.getBoundingClientRect())
+          .filter((rect) => rect.width > 0 && rect.height > 0)
+          .map((rect) => Math.round((rect.top + rect.bottom) / 8)),
+      ).size,
     };
   });
-  expect(fit).toEqual({ overflow: 0, outside: [], wrapped: [], input: expect.any(Number) });
-  expect(fit.input).toBeGreaterThanOrEqual(120);
+  expect(fit).toEqual({
+    overflow: 0,
+    outside: [],
+    wrapped: [],
+    wide: [],
+    input: expect.any(Number),
+    rows: expect.any(Number),
+  });
+  expect(fit.input).toBeGreaterThanOrEqual(140);
+  /** The default commits column is about 181 px wide: input, branch and two selects take 3 rows. */
+  expect(fit.rows).toBeLessThanOrEqual(3);
 });

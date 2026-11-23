@@ -165,7 +165,7 @@
     display: flex;
     flex: none;
     flex-wrap: wrap;
-    gap: 2px var(--nf-space-2);
+    gap: 2px var(--nf-space-1);
     align-items: center;
     padding: 2px var(--nf-space-2);
     border-bottom: 1px solid var(--nf-color-border);
@@ -175,6 +175,8 @@
     min-width: 140px;
   }
   .filters :global(.nf-select-trigger) {
+    flex: none;
+    width: auto;
     white-space: nowrap;
   }
   .filter {
