@@ -10,6 +10,7 @@ import Splitter from '../src/components/splitter.svelte';
 import Switch from '../src/components/switch.svelte';
 import Tabs from '../src/components/tabs.svelte';
 import type { TreeNode } from '../src/components/tree-model';
+import ContextMenuHarness from './fixtures/ContextMenuHarness.svelte';
 import DialogHarness from './fixtures/DialogHarness.svelte';
 import MenuHarness from './fixtures/MenuHarness.svelte';
 import TreeHarness from './fixtures/TreeHarness.svelte';
@@ -235,7 +236,54 @@ describe('overlays', () => {
       .element(page.getByRole('menuitemcheckbox', { name: 'Word wrap' }))
       .toHaveAttribute('aria-checked', 'false');
     await expect.element(page.getByRole('menuitem', { name: 'Save' })).toBeVisible();
-    await hidden.click();
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.element(hidden).toHaveFocus();
+    await userEvent.keyboard(' ');
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
+  it('Menu announces the choice of radio items', async () => {
+    const onSelect = vi.fn();
+    const screen = await render(MenuHarness, {
+      items: [
+        { kind: 'item', id: 'a', label: 'Account', checked: true, radio: true, onSelect: vi.fn() },
+        { kind: 'item', id: 'm', label: 'This machine', checked: false, radio: true, onSelect },
+      ],
+    });
+    await screen.getByRole('button', { name: 'File' }).click();
+    await expect
+      .element(page.getByRole('menuitemradio', { name: 'Account' }))
+      .toHaveAttribute('aria-checked', 'true');
+    const machine = page.getByRole('menuitemradio', { name: 'This machine' });
+    await expect.element(machine).toHaveAttribute('aria-checked', 'false');
+    await machine.click();
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
+  it('ContextMenu announces toggle and radio items, in submenus too', async () => {
+    const onSelect = vi.fn();
+    const screen = await render(ContextMenuHarness, {
+      items: [
+        { kind: 'item', id: 'wrap', label: 'Word wrap', checked: true, onSelect },
+        {
+          kind: 'submenu',
+          label: 'Sort',
+          items: [
+            { kind: 'item', id: 'name', label: 'By name', checked: true, radio: true, onSelect },
+            { kind: 'item', id: 'size', label: 'By size', checked: false, radio: true, onSelect },
+          ],
+        },
+      ],
+    });
+    await screen.getByText('Right-click here').click({ button: 'right' });
+    await expect
+      .element(page.getByRole('menuitemcheckbox', { name: 'Word wrap' }))
+      .toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('menuitem', { name: 'Sort' }).click();
+    await expect
+      .element(page.getByRole('menuitemradio', { name: 'By size' }))
+      .toHaveAttribute('aria-checked', 'false');
+    await page.getByRole('menuitemradio', { name: 'By name' }).click();
     expect(onSelect).toHaveBeenCalledOnce();
   });
 

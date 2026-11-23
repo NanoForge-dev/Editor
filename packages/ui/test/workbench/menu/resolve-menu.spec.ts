@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CommandRegistry,
@@ -11,7 +11,7 @@ import {
   MENU_ITEMS,
   MenuItemSchema,
 } from '../../../src/workbench/extension-point/menu.extension-point';
-import { resolveMenu } from '../../../src/workbench/menu/resolve-menu';
+import { type MenuContext, resolveMenu } from '../../../src/workbench/menu/resolve-menu';
 
 const setup = () => {
   const extensions = new ExtensionRegistry();
@@ -25,22 +25,32 @@ const setup = () => {
   item({ command: 'theme.toggle', title: 'Dark theme', checked: "themeKind == 'dark'", order: 1 });
   item({ command: 'broken.toggle', title: 'Broken', checked: '&&', order: 2 });
   item({ command: 'layout.reset', title: 'Reset layout', order: 3 });
-  return { context: { extensions, commands, contextKeys }, contextKeys };
+  item({ command: 'files.wrap', title: 'Word wrap', checked: 'config.editor.wordWrap', order: 4 });
+  const values: Record<string, unknown> = { 'editor.wordWrap': true };
+  const settings = { get: (key: string) => values[key] };
+  const logger = { warn: vi.fn() };
+  return {
+    context: { extensions, commands, contextKeys, settings, logger } as unknown as MenuContext,
+    contextKeys,
+    logger,
+  };
 };
 
 const checked = (entries: ReturnType<typeof resolveMenu>) =>
   entries.map((entry) => (entry.kind === 'item' ? [entry.label, entry.checked] : [entry.kind]));
 
 describe('resolveMenu', () => {
-  it('evaluates the checked clause of toggle items, and leaves other items without one', () => {
-    const { context, contextKeys } = setup();
+  it('evaluates the checked clause of toggle items, settings through config., and leaves other items without one', () => {
+    const { context, contextKeys, logger } = setup();
     contextKeys.set('themeKind', 'light');
     expect(checked(resolveMenu(context, 'view'))).toEqual([
       ['Show hidden files', false],
       ['Dark theme', false],
       ['Broken', false],
       ['Reset layout', undefined],
+      ['Word wrap', true],
     ]);
+    expect(logger.warn).toHaveBeenCalledWith('Menu checked clause "&&" failed', expect.anything());
     contextKeys.set('showHidden', true);
     contextKeys.set('themeKind', 'dark');
     expect(checked(resolveMenu(context, 'view')).slice(0, 2)).toEqual([

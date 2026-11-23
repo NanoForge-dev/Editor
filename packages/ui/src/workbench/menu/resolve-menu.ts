@@ -4,7 +4,9 @@ import {
   type ContextKeyService,
   type ExtensionRegistry,
   type Logger,
+  parseWhen,
 } from '@nanoforge-dev/editor-kernel';
+import type { SettingsService } from '@nanoforge-dev/editor-settings';
 
 import type { MenuEntry } from '../../components/menu-entry.type';
 import { MENU_ITEMS, type MenuItem } from '../extension-point/menu.extension-point';
@@ -17,6 +19,8 @@ export interface MenuContext {
   readonly contextKeys: ContextKeyService;
   readonly keybindings?: KeybindingService;
   readonly logger?: Logger;
+  /** Read by `config.<setting key>` in a `checked` clause. */
+  readonly settings?: SettingsService;
 }
 
 /** Title of a command: its runtime registration, else its manifest metadata, else its id. */
@@ -26,11 +30,21 @@ export const commandTitle = (context: MenuContext, command: string): string =>
     ?.title ??
   command;
 
-/** A toggle's state: a clause that does not parse leaves it unchecked, not the menu broken. */
+const SETTING_KEY = 'config.';
+
+/**
+ * A toggle's state. `config.<setting key>` reads the setting, so the state shows before its
+ * plugin activates. A clause that fails leaves the entry unchecked, not the menu broken.
+ */
 const isChecked = (context: MenuContext, when: string): boolean => {
   try {
-    return context.contextKeys.evaluate(when);
-  } catch {
+    return parseWhen(when).evaluate((key) =>
+      key.startsWith(SETTING_KEY) && context.settings
+        ? context.settings.get(key.slice(SETTING_KEY.length))
+        : context.contextKeys.get(key),
+    );
+  } catch (error) {
+    context.logger?.warn(`Menu checked clause "${when}" failed`, error);
     return false;
   }
 };

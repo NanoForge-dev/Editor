@@ -9,6 +9,8 @@ export type MenuEntry =
       readonly disabled?: boolean;
       /** Set on a toggle: a `menuitemcheckbox` with a check icon when true. */
       readonly checked?: boolean;
+      /** With `checked`: one choice among its neighbours (`menuitemradio`), not a toggle. */
+      readonly radio?: boolean;
       readonly onSelect: () => void;
     }
   | { readonly kind: 'separator' }
