@@ -28,7 +28,34 @@ const HOSTED_CONFIG = [
   ['core.sshCommand', 'ssh'],
   ['core.askPass', ''],
   ['credential.helper', ''],
+  ['log.showSignature', 'false'],
 ] as const;
+
+/**
+ * What git may run in an untrusted folder: reads, with the arguments `GitService` gives them.
+ * Anything else (a write, a remote, a new command) is refused, so a setting of the folder's own
+ * `.git/config` (filter, merge driver, signing program, `remote.*.uploadpack`…) never runs.
+ */
+const readsOnly = (args: readonly string[]): boolean => {
+  const [command = '', sub] = args;
+  if (command === 'stash') return sub === 'list';
+  if (command === 'config') return sub === '--get';
+  if (command === 'remote') return sub === 'get-url';
+  if (command === 'symbolic-ref') return sub === '--short';
+  return ['status', 'for-each-ref', 'rev-parse', 'log', 'show', 'ls-tree', 'ls-files'].includes(
+    command,
+  );
+};
+
+/**
+ * Driver settings of `.gitattributes` that run a command; `status` hashes changed files through
+ * the filters. Turned off (`''`) when the folder's own config sets them.
+ */
+const DRIVER_COMMAND =
+  /^(?:filter\..+\.(?:clean|smudge|process|required)|diff\..+\.(?:textconv|command)|merge\..+\.driver)$/;
+
+/** Restricted mode also never reaches a remote: no lazy fetch of a missing object, no transport. */
+const RESTRICTED_CONFIG = [...HOSTED_CONFIG, ['protocol.allow', 'never']] as const;
 
 /** Git CLI wrapper; operations on the same repository are serialized. */
 export class GitService {
@@ -39,8 +66,9 @@ export class GitService {
     /** How long a command that talks to a remote may take before it is stopped. */
     private readonly _networkTimeoutMs = 60_000,
     /**
-     * Whether a local repository is in a trusted folder: an untrusted one gets the hosted
-     * hardening too (its hooks and command settings never run). Trusted when not given.
+     * Whether a local repository is in a trusted folder. In an untrusted one git only reads
+     * (`readsOnly`), with the hosted hardening, no remote, and the folder's own drivers turned
+     * off: nothing its `.git` sets runs. Trusted when not given.
      */
     private readonly _trusted?: (root: string) => Promise<boolean>,
   ) {}
@@ -411,14 +439,27 @@ export class GitService {
     network = false,
     extraEnv: Record<string, string> = {},
   ) {
-    const hosted =
-      this._env.mode === 'ONLINE' || (this._trusted ? !(await this._trusted(cwd)) : false);
+    const restricted =
+      this._env.mode !== 'ONLINE' && this._trusted ? !(await this._trusted(cwd)) : false;
+    const hosted = this._env.mode === 'ONLINE' || restricted;
+    if (restricted && !readsOnly(args)) {
+      throw new RpcError(
+        'FORBIDDEN',
+        `git ${args[0]} needs a trusted folder: trust this folder to change its repository`,
+      );
+    }
+    const hardening = restricted
+      ? [...RESTRICTED_CONFIG, ...(await this._ownDrivers(cwd)).map((key) => [key, ''] as const)]
+      : HOSTED_CONFIG;
     const batchSsh =
       network &&
       !process.env.GIT_SSH_COMMAND &&
       !process.env.GIT_SSH &&
       (hosted || !(await this._configured(cwd, 'core.sshCommand')));
-    return runProcess(this._env.gitPath, args, {
+    /** A submodule's status runs git inside it, with its own config: restricted mode skips them. */
+    const command =
+      restricted && args[0] === 'status' ? [...args, '--ignore-submodules=all'] : args;
+    return runProcess(this._env.gitPath, command, {
       cwd,
       env: {
         GIT_TERMINAL_PROMPT: '0',
@@ -427,10 +468,43 @@ export class GitService {
         GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C',
         ...(batchSsh && { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
-        ...(hosted ? withGitConfig(extraEnv, HOSTED_CONFIG) : extraEnv),
+        ...(restricted && { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }),
+        ...(hosted ? withGitConfig(extraEnv, hardening) : extraEnv),
       },
       ...(network && { signal: AbortSignal.timeout(this._networkTimeoutMs) }),
     }).done;
+  }
+
+  /**
+   * The driver settings of the repository's own config (local, worktree and what they include).
+   * A listing that failed or was cut short could hide one: the command is refused.
+   */
+  private async _ownDrivers(cwd: string): Promise<string[]> {
+    const { stdout, exitCode, truncated } = await runProcess(
+      this._env.gitPath,
+      ['config', '--list', '--show-scope', '--includes', '--name-only', '-z'],
+      {
+        cwd,
+        env: {
+          GIT_CEILING_DIRECTORIES: dirname(cwd),
+          LC_ALL: 'C',
+          ...withGitConfig({}, HOSTED_CONFIG),
+        },
+      },
+    ).done;
+    if (exitCode !== 0 || truncated) {
+      throw new RpcError(
+        'FORBIDDEN',
+        "This folder's git config could not be checked: trust this folder to use git here",
+      );
+    }
+    const fields = stdout.split('\0');
+    return fields.filter(
+      (key, index) =>
+        index % 2 === 1 &&
+        (fields[index - 1] === 'local' || fields[index - 1] === 'worktree') &&
+        DRIVER_COMMAND.test(key),
+    );
   }
 
   private async _configured(cwd: string, key: string): Promise<boolean> {
