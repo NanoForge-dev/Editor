@@ -1,7 +1,18 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import type {
@@ -305,6 +316,9 @@ export class ProjectFileSystem {
     const source = await this.jail.resolve(from);
     const target = await this.jail.resolve(to, packagesReason);
     if (!existsSync(source)) throw notFound(from);
+    /** Bun's `cp` writes through a link it meets in the destination (out of the project). */
+    if (await holdsLink(target))
+      throw new RpcError('FORBIDDEN', `${to} holds a link: copy somewhere else`);
     await cp(source, target, { recursive: true, force: overwrite, errorOnExist: !overwrite }).catch(
       (error: unknown) => mapError(error, from),
     );
@@ -400,6 +414,14 @@ export class ProjectFileSystem {
 
 /** Heavy folders a recursive listing does not descend into. */
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
+
+/** Whether `path` is a link or a folder with a link anywhere inside. */
+const holdsLink = async (path: string): Promise<boolean> => {
+  const info = await lstat(path).catch(() => undefined);
+  if (!info?.isDirectory()) return info?.isSymbolicLink() ?? false;
+  for (const name of await readdir(path)) if (await holdsLink(join(path, name))) return true;
+  return false;
+};
 
 const isUnder = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 

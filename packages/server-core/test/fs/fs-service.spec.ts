@@ -355,6 +355,28 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
+  it('never copies through a link in the destination, with or without overwrite', async () => {
+    const { root, fs } = project();
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(outside);
+    writeFileSync(join(outside, 'f'), 'OLD');
+    mkdirSync(join(root, 'nf_modules/pkg'), { recursive: true });
+    mkdirSync(join(root, 'from/sub'), { recursive: true });
+    writeFileSync(join(root, 'from/f'), 'NEW');
+    writeFileSync(join(root, 'from/sub/h'), 'NEW');
+    mkdirSync(join(root, 'dst'));
+    symlinkSync(join(outside, 'f'), join(root, 'dst/f'));
+    symlinkSync('../nf_modules/pkg', join(root, 'dst/sub'));
+    for (const overwrite of [true, false])
+      await expect(fs.copy('from', 'dst', overwrite), String(overwrite)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      });
+    expect(readFileSync(join(outside, 'f'), 'utf8')).toBe('OLD');
+    expect(readdirSync(join(root, 'nf_modules/pkg'))).toEqual([]);
+    await fs.copy('from', 'fresh');
+    expect(readFileSync(join(root, 'fresh/sub/h'), 'utf8')).toBe('NEW');
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
