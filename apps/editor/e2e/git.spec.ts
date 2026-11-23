@@ -440,3 +440,35 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   await resetLayout(page);
   await saved(page);
 });
+
+test('fits the log filter bar in a 1280x720 window', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  initRepository();
+  await open(page);
+  await showPanel(page, 'Git');
+  const bar = logPanel(page).getByRole('textbox', { name: 'Text or hash' }).locator('..');
+  await expect(bar).toBeVisible();
+  const fit = await bar.evaluate((filters) => {
+    const box = filters.getBoundingClientRect();
+    const lines = (element: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    };
+    return {
+      overflow: filters.scrollWidth - filters.clientWidth,
+      outside: [...filters.children]
+        .filter((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.left < box.left - 0.5 || rect.right > box.right + 0.5;
+        })
+        .map((child) => child.getAttribute('aria-label') ?? child.textContent),
+      wrapped: [...filters.querySelectorAll('[aria-label="User"], [aria-label="Date"]')]
+        .filter((trigger) => lines(trigger.querySelector('span')!) > 1)
+        .map((trigger) => trigger.getAttribute('aria-label')),
+      input: filters.querySelector('input')!.getBoundingClientRect().width,
+    };
+  });
+  expect(fit).toEqual({ overflow: 0, outside: [], wrapped: [], input: expect.any(Number) });
+  expect(fit.input).toBeGreaterThanOrEqual(120);
+});
