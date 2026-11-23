@@ -53,8 +53,11 @@ const fakeServer = (initial: Record<string, string>) => {
         })),
         rest: [],
       }),
+    mkdir: ({ path }: { path: string }) =>
+      Promise.resolve({ path, kind: 'directory', size: 0, mtime: 1 } as FileEntry),
     delete: ({ path }: { path: string }) => {
-      files.delete(path);
+      for (const file of [...files.keys()])
+        if (file === path || file.startsWith(`${path}/`)) files.delete(file);
       return Promise.resolve({ trashPath: `.trash/${path}` });
     },
     write: ({ path, content }: { path: string; content: string }) => {
@@ -409,6 +412,49 @@ describe('ProjectFs races', () => {
     const read = await fs.readMany(Object.keys(texts));
     expect(peak).toBe(32);
     expect([...read.keys()]).toEqual(Object.keys(texts));
+    fs.dispose();
+  });
+
+  it('lists the children of a folder as the whole tree has them, through every change', async () => {
+    /** What `children` gave when it filtered the whole tree. */
+    const scan = (fs: ProjectFs, path: string) => {
+      const prefix = path ? `${path}/` : '';
+      return fs.entries
+        .filter(
+          (entry) =>
+            entry.path.startsWith(prefix) &&
+            !entry.path.slice(prefix.length).includes('/') &&
+            entry.path !== path,
+        )
+        .sort((a, b) =>
+          a.kind === b.kind ? a.path.localeCompare(b.path) : a.kind === 'directory' ? -1 : 1,
+        );
+    };
+    /** The listing has no folder entries: a folder's files are still its children. */
+    const server = fakeServer({ 'b.ts': 'b', 'a/y.ts': 'y', 'a/x.ts': 'x', 'a/k/z.ts': 'z' });
+    const fs = await open(server, new MemoryContentCache());
+    const check = () => {
+      for (const path of ['', 'a', 'a/k', 'missing'])
+        expect(fs.children(path)).toEqual(scan(fs, path));
+    };
+    check();
+    expect(fs.children('a').map((entry) => entry.path)).toEqual(['a/x.ts', 'a/y.ts']);
+    await fs.mkdir('a/k');
+    await fs.write('a/w.ts', 'w');
+    check();
+    await fs.delete('a/k');
+    check();
+    server.files.set('c.ts', 'c');
+    server.files.delete('a/x.ts');
+    server.change([
+      { type: 'created', path: 'c.ts', kind: 'file' },
+      { type: 'deleted', path: 'a/x.ts', kind: 'file' },
+    ]);
+    await settle();
+    check();
+    expect(fs.children('').map((entry) => entry.path)).toEqual(['b.ts', 'c.ts']);
+    await fs.refresh();
+    check();
     fs.dispose();
   });
 

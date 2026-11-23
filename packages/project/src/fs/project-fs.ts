@@ -40,6 +40,41 @@ const sameContent = (a: FileEntry, b: FileEntry): boolean =>
 const sameEntry = (a: FileEntry, b: FileEntry): boolean =>
   a.kind === b.kind && a.size === b.size && a.mtime === b.mtime && a.hash === b.hash;
 
+const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/** Entries by path, and the paths in each folder: listing a folder reads only its own. */
+class FileTree extends Map<string, FileEntry> {
+  private readonly _children = new Map<string, Set<string>>();
+
+  override set(path: string, entry: FileEntry): this {
+    if (!this.has(path)) {
+      const parent = parentOf(path);
+      const siblings = this._children.get(parent) ?? new Set();
+      this._children.set(parent, siblings.add(path));
+    }
+    return super.set(path, entry);
+  }
+
+  override delete(path: string): boolean {
+    if (!super.delete(path)) return false;
+    const parent = parentOf(path);
+    const siblings = this._children.get(parent);
+    siblings?.delete(path);
+    if (!siblings?.size) this._children.delete(parent);
+    return true;
+  }
+
+  override clear(): void {
+    super.clear();
+    this._children.clear();
+  }
+
+  /** Paths whose parent folder is `path` (in the order they joined the tree). */
+  childPaths(path: string): Iterable<string> {
+    return this._children.get(path) ?? [];
+  }
+}
+
 /**
  * Files of the open project. The tree is loaded once (cached for fast startup), then kept in
  * sync by the server change stream. Contents come from the local cache, keyed by the hash the
@@ -48,7 +83,7 @@ const sameEntry = (a: FileEntry, b: FileEntry): boolean =>
  */
 export class ProjectFs implements Disposable {
   private readonly _fs: RpcApi<typeof FsContract>;
-  private readonly _tree = new Map<string, FileEntry>();
+  private readonly _tree = new FileTree();
   private readonly _ready = new ObservableValue(false);
   private readonly _onDidChange = new Emitter<readonly FileChange[]>();
   private readonly _store = new DisposableStore();
@@ -151,14 +186,9 @@ export class ProjectFs implements Disposable {
 
   /** Direct children of a directory, from the tree. */
   children(path: string): FileEntry[] {
-    const prefix = path ? `${path}/` : '';
-    return [...this._tree.values()]
-      .filter(
-        (entry) =>
-          entry.path.startsWith(prefix) &&
-          !entry.path.slice(prefix.length).includes('/') &&
-          entry.path !== path,
-      )
+    return [...this._tree.childPaths(path)]
+      .filter((child) => child !== path)
+      .map((child) => this._tree.get(child)!)
       .sort((a, b) =>
         a.kind === b.kind ? a.path.localeCompare(b.path) : a.kind === 'directory' ? -1 : 1,
       );
