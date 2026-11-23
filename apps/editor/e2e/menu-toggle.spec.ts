@@ -42,26 +42,37 @@ test('shows hidden files as on before the Files panel loads, and toggles from th
   page,
 }) => {
   await open(page);
-  await view(page);
-  await hiddenFiles(page).click();
-  await page.getByRole('button', { name: 'Hide Files' }).click();
-  await saved(page);
-  await page.reload();
-  await expect(page.getByRole('navigation', { name: /tool windows$/ }).first()).toBeVisible();
-  await expect(files(page)).toHaveCount(0);
+  try {
+    await view(page);
+    await hiddenFiles(page).click();
+    await page.getByRole('button', { name: 'Hide Files' }).click();
+    await saved(page);
+    await page.reload();
+    await expect(page.getByRole('navigation', { name: /tool windows$/ }).first()).toBeVisible();
+    await expect(files(page)).toHaveCount(0);
 
-  await view(page);
-  const toggle = hiddenFiles(page);
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  for (let step = 0; step < 20; step++) {
-    if (await toggle.evaluate((element) => element === document.activeElement)) break;
-    await page.keyboard.press('ArrowDown');
+    await view(page);
+    const toggle = hiddenFiles(page);
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    for (let step = 0; step < 20; step++) {
+      if (await toggle.evaluate((element) => element === document.activeElement)) break;
+      await page.keyboard.press('ArrowDown');
+    }
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Space');
+    await view(page);
+    await expect(hiddenFiles(page)).toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Escape');
+  } finally {
+    /** Puts back what a failure may leave: hidden files shown, the Files slot hidden. */
+    await page.keyboard.press('Escape');
+    await view(page);
+    if ((await hiddenFiles(page).getAttribute('aria-checked')) === 'true') {
+      await hiddenFiles(page).click();
+    } else {
+      await page.keyboard.press('Escape');
+    }
+    await resetLayout(page);
+    await saved(page);
   }
-  await expect(toggle).toBeFocused();
-  await page.keyboard.press('Space');
-  await view(page);
-  await expect(hiddenFiles(page)).toHaveAttribute('aria-checked', 'false');
-  await page.keyboard.press('Escape');
-  await resetLayout(page);
-  await saved(page);
 });

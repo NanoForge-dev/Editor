@@ -53,6 +53,7 @@ describe('resolveMenu', () => {
     expect(logger.warn).toHaveBeenCalledWith('Menu checked clause "&&" failed', expect.anything());
     contextKeys.set('showHidden', true);
     contextKeys.set('themeKind', 'dark');
+    expect(logger.warn).toHaveBeenCalledOnce();
     expect(checked(resolveMenu(context, 'view')).slice(0, 2)).toEqual([
       ['Show hidden files', true],
       ['Dark theme', true],

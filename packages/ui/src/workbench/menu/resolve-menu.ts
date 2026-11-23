@@ -31,6 +31,8 @@ export const commandTitle = (context: MenuContext, command: string): string =>
   command;
 
 const SETTING_KEY = 'config.';
+/** Clauses already warned about: a bad one warns once, not on every menu opening. */
+const warned = new Set<string>();
 
 /**
  * A toggle's state. `config.<setting key>` reads the setting, so the state shows before its
@@ -44,7 +46,8 @@ const isChecked = (context: MenuContext, when: string): boolean => {
         : context.contextKeys.get(key),
     );
   } catch (error) {
-    context.logger?.warn(`Menu checked clause "${when}" failed`, error);
+    if (!warned.has(when)) context.logger?.warn(`Menu checked clause "${when}" failed`, error);
+    warned.add(when);
     return false;
   }
 };

@@ -256,8 +256,11 @@ describe('overlays', () => {
       .toHaveAttribute('aria-checked', 'true');
     const machine = page.getByRole('menuitemradio', { name: 'This machine' });
     await expect.element(machine).toHaveAttribute('aria-checked', 'false');
-    await machine.click();
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    await expect.element(machine).toHaveFocus();
+    await userEvent.keyboard(' ');
     expect(onSelect).toHaveBeenCalledOnce();
+    await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
   });
 
   it('ContextMenu announces toggle and radio items, in submenus too', async () => {
