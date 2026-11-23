@@ -138,6 +138,17 @@ describe('ProjectFileSystem', () => {
     await expect(fs.list('pgdata', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
+  it('lists without hashes and without the folders left out, when asked', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'nf_modules/@a/b'), { recursive: true });
+    writeFileSync(join(root, 'nf_modules/@a/b/index.ts'), 'x');
+    const entries = await fs.list('', true, { hash: false, leaveOut: ['nf_modules'] });
+    expect(entries.map((e) => [e.path, e.hash])).toEqual([
+      ['src', undefined],
+      ['src/main.ts', undefined],
+    ]);
+  });
+
   it('never reaches a .git folder', async () => {
     const { root, fs } = project();
     mkdirSync(join(root, '.git/hooks'), { recursive: true });

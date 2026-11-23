@@ -133,7 +133,15 @@ export class ProjectFileSystem {
     }
   }
 
-  async list(path: string, recursive = false): Promise<FileEntry[]> {
+  /**
+   * Entries of a folder, sorted by name. `hash: false` skips the content hashes (sizes only);
+   * `leaveOut` folders (project-relative) are neither listed nor walked.
+   */
+  async list(
+    path: string,
+    recursive = false,
+    options: { hash?: boolean; leaveOut?: readonly string[] } = {},
+  ): Promise<FileEntry[]> {
     assertAccessible(path);
     const absolute = await this.jail.resolve(path);
     await this.refreshIgnore();
@@ -157,8 +165,9 @@ export class ProjectFileSystem {
         if (!info) continue;
         const kind = info.isDirectory() ? 'directory' : 'file';
         if (this.isIgnored(childRel, kind === 'directory')) continue;
+        if (options.leaveOut?.some((folder) => isUnder(childRel, folder))) continue;
         /** Pipes would block the read; the trash is never read, so its files cost nothing. */
-        if (info.isFile() && !inTrash(childRel))
+        if (options.hash !== false && info.isFile() && !inTrash(childRel))
           files.push({ index: entries.length, absolute: join(dir, entry.name), info });
         entries.push({ path: childRel, kind, size: info.size, mtime: info.mtimeMs });
         if (recursive && kind === 'directory' && !SKIPPED_IN_RECURSIVE_LIST.has(entry.name)) {
@@ -387,4 +396,6 @@ export class ProjectFileSystem {
 /** Heavy folders a recursive listing does not descend into. */
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
-const inTrash = (path: string) => path === TRASH_DIR || path.startsWith(`${TRASH_DIR}/`);
+const isUnder = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+const inTrash = (path: string) => isUnder(path, TRASH_DIR);
