@@ -395,7 +395,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readFileSync(join(root, 'fresh/sub/h'), 'utf8')).toBe('NEW');
   });
 
-  it('never restores out of nf_modules through a linked trash, nor a name that leaves it', async () => {
+  it('never restores from nf_modules via a linked trash, or a name leaving it', async () => {
     const { root, fs } = project();
     mkdirSync(join(root, 'nf_modules/pkg'), { recursive: true });
     mkdirSync(join(root, '.nanoforge/editor'), { recursive: true });
@@ -416,7 +416,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     for (let run = 0; run < 60; run++) {
       const { root, fs } = project();
       mkdirSync(join(root, 'from/t/sub'), { recursive: true });
-      for (let i = 0; i < 20; i++) writeFileSync(join(root, `from/a${i}`), 'x');
+      for (let i = 0; i < 200; i++) writeFileSync(join(root, `from/a${i}`), 'x');
       writeFileSync(join(root, 'from/t/sub/planted'), 'x');
       mkdirSync(join(root, 'dst'));
       mkdirSync(join(root, 'evil'));
@@ -441,7 +441,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(done).toEqual(['copy', 'rename', 'write']);
   });
 
-  it('never copies a relative link that would leave the project, or reach nf_modules, from its new place', async () => {
+  it('never copies a relative link that leaves the project or reaches nf_modules', async () => {
     const { root, fs } = project();
     mkdirSync(join(root, 'p/q/from/deep'), { recursive: true });
     symlinkSync('../../../../src/main.ts', join(root, 'p/q/from/deep/l'));
@@ -463,7 +463,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(lstatSync(join(root, 'src/copied/a-link')).isSymbolicLink()).toBe(true);
   });
 
-  it('checks a copied link the way the system follows it, not by collapsing .. as text', async () => {
+  it('checks a copied link as the system follows it, not collapsing .. as text', async () => {
     const { root, fs } = project();
     const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
     roots.push(outside);
@@ -574,7 +574,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(done).toEqual(['copy', 'write']);
   });
 
-  it('checks copied links once they are all made, whatever their names', async () => {
+  it('keeps copied links inside when a link is in the way, in any name order', async () => {
     /** `a` sorts before `b`, `z` after: `b`, a link already there, is in the way either way. */
     for (const name of ['a', 'z']) {
       const { root, fs } = project();
@@ -612,7 +612,7 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     mkdirSync(join(root, 'ex'));
     writeFileSync(join(root, 'ex/a0'), 'old');
     await expect(fs.copy('from', 'ex')).rejects.toMatchObject({ code: 'CONFLICT' });
-    /** `a0` and at most the 15 entries copied with it (16 at a time, in name order), not 19 more. */
+    /** `a0` and at most the 15 entries copied with it (16 at a time), not the 199 others. */
     expect(readdirSync(join(root, 'ex')).length).toBeLessThanOrEqual(16);
   });
 
