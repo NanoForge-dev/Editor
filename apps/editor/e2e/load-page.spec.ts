@@ -21,3 +21,21 @@ test('the error of a project page takes focus', async ({ page }) => {
   /** Its wording is the project page's: only the heading is checked. */
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });
+
+test('a failed new project keeps its dialog and the focus', async ({ page }) => {
+  await page.goto('/');
+  /** Slow enough for the old dialog to close while the request runs. */
+  await page.route('**/rpc/projects.create', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New project' });
+  /** The e2e workspace has a pong folder: nf new refuses it. */
+  await dialog.getByPlaceholder('my-game').fill('pong');
+  const submit = dialog.getByRole('button', { name: 'Create project' });
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toContainText('A folder named pong already exists');
+  await expect(dialog.getByPlaceholder('my-game')).toHaveValue('pong');
+  await expect(submit).toBeFocused();
+});
