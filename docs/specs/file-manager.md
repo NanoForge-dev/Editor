@@ -63,11 +63,12 @@ Browse and organize a game's files: a folder tree, plus a grid of the selected f
 - Changes through the file API (write, create a folder, rename, copy, delete, restore, empty the trash) run one at a time per project folder.
 - `fs.copy` never writes through a link:
   - a link in the destination where a folder goes is refused, and a destination that is a link is refused;
-  - a file or link already there is replaced (with `overwrite`) or is a conflict that names that entry;
-  - no entry goes into `nf_modules` or `.git`, even from a copy into the project root, and `.git` folders of the source are left out;
-  - links are copied as links, after the rest of the tree, and only when they still lead inside the project from their new place (a link that leads nowhere is refused); a copied link named by the copy stays a link;
-  - a copy to a new place that fails leaves nothing behind; one into an existing folder keeps what it had copied;
-  - a folder swapped for a link by another program during the copy stops it.
+  - a file already there is replaced (with `overwrite`) or is a conflict that names that entry; a link already there is always a conflict (replacing it could change where other links lead);
+  - no entry goes into `nf_modules` (in any case) or `.git`, even from a copy into the project root, and `.git` folders of the source are left out;
+  - entries are copied in name order, and the copy stops at the first failure (entries already under way still finish);
+  - links are copied as links, after the rest of the tree, and only when they lead inside the project from their new place, as the system follows them; they are all checked again at the end, and every one that no longer leads inside is removed; a link that leads nowhere is refused; a link named by the copy stays a link;
+  - a copy to a new place that fails removes what it made, and the folders it made to hold it if they are still empty; one into an existing folder keeps what it had copied;
+  - a folder swapped for a link by another program during the copy stops it, and the cleanup never goes through such a folder.
 
 ## Done when
 

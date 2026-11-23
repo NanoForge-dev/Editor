@@ -357,7 +357,7 @@ export class ProjectFileSystem {
       const source = isLink ? named.target : named.real;
       if (!isLink && (target === source || target.startsWith(`${source}${sep}`)))
         throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
-      /** Folders made here to hold `target`, one by one: a failed copy removes those still empty. */
+      /** Folders made to hold `target`, one by one: a failed copy removes those still empty. */
       const missing: string[] = [];
       for (let folder = dirname(target); !(await lstat(folder).catch(() => undefined));) {
         missing.unshift(folder);
@@ -380,7 +380,7 @@ export class ProjectFileSystem {
         limit: limiter(COPY_CONCURRENCY),
       };
       try {
-        /** Paths of the walk are where the entries really go (`target`), as the guards read them. */
+        /** The walk's paths are where entries really go (`target`), as the guards read them. */
         const realRoot = await realpath(this.root);
         await copyTree(source, target, relative(realRoot, target).split(sep).join('/'), walk);
         await copyLinks(walk);
