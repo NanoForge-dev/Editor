@@ -113,7 +113,10 @@ test('console: the open Sources menu lists a source that logs while it is open',
   await open(page);
   await page.getByRole('button', { name: 'Sources' }).click();
   const editor = page.getByRole('menuitem', { name: 'Editor', exact: true });
-  const settings = page.getByRole('menuitem', { name: 'settings', exact: true });
+  /** A source is a `menuitemcheckbox` once toggle entries show their state (#311). */
+  const settings = page
+    .getByRole('menuitem', { name: 'settings', exact: true })
+    .or(page.getByRole('menuitemcheckbox', { name: 'settings', exact: true }));
   if (await editor.isVisible()) {
     await editor.click();
     await expect(settings).toHaveCount(0);
