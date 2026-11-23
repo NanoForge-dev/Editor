@@ -361,10 +361,9 @@ test('a layout warning of a component shows in Problems, at its declaration', as
   );
   try {
     await showPanel(page, 'Problems');
-    const file = page
-      .getByRole('list', { name: 'Problems' })
-      .getByRole('listitem', { name: 'apps/client/src/components/components.ts' });
-    const warning = file.getByRole('button', { name: /Position: The preset "vector" needs/ });
+    const warning = page
+      .getByRole('tree', { name: 'Problems' })
+      .getByRole('treeitem', { name: /Position: The preset "vector" needs/, level: 2 });
     await expect(warning).toBeVisible({ timeout: 15_000 });
     await warning.click();
     await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(

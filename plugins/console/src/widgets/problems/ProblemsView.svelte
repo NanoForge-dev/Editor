@@ -136,25 +136,28 @@
     </div>
     <Input bind:value={query} placeholder="Search problems" aria-label="Search problems" />
   </div>
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div
-    class="list"
-    role="list"
-    aria-label="Problems"
-    aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End"
-    bind:this={list}
-    {onkeydown}
-    onfocusin={(event) => {
-      const row = (event.target as HTMLElement).closest<HTMLElement>('[data-row]')?.dataset.row;
-      if (row) active = row;
-    }}
-  >
-    {#each groups as group (group.key)}
-      {@const open_ = !collapsed.includes(group.key)}
-      <section role="listitem" aria-label={group.label}>
+  {#if groups.length}
+    <!-- svelte-ignore a11y_interactive_supports_focus -->
+    <div
+      class="list"
+      role="tree"
+      aria-label="Problems"
+      aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End"
+      bind:this={list}
+      {onkeydown}
+      onfocusin={(event) => {
+        const row = (event.target as HTMLElement).closest<HTMLElement>('[data-row]')?.dataset.row;
+        if (row) active = row;
+      }}
+    >
+      {#each groups as group (group.key)}
+        {@const open_ = !collapsed.includes(group.key)}
         <button
           type="button"
           class="file"
+          role="treeitem"
+          aria-level={1}
+          aria-selected={current === groupRow(group.key)}
           aria-expanded={open_}
           data-row={groupRow(group.key)}
           tabindex={current === groupRow(group.key) ? 0 : -1}
@@ -169,6 +172,9 @@
             <button
               type="button"
               class="problem {problem.severity}"
+              role="treeitem"
+              aria-level={2}
+              aria-selected={current === problemRow(group.key, index)}
               aria-disabled={!problem.path}
               data-row={problemRow(group.key, index)}
               tabindex={current === problemRow(group.key, index) ? 0 : -1}
@@ -182,8 +188,10 @@
             </button>
           {/each}
         {/if}
-      </section>
-    {:else}
+      {/each}
+    </div>
+  {:else}
+    <div class="list">
       <EmptyState
         icon="circle-check"
         title={total ? 'No problems match the filters' : 'No problems'}
@@ -191,8 +199,8 @@
           ? 'Show more severities or change the search.'
           : 'Errors and warnings of the project appear here.'}
       />
-    {/each}
-  </div>
+    </div>
+  {/if}
 </div>
 
 <style>
