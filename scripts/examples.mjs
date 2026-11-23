@@ -41,12 +41,14 @@ const examplesOf = (checkout) =>
     const folder = join(checkout, group);
     if (!existsSync(folder)) return [];
     return readdirSync(folder, { withFileTypes: true })
-      .filter(
-        (entry) =>
+      .filter((entry) => {
+        if (entry.isSymbolicLink()) console.warn(`Skipped ${group}/${entry.name}: a symlink.`);
+        return (
           entry.isDirectory() &&
           !entry.name.startsWith('.') &&
-          existsSync(join(folder, entry.name, 'package.json')),
-      )
+          existsSync(join(folder, entry.name, 'package.json'))
+        );
+      })
       .map((entry) => ({ name: entry.name, group, path: join(folder, entry.name) }));
   });
 

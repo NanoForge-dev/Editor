@@ -64,7 +64,7 @@ for (const [path, content] of Object.entries(files)) {
 /** The example theme has no code: its build copies its manifest and icons into dist/. */
 execFileSync('node', ['build.mjs'], {
   cwd: join(import.meta.dirname, '../../../tooling/example-theme'),
-  stdio: 'ignore',
+  stdio: ['ignore', 'ignore', 'inherit'],
 });
 /**
  * The example plugin (`@acme/hello`) is a dev plugin of every run, but the editor build filter
@@ -72,7 +72,7 @@ execFileSync('node', ['build.mjs'], {
  */
 execFileSync('pnpm', ['run', 'build'], {
   cwd: join(import.meta.dirname, '../../../tooling/example-plugin'),
-  stdio: 'ignore',
+  stdio: ['ignore', 'ignore', 'inherit'],
 });
 
 const registry = {
