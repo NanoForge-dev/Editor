@@ -27,7 +27,7 @@ const createService = () =>
 
 beforeAll(() => {
   workspace = mkdtempSync(join(import.meta.dirname, '../../../server-core/test/.tmp-service-'));
-  for (const name of ['pong', 'restricted'])
+  for (const name of ['pong', 'restricted', 'trusted'])
     cpSync(FIXTURE, join(workspace, name), { recursive: true });
   editor = createEditorServer({
     env: loadEnv(
@@ -59,7 +59,8 @@ afterAll(() => {
 });
 
 describe('ProjectService', () => {
-  it('trusts a folder before it loads it, so nothing asks for the instance the server closes', async () => {
+  /** Nothing asks for the instance the server closes when it trusts the folder. */
+  it('trusts a folder before it loads it', async () => {
     const service = createService();
     const project = await service.open({ path: 'pong' }, { trust: true });
 
@@ -95,9 +96,11 @@ describe('ProjectService', () => {
 
   it('does not trust a folder trusted already', async () => {
     const service = createService();
+    await service.open({ path: 'trusted' }, { trust: true });
     calls.length = 0;
-    expect((await service.open({ path: 'pong' }, { trust: true })).trusted).toBe(true);
-    expect(calls.filter((call) => call === 'projects.trust')).toEqual([]);
+    const project = await service.open({ path: 'trusted' }, { trust: true });
+    expect(project.trusted).toBe(true);
+    expect(calls).not.toContain('projects.trust');
     service.dispose();
   });
 });
