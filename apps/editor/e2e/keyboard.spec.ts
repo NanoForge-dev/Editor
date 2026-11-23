@@ -1,4 +1,4 @@
-import { expandFolders, openProject, resetLayout, saved } from './helpers';
+import { expandFolders, openProject, panelTab, resetLayout, saved } from './helpers';
 import { expect, test } from './test';
 
 test.beforeEach(async ({ page }) => {
@@ -110,4 +110,28 @@ test('moves the focus with F6 while a panel is maximized', async ({ page }) => {
   await expect(restore).toBeFocused();
   await restore.click();
   await expect(maximized).toHaveCount(0);
+});
+
+test('keeps every panel tab a direct child of its tab list', async ({ page }) => {
+  await panelTab(page, 'Console').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Float' }).click();
+  await expect(page.getByRole('dialog', { name: 'Floating panel' })).toBeVisible();
+  const lists = await page.locator('[role="tablist"][data-nf-drop="stack"]').evaluateAll((lists) =>
+    lists.map((list) => ({
+      float: list.hasAttribute('data-float'),
+      tabs: list.querySelectorAll('[role="tab"]').length,
+      direct: [...list.children].filter((child) => child.getAttribute('role') === 'tab').length,
+      stops: list.querySelectorAll('[role="tab"][tabindex="0"]').length,
+    })),
+  );
+  const used = lists.filter((list) => list.tabs > 0);
+  expect(used.some((list) => list.float)).toBe(true);
+  expect(used.some((list) => !list.float)).toBe(true);
+  for (const list of used) expect(list).toEqual({ ...list, direct: list.tabs, stops: 1 });
+
+  await page
+    .getByRole('tablist', { name: 'Left top panels' })
+    .getByRole('tab', { name: 'Files' })
+    .hover();
+  await expect(page.locator('.nf-tooltip', { hasText: 'Files' })).toBeVisible();
 });

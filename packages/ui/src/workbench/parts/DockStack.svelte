@@ -80,6 +80,8 @@
       run,
     );
   const active = $derived(stack.tabs.find((tab) => tab.instanceId === stack.active));
+
+  type Handler = ((event: Event) => void) | undefined;
 </script>
 
 <section class="stack" aria-label={active ? title(active.widgetId) : 'Empty panel'}>
@@ -148,52 +150,56 @@
         {@render leading?.()}
         {#each stack.tabs as tab, index (tab.instanceId)}
           <ContextMenu items={() => menu(tab.instanceId)}>
-            <div
-              class="tab"
-              class:active={tab.instanceId === stack.active}
-              role="tab"
-              tabindex={tab.instanceId === stack.active ? 0 : -1}
-              aria-selected={tab.instanceId === stack.active}
-              data-nf-drop="tab"
-              data-slot={slot}
-              data-float={floatId}
-              data-index={index}
-              data-contains={contains}
-              data-instance={tab.instanceId}
-              onpointerdown={(event) => {
-                if ((event.target as HTMLElement).closest('.close')) return;
-                drag.begin(event, tab.instanceId, title(tab.widgetId), onDrop(tab.instanceId));
-              }}
-              onclick={() => layout.focusTab(tab.instanceId)}
-              onauxclick={(event) => event.button === 1 && run(layout.close(tab.instanceId))}
-              aria-keyshortcuts="Delete"
-              onkeydown={(event) => {
-                if (moveTabFocus(event)) return;
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  layout.focusTab(tab.instanceId);
-                } else if (event.key === 'Delete') {
-                  run(layout.close(tab.instanceId));
-                  focusAfterPanel(tab.instanceId);
-                }
-              }}
-            >
-              {#if icon(tab.widgetId)}<Icon name={icon(tab.widgetId)} size={14} />{/if}
-              <span class="title">{title(tab.widgetId)}</span>
-              <button
-                type="button"
-                class="close"
-                tabindex="-1"
-                aria-label="Close {title(tab.widgetId)}"
-                onclick={(event) => {
-                  event.stopPropagation();
-                  run(layout.close(tab.instanceId));
-                  focusAfterPanel(tab.instanceId);
+            {#snippet child({ props })}
+              <div
+                {...props}
+                class="tab"
+                class:active={tab.instanceId === stack.active}
+                role="tab"
+                tabindex={tab.instanceId === stack.active ? 0 : -1}
+                aria-selected={tab.instanceId === stack.active}
+                data-nf-drop="tab"
+                data-slot={slot}
+                data-float={floatId}
+                data-index={index}
+                data-contains={contains}
+                data-instance={tab.instanceId}
+                onpointerdown={(event) => {
+                  (props.onpointerdown as Handler)?.(event);
+                  if ((event.target as HTMLElement).closest('.close')) return;
+                  drag.begin(event, tab.instanceId, title(tab.widgetId), onDrop(tab.instanceId));
+                }}
+                onclick={() => layout.focusTab(tab.instanceId)}
+                onauxclick={(event) => event.button === 1 && run(layout.close(tab.instanceId))}
+                aria-keyshortcuts="Delete"
+                onkeydown={(event) => {
+                  if (moveTabFocus(event)) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    layout.focusTab(tab.instanceId);
+                  } else if (event.key === 'Delete') {
+                    run(layout.close(tab.instanceId));
+                    focusAfterPanel(tab.instanceId);
+                  }
                 }}
               >
-                <Icon name="x" size={12} />
-              </button>
-            </div>
+                {#if icon(tab.widgetId)}<Icon name={icon(tab.widgetId)} size={14} />{/if}
+                <span class="title">{title(tab.widgetId)}</span>
+                <button
+                  type="button"
+                  class="close"
+                  tabindex="-1"
+                  aria-label="Close {title(tab.widgetId)}"
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    run(layout.close(tab.instanceId));
+                    focusAfterPanel(tab.instanceId);
+                  }}
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </div>
+            {/snippet}
           </ContextMenu>
         {/each}
       </div>
