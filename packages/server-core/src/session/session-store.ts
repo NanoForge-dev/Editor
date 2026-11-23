@@ -64,6 +64,8 @@ interface Verification {
   /** The token a refresh replaced: requests sent before the new cookie arrived still carry it. */
   replaced?: string;
   pending?: Promise<void>;
+  /** The tokens the pending check is for: only a request presenting them may wait on it. */
+  presented?: string;
   /** The API refused these tokens: until then, the same cookies are refused without asking. */
   rejectedUntil?: number;
 }
@@ -141,11 +143,16 @@ export class SessionStore {
       this._verifications.delete(session.id);
       return;
     }
+    const key = `${accessToken}\0${refreshToken}`;
     const known = this._verifications.get(session.id);
-    if (known?.pending) return known.pending;
+    if (known?.pending) {
+      if (known.presented === key) return known.pending;
+      /** Other tokens wait for that check, then get their own: two at once would race on the session. */
+      await known.pending;
+      return this._authenticate(session, cookies);
+    }
     if (known?.rejectedUntil !== undefined) {
-      if (known.token === `${accessToken}\0${refreshToken}` && Date.now() < known.rejectedUntil)
-        return;
+      if (known.token === key && Date.now() < known.rejectedUntil) return;
       this._verifications.delete(session.id);
     }
     if (known && (accessToken === known.token || (accessToken && accessToken === known.replaced)))
@@ -153,7 +160,7 @@ export class SessionStore {
     const presented = { accessToken: accessToken ?? '', refreshToken: refreshToken ?? '' };
     /** Checked on a copy: the session keeps its verified tokens until the API accepts these. */
     const candidate: Session = { ...session, tokens: presented };
-    const verification: Verification = { token: presented.accessToken };
+    const verification: Verification = { token: presented.accessToken, presented: key };
     const signOut = () => {
       session.tokens = null;
       this._setUser(session, null);
@@ -161,7 +168,7 @@ export class SessionStore {
     const reject = () => {
       signOut();
       this._verifications.set(session.id, {
-        token: `${accessToken}\0${refreshToken}`,
+        token: key,
         rejectedUntil: Date.now() + REJECTED_TTL_MS,
       });
     };

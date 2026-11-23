@@ -117,6 +117,37 @@ describe('SessionStore', () => {
     expect(out.session.projects.size).toBe(0);
   });
 
+  it('never resolves a request against the pending check of other tokens', async () => {
+    const users: Record<string, { id: string; name: string }> = {
+      'access-ada': { id: 'ada', name: 'Ada' },
+      'access-bob': { id: 'bob', name: 'Bob' },
+    };
+    const asked: string[] = [];
+    const ada = Promise.withResolvers<undefined>();
+    const store = new SessionStore(env, {
+      verify: async (session) => {
+        const token = session.tokens?.accessToken ?? '';
+        asked.push(token);
+        if (token === 'access-ada') await ada.promise;
+        return users[token] ?? null;
+      },
+    });
+    const cookie = cookieOf((await store.resolve(null)).setCookies);
+
+    const first = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    const second = store.resolve(`${cookie}; accessToken=access-bob; refreshToken=r`);
+    ada.resolve(undefined);
+    await first;
+    const bob = await second;
+    expect(asked).toEqual(['access-ada', 'access-bob']);
+    expect(bob.session.user?.id).toBe('bob');
+    expect(bob.session.tokens).toEqual({ accessToken: 'access-bob', refreshToken: 'r' });
+
+    await store.resolve(`${cookie}; accessToken=access-bob; refreshToken=r`);
+    expect(bob.session.user?.id).toBe('bob');
+    expect(asked).toHaveLength(2);
+  });
+
   it('asks the API once about tokens it refused, and keeps signed-in users over anonymous ones', async () => {
     let asked = 0;
     const store = new SessionStore(env, {
