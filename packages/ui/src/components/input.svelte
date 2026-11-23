@@ -41,5 +41,7 @@
   .invalid,
   .invalid:focus {
     border-color: var(--nf-color-danger);
+    /* Thicker too, so the state does not rest on colour alone (WCAG 1.4.1). */
+    box-shadow: inset 0 0 0 1px var(--nf-color-danger);
   }
 </style>

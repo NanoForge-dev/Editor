@@ -4,6 +4,7 @@ import { page, userEvent } from 'vitest/browser';
 
 import ColorPicker from '../src/components/color-picker.svelte';
 import Dialog from '../src/components/dialog.svelte';
+import Input from '../src/components/input.svelte';
 import NumberInput from '../src/components/number-input.svelte';
 import Select from '../src/components/select.svelte';
 import Splitter from '../src/components/splitter.svelte';
@@ -15,7 +16,7 @@ import MenuHarness from './fixtures/MenuHarness.svelte';
 import TreeHarness from './fixtures/TreeHarness.svelte';
 
 /** The theme tokens aren't loaded here: a rule using an undefined var() would compute to nothing. */
-const TOKENS = { '--nf-color-focus': 'rgb(0, 0, 255)' };
+const TOKENS = { '--nf-color-focus': 'rgb(0, 0, 255)', '--nf-color-danger': 'rgb(255, 0, 0)' };
 beforeAll(() => {
   for (const [name, value] of Object.entries(TOKENS))
     document.documentElement.style.setProperty(name, value);
@@ -68,6 +69,31 @@ describe('NumberInput', () => {
     pointer('pointerup', rect.left + 50);
     expect(onchange).toHaveBeenCalledWith(20, false);
     expect(onchange).toHaveBeenLastCalledWith(20, true);
+  });
+});
+
+describe('invalid fields', () => {
+  /** A sign besides the border colour (WCAG 1.4.1): a thicker border, drawn as an inset shadow. */
+  const thickBorder = (element: Element) => getComputedStyle(element).boxShadow;
+
+  it('Input marks an invalid value with more than colour', async () => {
+    const screen = await render(Input, { value: 'x', invalid: true, 'aria-label': 'Name' });
+    const input = screen.getByRole('textbox', { name: 'Name' });
+    await expect.element(input).toHaveAttribute('aria-invalid', 'true');
+    expect(thickBorder(input.element())).toMatch(/inset/);
+    await screen.rerender({ invalid: false });
+    expect(thickBorder(input.element())).toBe('none');
+  });
+
+  it('NumberInput marks text that is not a number with more than colour', async () => {
+    const screen = await render(NumberInput, { value: 1, label: 'X' });
+    const input = screen.getByRole('textbox', { name: 'X' });
+    const field = screen.container.querySelector('.number')!;
+    await input.fill('1');
+    expect(thickBorder(field)).toBe('none');
+    await input.fill('abc');
+    await expect.element(input).toHaveAttribute('aria-invalid', 'true');
+    expect(thickBorder(field)).toMatch(/inset/);
   });
 });
 
