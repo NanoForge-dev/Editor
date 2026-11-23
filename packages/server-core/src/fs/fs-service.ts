@@ -16,7 +16,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -348,7 +348,9 @@ export class ProjectFileSystem {
       };
       const created = !(await lstat(target).catch(() => undefined));
       try {
-        await copyTree(source, target, to, walk);
+        /** Paths of the walk are where the entries really go (`target`), as the guards read them. */
+        const realRoot = await realpath(this.root);
+        await copyTree(source, target, relative(realRoot, target).split(sep).join('/'), walk);
         await copyLinks(walk);
       } catch (error) {
         /** A copy to a new place is all or nothing. */
@@ -459,6 +461,12 @@ export class ProjectFileSystem {
 /** Heavy folders a recursive listing does not descend into. */
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
+/** Each entry a copy makes, by its real project path: a copy into the root holds `nf_modules`. */
+const assertCopyTarget = (path: string) => {
+  const refused = path ? (gitReason(path) ?? packagesReason(path)) : undefined;
+  if (refused) throw new RpcError('FORBIDDEN', refused);
+};
+
 const inTheWay = (path: string) => new RpcError('CONFLICT', `Already exists: ${path}`);
 
 /** Project-relative path of `name` in the folder `path` (`''` is the project root). */
@@ -480,6 +488,7 @@ interface CopyWalk {
  * `.git` are left out. `path` (project-relative) names the destination in errors.
  */
 const copyTree = async (from: string, to: string, path: string, walk: CopyWalk): Promise<void> => {
+  assertCopyTarget(path);
   const info = await lstat(from);
   if (info.isSymbolicLink()) {
     walk.links.push({ from, to, path });
@@ -525,6 +534,7 @@ const copyLink = async (
   { from, to, path }: CopyWalk['links'][number],
   walk: CopyWalk,
 ): Promise<boolean> => {
+  assertCopyTarget(path);
   const existing = await lstat(to).catch(() => undefined);
   if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
   const link = await readlink(from);

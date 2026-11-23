@@ -546,6 +546,16 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     });
   });
 
+  it('never copies into nf_modules or .git, even from a copy into the project root', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'nf_modules/pkg'), { recursive: true });
+    writeFileSync(join(root, 'nf_modules/pkg/index.js'), 'original');
+    mkdirSync(join(root, 'a/nf_modules/pkg'), { recursive: true });
+    writeFileSync(join(root, 'a/nf_modules/pkg/index.js'), 'tampered');
+    await expect(fs.copy('a', '', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(readFileSync(join(root, 'nf_modules/pkg/index.js'), 'utf8')).toBe('original');
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
