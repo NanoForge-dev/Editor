@@ -357,6 +357,7 @@ export class ProjectFileSystem {
         overwrite,
         checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
         links: [],
+        limit: limiter(COPY_CONCURRENCY),
       };
       const created = !(await lstat(target).catch(() => undefined));
       try {
@@ -490,7 +491,36 @@ interface CopyWalk {
   readonly checkLink: (real: string, path: string) => Promise<unknown>;
   /** Links met by the walk: made once the whole tree is there, so any target they have exists. */
   readonly links: { from: string; to: string; path: string }[];
+  /** Runs one entry's file operations, {@link COPY_CONCURRENCY} at a time over the whole walk. */
+  readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
 }
+
+/** Entries a copy works on at once (one at a time made a 10k-file copy take about a second). */
+const COPY_CONCURRENCY = 16;
+
+/** Runs tasks at most `max` at a time. */
+const limiter = (max: number): CopyWalk['limit'] => {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async (task) => {
+    if (active >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    active++;
+    try {
+      return await task();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
+  };
+};
+
+/** Waits for every task, then throws the first failure (none still runs once it throws). */
+const settleAll = async (tasks: Promise<unknown>[]): Promise<void> => {
+  const failed = (await Promise.allSettled(tasks)).find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failed) throw failed.reason;
+};
 
 /**
  * Copies `from` to `to` entry by entry, never through a link at the destination (Bun's `cp`
@@ -500,11 +530,24 @@ interface CopyWalk {
  * `.git` are left out. `path` (project-relative) names the destination in errors.
  */
 const copyTree = async (from: string, to: string, path: string, walk: CopyWalk): Promise<void> => {
+  const children = await walk.limit(() => copyEntry(from, to, path, walk));
+  await settleAll(
+    children.map((name) => copyTree(join(from, name), join(to, name), childPath(path, name), walk)),
+  );
+};
+
+/** One entry of {@link copyTree}: returns the names to copy inside it (a folder's). */
+const copyEntry = async (
+  from: string,
+  to: string,
+  path: string,
+  walk: CopyWalk,
+): Promise<string[]> => {
   assertCopyTarget(path);
   const info = await lstat(from);
   if (info.isSymbolicLink()) {
     walk.links.push({ from, to, path });
-    return;
+    return [];
   }
   const existing = await lstat(to).catch(() => undefined);
   if (info.isDirectory()) {
@@ -514,15 +557,12 @@ const copyTree = async (from: string, to: string, path: string, walk: CopyWalk):
       await assertSameFolder(dirname(to), path);
       await mkdir(to);
     } else if (!existing.isDirectory()) throw inTheWay(path);
-    for (const name of await readdir(from)) {
-      if (!isGitPath(name))
-        await copyTree(join(from, name), join(to, name), childPath(path, name), walk);
-    }
-    return;
+    return (await readdir(from)).filter((name) => !isGitPath(name));
   }
-  if (!info.isFile()) return;
+  if (!info.isFile()) return [];
   if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
   await replaceWith(to, path, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
+  return [];
 };
 
 /**
