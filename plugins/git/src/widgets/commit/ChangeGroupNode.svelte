@@ -21,6 +21,8 @@
     ondiff: (row: FileRow) => void;
     /** Id of a row or of the group node (`group:<id>`), for the list's active descendant. */
     idOf: (stop: string) => string;
+    /** The stop at the keyboard's cursor, outlined while the tree has the focus. */
+    cursor: string | undefined;
   }
 
   const {
@@ -35,6 +37,7 @@
     oncheck,
     ondiff,
     idOf,
+    cursor,
   }: Props = $props();
   const { actions: act } = getSession();
   const count = $derived(group.rows.filter((row) => checked.has(row.file.path)).length);
@@ -48,6 +51,7 @@
     aria-describedby={`${idOf(row.file.path)}-status`}
     aria-selected={selected.includes(row.file.path)}
     class:selected={selected.includes(row.file.path)}
+    class:cursor={cursor === row.file.path}
     data-path={row.file.path}
     title={`${row.title}: ${row.file.path}`}
     onclick={(event) => onselect(event, row.file.path)}
@@ -81,6 +85,7 @@
       <Button
         size="sm"
         variant="ghost"
+        aria-label={`Mark resolved: ${row.file.path}`}
         onclick={(event) => {
           event.stopPropagation();
           void act.markResolved(row.file.path);
@@ -97,13 +102,18 @@
   aria-expanded={!folded}
   aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? 'file' : 'files'}${group.checkable ? `, ${count} included` : ''}`}
 >
-  <div class="group" class:selected={active} role="presentation" onclick={onselectgroup}>
+  <div
+    class="group"
+    class:selected={active}
+    class:cursor={cursor === `group:${group.id}`}
+    role="presentation"
+    onclick={onselectgroup}
+  >
     <button
       type="button"
       class="chevron"
       tabindex="-1"
       aria-hidden="true"
-      aria-label={`${folded ? 'Expand' : 'Collapse'} ${group.title}`}
       onclick={(event) => {
         event.stopPropagation();
         onfold(!folded);
@@ -191,6 +201,11 @@
     cursor: default;
     user-select: none;
     white-space: nowrap;
+  }
+  :global(.scroll:focus) li.cursor,
+  :global(.scroll:focus) .group.cursor {
+    outline: 1px solid var(--nf-color-focus);
+    outline-offset: -1px;
   }
   .name {
     min-width: 0;

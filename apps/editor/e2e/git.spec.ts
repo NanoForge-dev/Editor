@@ -121,7 +121,6 @@ test('initializes a repository, commits what is checked and shows the log', asyn
   await expect(commitButton(page)).toBeDisabled();
   const includeAll = group(page, 'Unversioned files').getByRole('checkbox', {
     name: 'Include all: Unversioned files',
-    includeHidden: true,
   });
   await nested.getByRole('checkbox').check();
   expect(await includeAll.evaluate((box: HTMLInputElement) => box.indeterminate)).toBe(true);
@@ -166,14 +165,10 @@ test('shows a change in the Files panel and as a diff, and keeps the panel state
   await page.getByRole('tab', { name: 'rename-me.txt' }).click({ button: 'middle' });
   await page.getByRole('tab', { name: 'Project', exact: true }).click();
 
-  await group(page, 'Changes')
-    .getByRole('button', { name: 'Collapse Changes', includeHidden: true })
-    .click();
+  await group(page, 'Changes').locator('.chevron').click();
   await expect(changed(page)).toHaveCount(0);
   await expect(group(page, 'Changes')).toContainText('1 file');
-  await group(page, 'Changes')
-    .getByRole('button', { name: 'Expand Changes', includeHidden: true })
-    .click();
+  await group(page, 'Changes').locator('.chevron').click();
   await expect(changed(page)).toBeVisible();
 
   await changed(page)
@@ -313,7 +308,7 @@ test('pushes, fetches, filters the log, merges a conflict and pushes the merge',
   await expect(conflict).toBeVisible();
   expect(await nestedControls(page)).toEqual([]);
   writeFileSync(join(PONG, FILE), 'both\n');
-  await conflict.getByRole('button', { name: 'Mark resolved' }).click();
+  await conflict.getByRole('button', { name: `Mark resolved: ${FILE}` }).click();
   await expect(group(page, 'Merge conflicts')).toHaveCount(0);
   await commit(page, 'merge', 'Commit and push…');
   const afterMerge = await pushDialog(page);
@@ -408,13 +403,21 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   const node = commitPanel(page).getByRole('treeitem', { name: /^Unversioned files, / });
   const includeAll = commitPanel(page).getByRole('checkbox', {
     name: 'Include all: Unversioned files',
-    includeHidden: true,
   });
   const active = () =>
     files.evaluate(
       (list) =>
         document.getElementById(list.getAttribute('aria-activedescendant') ?? '')?.ariaLabel ?? '',
     );
+  /** The outline of the row at the cursor, or of the group node's header. */
+  const cursorOutline = () =>
+    files.evaluate((list) => {
+      const item = document.getElementById(list.getAttribute('aria-activedescendant') ?? '');
+      const shown = item?.hasAttribute('aria-expanded')
+        ? item.querySelector(':scope > .group')
+        : item;
+      return shown ? getComputedStyle(shown).outlineStyle : '';
+    });
   await expect(node).toBeVisible();
   expect(await nestedControls(page)).toEqual([]);
   await files.focus();
@@ -437,6 +440,21 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   ).toHaveCount(1);
   await page.keyboard.press('ArrowLeft');
   await expect.poll(active).toMatch(/^Unversioned files, /);
+  await expect.poll(cursorOutline).toBe('solid');
+
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(active).not.toMatch(/^Unversioned files/);
+  await expect.poll(cursorOutline).toBe('solid');
+  for (let press = 0; press < 45; press++) await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(active).toMatch(/^Unversioned files, /);
+  await expect(node.getByText('Unversioned files', { exact: true })).toBeInViewport();
+
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(active).not.toMatch(/^Unversioned files/);
+  await commitPanel(page).getByRole('button', { name: 'Collapse all' }).click();
+  await expect.poll(active).toMatch(/^Unversioned files, /);
+  await commitPanel(page).getByRole('button', { name: 'Expand all' }).click();
   await resetLayout(page);
   await saved(page);
 });

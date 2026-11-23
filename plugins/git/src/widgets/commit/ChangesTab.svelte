@@ -183,14 +183,23 @@
     const group = stop.startsWith(GROUP_STOP) ? groupOf(stop) : undefined;
     if (group) panel.selectGroup(group);
     else select({ shiftKey, ctrlKey: false, metaKey: false }, stop);
-    document.getElementById(idOf(stop))?.scrollIntoView({ block: 'nearest' });
+    const element = document.getElementById(idOf(stop));
+    (group ? element?.querySelector(':scope > .group') : element)?.scrollIntoView({
+      block: 'nearest',
+    });
   };
+  /** The stop at the cursor if it is drawn, else its group node (a fold or `MAX_ROWS` hid it). */
+  const shown = $derived.by(() => {
+    if (!current || stops.includes(current)) return current;
+    const group = groupOf(current);
+    return group && `${GROUP_STOP}${group.id}`;
+  });
 
   const onkeydown = (event: KeyboardEvent) =>
     onChangesKey(event, {
       panel,
       stops,
-      current,
+      current: shown,
       visiblePaths,
       selectedRows,
       unversionedSelected,
@@ -249,7 +258,7 @@
     aria-multiselectable="true"
     aria-label="Changed files"
     aria-busy={$git.reading || busy}
-    aria-activedescendant={current ? idOf(current) : undefined}
+    aria-activedescendant={shown ? idOf(shown) : undefined}
     aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Space Enter"
     tabindex="0"
     {onkeydown}
@@ -265,6 +274,7 @@
       <ChangeGroupNode
         {group}
         {idOf}
+        cursor={shown}
         folded={panel.isFolded(group)}
         active={panel.selectedGroup === group.id}
         selected={panel.selected}

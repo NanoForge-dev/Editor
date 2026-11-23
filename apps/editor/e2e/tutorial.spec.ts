@@ -111,7 +111,7 @@ test('the tutorial: from the welcome to a first commit', async ({ page }) => {
   const commit = page.getByRole('region', { name: 'Commit', exact: true });
   await commit
     .getByRole('treeitem', { name: /^Unversioned files, / })
-    .getByRole('checkbox', { name: 'Include all: Unversioned files', includeHidden: true })
+    .getByRole('checkbox', { name: 'Include all: Unversioned files' })
     .check();
   await commit.getByRole('textbox', { name: 'Commit message' }).fill('my first game');
   await commit.getByRole('button', { name: 'Commit', exact: true }).click();
