@@ -180,6 +180,8 @@ Everything in our registry has a `nanoforge.manifest.json` and a name `@scope/na
 - A local project's code runs only in a **trusted folder** (`TrustStore`, `DATA_DIR/trusted-folders.json`, by real path; seeded with the recent projects when first created). Trusted: `nanoforge.config.ts` is executed, project plugins load and their server entries run, builds, games, dependency installs, the project's Prettier and its git hooks run.
 - An untrusted folder opens in **restricted mode**: the config is read statically (as in a hosted editor), project plugins stay out, Play explains why, git runs with the hosted hardening, formatting uses the bundled Prettier. A sticky notification and `project.trust` offer **Trust this folder** (`projects.trust`, then the project reopens).
 - Server gates go through `ProjectRegistry.assertTrusted(project, what)`; `OpenProject.trusted` and `ClientProject.trusted` carry the state. A new code path that runs project code needs the gate.
+- `/runtime/<project>/…` (the build output) is served to trusted projects only, and only files that really lie inside the project (the output folder may be a link out of it).
+- A `nanoforge.config` path (`dir.*`, `entryFile`, `editor.entryFile`, `out.dir`) must stay inside the project: an absolute path or one that leaves it drops that app, with an error diagnostic (the config of an untrusted folder chooses these).
 - `plugins.list` never runs anything: the client calls `plugins.runProjectServers` with the project plugins that loaded.
 - The editor shell is served with `frame-ancestors 'self'` / `X-Frame-Options: SAMEORIGIN`, so another site cannot frame it and get a click on **Trust and open**.
 
@@ -315,6 +317,6 @@ Everything in our registry has a `nanoforge.manifest.json` and a name `@scope/na
 
 1. **Items (decided, ADR 0003).** See "Manifests: packages and plugins" above. Still open there: engine libs shipping items, inspector value hints, headless meta generation (imports, collisions, the packages list and sub-packages were settled by ADR 0004 and 0005).
 2. **`nf_modules` / install (decided, ADR 0005).** The editor server installs packages read-only into `nf_modules/@scope/name`, side by side, one version each, from `nanoforge.packages.json` and its lock; plugins go to `~/.nanoforge/editor/plugins` or `<project>/.nanoforge/plugins`. To change a package, the user copies it into their own components.
-   - The editor treats `nf_modules` as read-only (server, file manager, code editor): installing is the only way to change it.
+   - The editor treats `nf_modules` as read-only (server, file manager, code editor): installing is the only way to change it. The rule follows links: a link to `nf_modules` (or to `.git`) cannot be written, renamed or deleted through the file API either.
    - Discovery goes through a catalog with providers (project packages and apps, `nf_modules`), never folder scans.
    - Still open: the real registry (contract handed off in `docs/api/registry.md`; the editor runs on a folder with `REGISTRY_DIR`, and calls the API's only with `API_FEATURES=registry`), whether engine libs stay on npm. The registry package moved to the CLI repository (`libs/registry`): the editor, `nf install` and `nf publish` use the same one.

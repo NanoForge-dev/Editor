@@ -54,10 +54,12 @@ Browse and organize a game's files: a folder tree, plus a grid of the selected f
 ## Core and server additions
 
 - `fs.delete` returns the trash location, and `fs.restore` brings it back (undo).
-- `fs.reveal` (local only) opens the OS file manager.
+- `fs.reveal` (local only) opens the OS file manager (`open -R` on macOS, which selects the file).
 - `GET /files/<project>/<path>` serves a project file (thumbnails, downloads); on a folder with `?download` it serves a `.zip`.
 - `.nfignore` is read by the server: listings and watch events skip it.
-- `nf_modules/**` is read-only for every write.
+- `nf_modules/**` is read-only for every write, and so is a link that leads there (the check uses where a path really leads; `.git` is refused the same way).
+- A write through a link goes to the link's real target and keeps the file's mode.
+- A subfolder the server cannot read (permission denied) is skipped in listings and does not stop the watcher; the rest of the project still shows.
 
 ## Done when
 
