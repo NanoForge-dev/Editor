@@ -1,19 +1,21 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import {
   chmod,
-  cp,
+  copyFile,
   lstat,
   mkdir,
   readFile,
   readdir,
+  readlink,
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -318,15 +320,13 @@ export class ProjectFileSystem {
   async copy(from: string, to: string, overwrite = false): Promise<FileEntry> {
     assertAccessible(from);
     assertWritable(to);
-    const source = await this.jail.resolve(from);
-    const target = await this.jail.resolve(to, packagesReason);
+    const { real: source } = await this.jail.locate(from);
+    const { real: target } = await this.jail.locate(to, packagesReason);
     if (!existsSync(source)) throw notFound(from);
-    /** Bun's `cp` writes through a link it meets in the destination (out of the project). */
-    if (await holdsLink(target))
-      throw new RpcError('FORBIDDEN', `${to} holds a link: copy somewhere else`);
-    await cp(source, target, { recursive: true, force: overwrite, errorOnExist: !overwrite }).catch(
-      (error: unknown) => mapError(error, from),
-    );
+    if (target === source || target.startsWith(`${source}${sep}`))
+      throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
+    await mkdir(dirname(target), { recursive: true });
+    await copyTree(source, target, to, overwrite).catch((error: unknown) => mapError(error, to));
     return (await this.stat(to))!;
   }
 
@@ -420,12 +420,45 @@ export class ProjectFileSystem {
 /** Heavy folders a recursive listing does not descend into. */
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
-/** Whether `path` is a link or a folder with a link anywhere inside. */
-const holdsLink = async (path: string): Promise<boolean> => {
-  const info = await lstat(path).catch(() => undefined);
-  if (!info?.isDirectory()) return info?.isSymbolicLink() ?? false;
-  for (const name of await readdir(path)) if (await holdsLink(join(path, name))) return true;
-  return false;
+const exists = (path: string) => Object.assign(new Error(path), { code: 'EEXIST' });
+
+/**
+ * Copies `from` to `to` entry by entry, never through a link at the destination (Bun's `cp`
+ * writes through one, out of the project): a folder is made by a plain `mkdir` or must already
+ * be a real folder, a file or link goes to a temp name renamed over the old entry (a link there
+ * is replaced, not followed). Links of the source are copied as links; pipes, sockets and `.git`
+ * are left out. `path` (project-relative) names the destination in errors.
+ */
+const copyTree = async (
+  from: string,
+  to: string,
+  path: string,
+  overwrite: boolean,
+): Promise<void> => {
+  const info = await lstat(from);
+  const existing = await lstat(to).catch(() => undefined);
+  if (info.isDirectory()) {
+    if (existing?.isSymbolicLink())
+      throw new RpcError('FORBIDDEN', `${path} is a link: copy somewhere else`);
+    if (!existing) await mkdir(to);
+    else if (!existing.isDirectory()) throw exists(to);
+    for (const name of await readdir(from)) {
+      if (!isGitPath(name))
+        await copyTree(join(from, name), join(to, name), `${path}/${name}`, overwrite);
+    }
+    return;
+  }
+  if (!info.isFile() && !info.isSymbolicLink()) return;
+  if (existing && (!overwrite || existing.isDirectory())) throw exists(to);
+  const temp = join(dirname(to), `.${basename(to)}.nf-${randomBytes(4).toString('hex')}`);
+  try {
+    if (info.isSymbolicLink()) await symlink(await readlink(from), temp);
+    else await copyFile(from, temp, constants.COPYFILE_EXCL);
+    await rename(temp, to);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 };
 
 const isUnder = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);

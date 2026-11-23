@@ -378,12 +378,16 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     mkdirSync(join(root, 'dst'));
     symlinkSync(join(outside, 'f'), join(root, 'dst/f'));
     symlinkSync('../nf_modules/pkg', join(root, 'dst/sub'));
-    for (const overwrite of [true, false])
-      await expect(fs.copy('from', 'dst', overwrite), String(overwrite)).rejects.toMatchObject({
-        code: 'FORBIDDEN',
-      });
+    await expect(fs.copy('from', 'dst', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(fs.copy('from', 'dst')).rejects.toMatchObject({ code: 'CONFLICT' });
+    /** Only new names: nothing in the way but the linked folder. */
+    mkdirSync(join(root, 'dst2'));
+    symlinkSync('../nf_modules/pkg', join(root, 'dst2/sub'));
+    rmSync(join(root, 'from/f'));
+    await expect(fs.copy('from', 'dst2')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(readFileSync(join(outside, 'f'), 'utf8')).toBe('OLD');
     expect(readdirSync(join(root, 'nf_modules/pkg'))).toEqual([]);
+    writeFileSync(join(root, 'from/f'), 'NEW');
     await fs.copy('from', 'fresh');
     expect(readFileSync(join(root, 'fresh/sub/h'), 'utf8')).toBe('NEW');
   });
@@ -401,6 +405,25 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
       await expect(fs.restore(`.nanoforge/editor/trash/${name}`, 'x'), name).rejects.toMatchObject({
         code: 'BAD_REQUEST',
       });
+  });
+
+  it('never copies through a link moved into the destination while it copies', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(outside);
+    for (let run = 0; run < 60; run++) {
+      const { root, fs } = project();
+      mkdirSync(join(root, 'from/t/sub'), { recursive: true });
+      for (let i = 0; i < 20; i++) writeFileSync(join(root, `from/a${i}`), 'x');
+      writeFileSync(join(root, 'from/t/sub/planted'), 'x');
+      mkdirSync(join(root, 'dst'));
+      mkdirSync(join(root, 'evil'));
+      symlinkSync(outside, join(root, 'evil/sub'));
+      const copied = fs.copy('from', 'dst', true).catch(() => undefined);
+      for (let tick = 0; tick < (run % 5) + 1; tick++) await new Promise(setImmediate);
+      await fs.rename('evil', 'dst/t').catch(() => undefined);
+      await copied;
+      expect(readdirSync(outside), `run ${run}`).toEqual([]);
+    }
   });
 
   it('restores deleted entries from the trash', async () => {
