@@ -281,6 +281,22 @@ describe('ServerPluginHost', () => {
     expect(events.at(-1)).toBe('project on');
   });
 
+  it('does not start a project copy when a newer sync closed its project', async () => {
+    const project = plugin('project', '@acme/a', 'project');
+    await Promise.all([host.syncProject([project]), host.syncProject([])]);
+    expect(host.active).toEqual([]);
+
+    const release = gate();
+    const one = plugin('project', '@acme/one', 'one', { activate: GATED });
+    const opening = host.syncProject([one, plugin('project', '@acme/two', 'two')]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const closing = host.syncProject([]);
+    release();
+    await Promise.all([opening, closing]);
+    expect(events).not.toContain('two on');
+    expect(host.active).toEqual([]);
+  });
+
   it('stops every server entry on dispose', async () => {
     await host.activate(plugin('installed', '@acme/a', 'A'));
     await host.activate(plugin('installed', '@acme/b', 'B'));

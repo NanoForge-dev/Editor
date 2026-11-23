@@ -96,17 +96,22 @@ export class ServerPluginHost implements Disposable {
   /**
    * Runs the server entries of exactly these project plugins (those the editor enabled for the
    * open project) and stops every other project plugin's, those of a previous project included.
-   * A plugin a project copy had replaced runs again.
+   * A plugin a project copy had replaced runs again. A newer call takes over: this one stops.
    */
   async syncProject(plugins: readonly LocatedPlugin[]): Promise<void> {
     const wanted = new Set(plugins.map((plugin) => plugin.dir));
-    this._project = { sync: this._project.sync + 1, dirs: wanted };
+    const sync = this._project.sync + 1;
+    this._project = { sync, dirs: wanted };
     await Promise.all([...this._activating.values()].map((pending) => pending.done));
     for (const [name, active] of [...this._active]) {
+      if (this._project.sync !== sync) return;
       if (active.plugin.source === 'project' && !wanted.has(active.plugin.dir))
         await this.deactivate(name);
     }
-    for (const plugin of plugins) await this.activate(plugin);
+    for (const plugin of plugins) {
+      if (this._project.sync !== sync) return;
+      await this.activate(plugin);
+    }
   }
 
   /**
