@@ -17,6 +17,8 @@ import { ProjectFileSystem } from '../../src/fs/fs-service';
 
 /** Runs before the walk reads a source folder: where a test moves things outside the file API. */
 let beforeRead: ((path: string) => void) | undefined;
+/** Runs before the copy looks up where a path really leads. */
+let beforeRealpath: ((path: string) => void) | undefined;
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof FsPromises>();
   return {
@@ -25,12 +27,17 @@ vi.mock('node:fs/promises', async (original) => {
       beforeRead?.(String(path));
       return (real.readdir as (...args: unknown[]) => unknown)(path, ...rest);
     }) as typeof real.readdir,
+    realpath: ((path: string, ...rest: unknown[]) => {
+      beforeRealpath?.(String(path));
+      return (real.realpath as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as typeof real.realpath,
   };
 });
 
 const roots: string[] = [];
 afterEach(() => {
   beforeRead = undefined;
+  beforeRealpath = undefined;
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -92,5 +99,30 @@ describe('copy and changes outside the file API', () => {
     });
     expect(readFileSync(join(root, 'new/deep/other.txt'), 'utf8')).toBe('theirs');
     expect(readdirSync(join(root, 'new/deep'))).toEqual(['other.txt']);
+  });
+
+  it('removes every link that leads outside once all are made, not only the first', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'nf-moved-'));
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(root, outside);
+    writeFileSync(join(outside, 'x'), 'secret');
+    writeFileSync(join(outside, 'y'), 'secret');
+    mkdirSync(join(root, 'dst/hop'), { recursive: true });
+    writeFileSync(join(root, 'dst/hop/x'), 'in');
+    writeFileSync(join(root, 'dst/hop/y'), 'in');
+    mkdirSync(join(root, 'from'));
+    symlinkSync('hop/x', join(root, 'from/l1'));
+    symlinkSync('hop/y', join(root, 'from/l2'));
+    /** Once both links are made, `hop` is swapped for a link out of the project. */
+    beforeRealpath = (path) => {
+      if (!path.endsWith(join('dst', 'l1'))) return;
+      beforeRealpath = undefined;
+      renameSync(join(root, 'dst/hop'), join(root, 'hop-old'));
+      symlinkSync(outside, join(root, 'dst/hop'));
+    };
+    await expect(new ProjectFileSystem(root).copy('from', 'dst')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(readdirSync(join(root, 'dst')).sort()).toEqual(['hop']);
   });
 });

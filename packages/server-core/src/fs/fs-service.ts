@@ -610,6 +610,8 @@ const copyLinks = async (walk: CopyWalk): Promise<void> => {
       throw new RpcError('FORBIDDEN', `${waiting[0]!.path} is a link that leads nowhere`);
     pending = waiting;
   }
+  /** Every link is checked, every refused one removed, then the first refusal is thrown. */
+  const refusals: unknown[] = [];
   for (const { to, path } of links) {
     const real = await realpath(to).catch(() => undefined);
     const refused = real
@@ -618,11 +620,11 @@ const copyLinks = async (walk: CopyWalk): Promise<void> => {
           (error: unknown) => error,
         )
       : new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
-    if (refused) {
-      if ((await lstat(to).catch(() => undefined))?.isSymbolicLink()) await rm(to);
-      throw refused;
-    }
+    if (!refused) continue;
+    refusals.push(refused);
+    if ((await lstat(to).catch(() => undefined))?.isSymbolicLink()) await rm(to);
   }
+  if (refusals.length) throw refusals[0];
 };
 
 /** Thrown inside {@link copyLink} for a link that leads nowhere (yet). */
