@@ -459,7 +459,10 @@ export class ProjectFileSystem {
 /** Heavy folders a recursive listing does not descend into. */
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
-const exists = (path: string) => Object.assign(new Error(path), { code: 'EEXIST' });
+const inTheWay = (path: string) => new RpcError('CONFLICT', `Already exists: ${path}`);
+
+/** Project-relative path of `name` in the folder `path` (`''` is the project root). */
+const childPath = (path: string, name: string) => (path ? `${path}/${name}` : name);
 
 interface CopyWalk {
   readonly overwrite: boolean;
@@ -487,15 +490,15 @@ const copyTree = async (from: string, to: string, path: string, walk: CopyWalk):
     if (existing?.isSymbolicLink())
       throw new RpcError('FORBIDDEN', `${path} is a link: copy somewhere else`);
     if (!existing) await mkdir(to);
-    else if (!existing.isDirectory()) throw exists(to);
+    else if (!existing.isDirectory()) throw inTheWay(path);
     for (const name of await readdir(from)) {
       if (!isGitPath(name))
-        await copyTree(join(from, name), join(to, name), `${path}/${name}`, walk);
+        await copyTree(join(from, name), join(to, name), childPath(path, name), walk);
     }
     return;
   }
   if (!info.isFile()) return;
-  if (existing && (!walk.overwrite || existing.isDirectory())) throw exists(to);
+  if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
   await replaceWith(to, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
 };
 
@@ -523,7 +526,7 @@ const copyLink = async (
   walk: CopyWalk,
 ): Promise<boolean> => {
   const existing = await lstat(to).catch(() => undefined);
-  if (existing && (!walk.overwrite || existing.isDirectory())) throw exists(to);
+  if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
   const link = await readlink(from);
   const real = await realpath(isAbsolute(link) ? link : `${dirname(to)}${sep}${link}`).catch(
     () => undefined,

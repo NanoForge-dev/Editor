@@ -534,6 +534,18 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(existsSync(join(root, 'src/new.ts'))).toBe(false);
   });
 
+  it('names the entry in the way when a copy meets one', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'from/sub'), { recursive: true });
+    writeFileSync(join(root, 'from/sub/f'), 'x');
+    mkdirSync(join(root, 'dst/sub'), { recursive: true });
+    writeFileSync(join(root, 'dst/sub/f'), 'old');
+    await expect(fs.copy('from', 'dst')).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'Already exists: dst/sub/f',
+    });
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
