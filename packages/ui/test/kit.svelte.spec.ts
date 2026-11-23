@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page, userEvent } from 'vitest/browser';
 
@@ -13,6 +13,16 @@ import type { TreeNode } from '../src/components/tree-model';
 import DialogHarness from './fixtures/DialogHarness.svelte';
 import MenuHarness from './fixtures/MenuHarness.svelte';
 import TreeHarness from './fixtures/TreeHarness.svelte';
+
+/** The theme tokens aren't loaded here: a rule using an undefined var() would compute to nothing. */
+const TOKENS = { '--nf-color-focus': 'rgb(0, 0, 255)' };
+beforeAll(() => {
+  for (const [name, value] of Object.entries(TOKENS))
+    document.documentElement.style.setProperty(name, value);
+});
+afterAll(() => {
+  for (const name of Object.keys(TOKENS)) document.documentElement.style.removeProperty(name);
+});
 
 describe('NumberInput', () => {
   it('commits typed values, arrows and scrubbing', async () => {
@@ -185,6 +195,15 @@ describe('controls', () => {
     await screen.getByRole('textbox', { name: 'Tint', exact: true }).fill('#F80');
     await userEvent.keyboard('{Enter}');
     expect(onchange).toHaveBeenLastCalledWith('#ff8800', true);
+  });
+
+  it('ColorPicker shows keyboard focus on the swatch', async () => {
+    const screen = await render(ColorPicker, { value: '#000000', label: 'Tint' });
+    const swatch = screen.container.querySelector<HTMLElement>('.swatch')!;
+    await userEvent.keyboard('{Tab}');
+    await expect.element(screen.getByLabelText('Tint picker')).toHaveFocus();
+    const { outlineStyle, outlineWidth } = getComputedStyle(swatch);
+    expect(`${outlineStyle} ${outlineWidth}`).toBe('solid 2px');
   });
 
   it('Select picks an option', async () => {
