@@ -367,7 +367,7 @@ export class ProjectFileSystem {
         await copyLinks(walk);
       } catch (error) {
         /** A copy to a new place is all or nothing. */
-        if (created) await rm(target, { recursive: true, force: true });
+        if (created) await removeMade(target);
         return mapError(error, to);
       }
       return (await this.stat(to))!;
@@ -610,6 +610,24 @@ const copyLink = async (
 const assertSameFolder = async (folder: string, path: string): Promise<void> => {
   if ((await realpath(folder).catch(() => undefined)) !== folder)
     throw new RpcError('FORBIDDEN', `${path} was moved while it was copied`);
+};
+
+/**
+ * Removes what a failed copy made, only while its folder still really is that path (swapped for a
+ * link, the removal would reach outside). It is moved to a temp name in that folder first, so
+ * what is removed is what was checked; a link moved in is removed, never followed.
+ */
+const removeMade = async (made: string): Promise<void> => {
+  const folder = dirname(made);
+  if ((await realpath(folder).catch(() => undefined)) !== folder) return;
+  const temp = join(folder, `.${basename(made)}.nf-${randomBytes(4).toString('hex')}`);
+  if (
+    await rename(made, temp).then(
+      () => true,
+      () => false,
+    )
+  )
+    await rm(temp, { recursive: true, force: true });
 };
 
 /** Makes `to` through a temp name next to it, renamed over what was there (never followed). */

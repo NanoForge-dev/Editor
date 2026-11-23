@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -52,5 +53,26 @@ describe('copy and changes outside the file API', () => {
       code: 'FORBIDDEN',
     });
     expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('never cleans up through a parent swapped for a link when the copy fails', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'nf-moved-'));
+    const victim = mkdtempSync(join(tmpdir(), 'nf-victim-'));
+    roots.push(root, victim);
+    mkdirSync(join(victim, 't/keep'), { recursive: true });
+    writeFileSync(join(victim, 't/keep/precious'), 'data');
+    mkdirSync(join(root, 'from/sub'), { recursive: true });
+    writeFileSync(join(root, 'from/sub/f'), 'x');
+    mkdirSync(join(root, 'dst'));
+    beforeRead = (path) => {
+      if (!path.endsWith(join('from', 'sub'))) return;
+      beforeRead = undefined;
+      renameSync(join(root, 'dst'), join(root, 'dst-moved'));
+      symlinkSync(victim, join(root, 'dst'));
+    };
+    await expect(new ProjectFileSystem(root).copy('from', 'dst/t')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(readFileSync(join(victim, 't/keep/precious'), 'utf8')).toBe('data');
   });
 });
