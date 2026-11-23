@@ -2,7 +2,9 @@ import {
   type AppInfo,
   type Disposable,
   DisposableStore,
+  Emitter,
   type EngineLibProvider,
+  type Event,
   MutableDisposable,
   type Observable,
   ObservableValue,
@@ -36,11 +38,25 @@ export class ClientProject implements Disposable, EngineLibProvider {
   private readonly _store = new DisposableStore();
   private readonly _model: ObservableValue<ProjectModel>;
   private readonly _modelStream = this._store.add(new MutableDisposable());
+  private readonly _onDidLose = new Emitter<void>();
   private _reopening: Promise<void> | undefined;
+  /** When the last reopen began: a project lost again right after it is given up. */
+  private _reopenedAt = -Infinity;
+  /** Given up: nothing is opened again. */
+  private _done = false;
+  /** Lost again while the reopen was following the project again. */
+  private _lostAgain = false;
 
   readonly fs: ProjectFs;
   /** Apps as the kernel sees them (engine lib gating). */
   readonly apps: Observable<readonly AppInfo[]>;
+  /**
+   * The server closed the project and it could not be opened again here (no recent entry, another
+   * folder or trust, a failed open, or lost again at once): the tab should say it is not open
+   * anymore. Fires once.
+   * @internal for the project page.
+   */
+  readonly onDidLose: Event<void> = this._onDidLose.event;
 
   constructor(
     initial: ProjectModel,
@@ -80,6 +96,7 @@ export class ClientProject implements Disposable, EngineLibProvider {
 
   dispose(): void {
     this._store.dispose();
+    this._onDidLose.dispose();
   }
 
   private _subscribeModel(): void {
@@ -98,26 +115,46 @@ export class ClientProject implements Disposable, EngineLibProvider {
 
   /**
    * The server closed the project (idle sweep) while this tab was away: opens it again from its
-   * recent entry, the same folder with the same trust, and follows it again. Ids are stable, so
-   * the tab goes on as it was. Once at a time: the stream errors and the reconnect's refresh all
-   * report it.
+   * recent entry and follows it again. Ids are stable, so the tab goes on as it was. The server
+   * decides the trust; a project that comes back with another id or trust than this tab runs
+   * with is given up, so the tab never runs code under a trust it was not opened with. Once at a
+   * time: the stream errors and the reconnect's refresh all report it.
    */
   private _reopen(): Promise<void> {
-    this._reopening ??= (async () => {
+    if (this._done) return Promise.resolve();
+    if (this._reopening) {
+      this._lostAgain = true;
+      return this._reopening;
+    }
+    /** The sweep closes a project after 30 minutes unused: lost again so soon, it stays lost. */
+    if (Date.now() - this._reopenedAt < 30_000) {
+      this._giveUp();
+      return Promise.resolve();
+    }
+    this._reopening = (async () => {
+      this._reopenedAt = Date.now();
       const api = this._rpc.api(ProjectsContract);
-      /**
-       * shortcut: a folder that moved or changed trust (or a failed open) leaves the tab as it was,
-       * until the project page shows its "not open anymore" screen for it.
-       */
       const known = (await api.recent(null)).find((project) => project.id === this.id);
-      if (!known) return;
+      if (!known) return this._giveUp();
       const opened = await api.open(known.ref);
-      if (opened.id !== this.id || opened.trusted !== this.trusted) return;
+      /**
+       * shortcut: the server copy opened here stays open (the contract has no close, and the
+       * session holds it); the sweep frees it once the tab is gone. Add a close when it matters.
+       */
+      if (opened.id !== this.id || opened.trusted !== this.trusted) return this._giveUp();
+      /** What was told before the open was the same loss. */
+      this._lostAgain = false;
       this._subscribeModel();
       await this.fs.reattach();
+      if (this._lostAgain) this._giveUp();
     })()
-      .catch(() => undefined)
+      .catch(() => this._giveUp())
       .finally(() => (this._reopening = undefined));
     return this._reopening;
+  }
+
+  private _giveUp(): void {
+    this._done = true;
+    this._onDidLose.fire();
   }
 }

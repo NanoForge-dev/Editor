@@ -89,6 +89,8 @@ export class ProjectFs implements Disposable {
   private readonly _store = new DisposableStore();
   private readonly _changes = this._store.add(new MutableDisposable());
   private readonly _onDidLose = new Emitter<void>();
+  /** Bumped by `reattach`: a refusal of a request sent before it is old news. */
+  private _attached = 0;
   private _treeSave: ReturnType<typeof setTimeout> | undefined;
   /**
    * Ticks at each change of the tree. A reply only updates the paths nothing changed since its
@@ -129,12 +131,20 @@ export class ProjectFs implements Disposable {
     const cached = await this._treeCache.load();
     for (const entry of cached ?? []) this._tree.set(entry.path, entry);
     this._subscribe();
-    this._store.add(this._rpc.onDidReconnect(() => void this.refresh().catch(this._lost)));
+    this._store.add(
+      this._rpc.onDidReconnect(() => {
+        const attached = this._attached;
+        this.refresh().catch((error: unknown) => {
+          if (attached === this._attached) this._lost(error);
+        });
+      }),
+    );
     await this.refresh();
   }
 
   /** Once the server has the project open again: follows its changes again and catches up. */
   async reattach(): Promise<void> {
+    this._attached++;
     this._subscribe();
     await this.refresh();
   }
