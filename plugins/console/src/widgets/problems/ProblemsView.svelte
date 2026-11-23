@@ -137,7 +137,7 @@
     <Input bind:value={query} placeholder="Search problems" aria-label="Search problems" />
   </div>
   {#if groups.length}
-    <!-- svelte-ignore a11y_interactive_supports_focus -->
+    <!-- svelte-ignore a11y_interactive_supports_focus (focus is on the rows: one roving tab stop) -->
     <div
       class="list"
       role="tree"
@@ -152,12 +152,12 @@
     >
       {#each groups as group (group.key)}
         {@const open_ = !collapsed.includes(group.key)}
+        <!-- svelte-ignore a11y_role_has_required_aria_props (ARIA 1.2 needs no aria-selected: nothing is selected here) -->
         <button
           type="button"
           class="file"
           role="treeitem"
           aria-level={1}
-          aria-selected={current === groupRow(group.key)}
           aria-expanded={open_}
           data-row={groupRow(group.key)}
           tabindex={current === groupRow(group.key) ? 0 : -1}
@@ -169,12 +169,12 @@
         </button>
         {#if open_}
           {#each group.problems as problem, index (index)}
+            <!-- svelte-ignore a11y_role_has_required_aria_props (as above) -->
             <button
               type="button"
               class="problem {problem.severity}"
               role="treeitem"
               aria-level={2}
-              aria-selected={current === problemRow(group.key, index)}
               aria-disabled={!problem.path}
               data-row={problemRow(group.key, index)}
               tabindex={current === problemRow(group.key, index) ? 0 : -1}

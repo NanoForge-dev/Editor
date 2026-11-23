@@ -135,6 +135,10 @@ test('problems: a file that is not open, grouped by file, opens at its position'
   await expect(file).toHaveAttribute('aria-expanded', 'false');
   await expect(problem).toHaveCount(0);
   await file.click();
+  await file.press('Space');
+  await expect(file).toHaveAttribute('aria-expanded', 'false');
+  await file.press('Space');
+  await expect(file).toHaveAttribute('aria-expanded', 'true');
 
   await page.getByLabel('Search problems').fill("assignable to type 'number'");
   await expect(tree.getByRole('treeitem', { level: 1 })).toHaveCount(1);
