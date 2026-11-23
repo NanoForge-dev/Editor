@@ -194,6 +194,24 @@ describe('HistoryStack', () => {
     });
   });
 
+  it('keeps the state at load as the savepoint when steps are restored under new ones', async () => {
+    const { history, stack } = setup();
+    const { set } = cell(0);
+    const restored = (value: number) => ({
+      command: set(value),
+      origin: history.localOrigin,
+      time: 0,
+    });
+    await stack.push(set(3));
+    await stack.restore([restored(1), restored(2)]);
+    expect(stack.state.dirty).toBe(true);
+    await stack.undo();
+    expect(stack.state.dirty).toBe(false);
+    await stack.undo();
+    await stack.undo();
+    expect(stack.state.dirty).toBe(true);
+  });
+
   it('drops the history when a command is no longer valid', async () => {
     const { history, stack } = setup();
     const invalidated = vi.fn();

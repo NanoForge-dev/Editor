@@ -139,6 +139,8 @@ export class HistoryStack {
         this._future = [];
         this._savedAt = null;
       }
+      /** The state at load (savepoint 0) is now the one after the restored steps. */
+      if (this._savedAt === SAVED_AT_START && restored.length) this._savedAt = restored.at(-1)!.id;
       this._past = [...restored, ...this._past];
       this._trim();
       this._changed();
