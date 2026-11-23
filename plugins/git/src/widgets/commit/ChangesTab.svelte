@@ -243,10 +243,10 @@
   />
 </div>
 <ContextMenu items={rowMenu}>
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     class="scroll"
-    role="group"
+    role="tree"
+    aria-multiselectable="true"
     aria-label="Changed files"
     aria-busy={$git.reading || busy}
     aria-activedescendant={current ? idOf(current) : undefined}

@@ -43,7 +43,7 @@
 {#snippet fileRow(row: FileRow, checkable: boolean)}
   <li
     id={idOf(row.file.path)}
-    role="option"
+    role="treeitem"
     aria-label={row.file.path}
     aria-describedby={`${idOf(row.file.path)}-status`}
     aria-selected={selected.includes(row.file.path)}
@@ -90,23 +90,19 @@
   </li>
 {/snippet}
 
-<section aria-label={group.title}>
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
-  <div
-    id={idOf(`group:${group.id}`)}
-    class="group"
-    class:selected={active}
-    role="button"
-    aria-expanded={!folded}
-    aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? 'file' : 'files'}${group.checkable ? `, ${count} included` : ''}`}
-    onclick={onselectgroup}
-  >
+<div
+  id={idOf(`group:${group.id}`)}
+  role="treeitem"
+  aria-selected={active}
+  aria-expanded={!folded}
+  aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? 'file' : 'files'}${group.checkable ? `, ${count} included` : ''}`}
+>
+  <div class="group" class:selected={active} role="presentation" onclick={onselectgroup}>
     <button
       type="button"
       class="chevron"
       tabindex="-1"
       aria-hidden="true"
-      aria-expanded={!folded}
       aria-label={`${folded ? 'Expand' : 'Collapse'} ${group.title}`}
       onclick={(event) => {
         event.stopPropagation();
@@ -119,7 +115,6 @@
       <input
         type="checkbox"
         tabindex="-1"
-        aria-hidden="true"
         aria-label={`Include all: ${group.title}`}
         checked={group.rows.length > 0 && count === group.rows.length}
         indeterminate={count > 0 && count < group.rows.length}
@@ -136,7 +131,7 @@
     <span class="count">{group.rows.length} {group.rows.length === 1 ? 'file' : 'files'}</span>
   </div>
   {#if !folded}
-    <ul role="listbox" aria-multiselectable="true" aria-label={`${group.title}: files`}>
+    <ul role="group" aria-label={`${group.title}: files`}>
       {#each group.rows.slice(0, MAX_ROWS) as row (row.file.path)}
         {@render fileRow(row, group.checkable)}
       {/each}
@@ -148,7 +143,7 @@
       </p>
     {/if}
   {/if}
-</section>
+</div>
 
 <style>
   input[type='checkbox'] {

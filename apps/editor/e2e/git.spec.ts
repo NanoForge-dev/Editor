@@ -22,9 +22,9 @@ const git = (cwd: string, ...args: string[]) =>
 const commitPanel = (page: Page) => page.getByRole('region', { name: 'Commit', exact: true });
 const logPanel = (page: Page) => page.getByRole('region', { name: 'Git', exact: true });
 const group = (page: Page, name: string) =>
-  commitPanel(page).getByRole('region', { name, exact: true });
+  commitPanel(page).getByRole('treeitem', { name: new RegExp(`^${name}, \\d+ files?\\b`) });
 const row = (page: Page, list: string, path: string) =>
-  group(page, list).getByRole('option', { name: path, exact: true });
+  group(page, list).getByRole('treeitem', { name: path, exact: true });
 const vcs = async (page: Page, entry: string) => {
   await page.getByRole('button', { name: 'VCS', exact: true }).click();
   await page
@@ -40,6 +40,22 @@ const commit = async (page: Page, text: string, button = 'Commit') => {
 const branchStatus = (page: Page, text: string) =>
   page.getByRole('contentinfo').getByRole('button', { name: text, exact: true });
 const commits = (page: Page) => logPanel(page).getByRole('grid', { name: 'Commits' });
+/**
+ * Controls inside a role whose children are presentational (axe `nested-interactive`), as
+ * `outer > inner` names. Hidden or `tabindex="-1"` controls count: they are still in the DOM.
+ */
+const nestedControls = (page: Page) =>
+  commitPanel(page).evaluate((panel) => {
+    const name = (element: Element) =>
+      element.getAttribute('aria-label') ?? element.getAttribute('role') ?? element.localName;
+    const controls =
+      'button, input, select, textarea, a[href], [tabindex], [role="button"], [role="checkbox"], [role="option"]';
+    return [
+      ...panel.querySelectorAll('button, [role="button"], [role="option"], [role="checkbox"]'),
+    ].flatMap((outer) =>
+      [...outer.querySelectorAll(controls)].map((inner) => `${name(outer)} > ${name(inner)}`),
+    );
+  });
 
 const original = readFileSync(join(PONG, FILE), 'utf8');
 const otherOriginal = readFileSync(join(PONG, OTHER_FILE), 'utf8');
@@ -182,7 +198,7 @@ test('selects changes, rolls them back, adds and deletes an unversioned file', a
 
   const rollBack = commitPanel(page).getByRole('button', { name: 'Rollback' });
   await commitPanel(page)
-    .getByRole('group', { name: 'Changed files' })
+    .getByRole('tree', { name: 'Changed files' })
     .click({
       position: { x: 100, y: 200 },
     });
@@ -295,6 +311,7 @@ test('pushes, fetches, filters the log, merges a conflict and pushes the merge',
   await expect(page.getByText('The update stopped on conflicts').last()).toBeVisible();
   const conflict = row(page, 'Merge conflicts', FILE);
   await expect(conflict).toBeVisible();
+  expect(await nestedControls(page)).toEqual([]);
   writeFileSync(join(PONG, FILE), 'both\n');
   await conflict.getByRole('button', { name: 'Mark resolved' }).click();
   await expect(group(page, 'Merge conflicts')).toHaveCount(0);
@@ -387,8 +404,8 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   await resetLayout(page);
   await showPanel(page, 'Commit');
   await vcs(page, 'Initialize repository');
-  const files = commitPanel(page).getByRole('group', { name: 'Changed files' });
-  const node = commitPanel(page).getByRole('button', { name: /^Unversioned files, / });
+  const files = commitPanel(page).getByRole('tree', { name: 'Changed files' });
+  const node = commitPanel(page).getByRole('treeitem', { name: /^Unversioned files, / });
   const includeAll = commitPanel(page).getByRole('checkbox', {
     name: 'Include all: Unversioned files',
     includeHidden: true,
@@ -399,6 +416,7 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
         document.getElementById(list.getAttribute('aria-activedescendant') ?? '')?.ariaLabel ?? '',
     );
   await expect(node).toBeVisible();
+  expect(await nestedControls(page)).toEqual([]);
   await files.focus();
   await page.keyboard.press('ArrowDown');
   await expect.poll(active).toMatch(/^Changes, 0 files/);
@@ -415,7 +433,7 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   await page.keyboard.press('ArrowRight');
   await expect.poll(active).not.toMatch(/^Unversioned files/);
   await expect(
-    group(page, 'Unversioned files').getByRole('option', { selected: true }),
+    group(page, 'Unversioned files').getByRole('treeitem', { selected: true }),
   ).toHaveCount(1);
   await page.keyboard.press('ArrowLeft');
   await expect.poll(active).toMatch(/^Unversioned files, /);
