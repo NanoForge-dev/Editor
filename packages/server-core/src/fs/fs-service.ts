@@ -87,7 +87,11 @@ const assertWritable = (path: string) => {
 /** File operations of one project, jailed to its root. */
 export class ProjectFileSystem {
   readonly jail: PathJail;
-  private readonly _writes = new KeyedMutex();
+  /**
+   * Every change of the project runs alone, checks then act: another change can't move a link
+   * into a path between its check and its write.
+   */
+  private readonly _changes = new KeyedMutex();
   private readonly _hashes: FileHashes;
   private _ignore: { mtime: number; rules: Ignore } | undefined;
 
@@ -254,19 +258,19 @@ export class ProjectFileSystem {
    * Atomic write (temp file + rename). With `expectedHash`, fails with CONFLICT when the file
    * changed since it was read (`null` means "must not exist").
    */
-  async write(
+  write(
     path: string,
     content: Uint8Array | string,
     options: { expectedHash?: string | null; createParents?: boolean } = {},
   ): Promise<FileEntry & { hash: string }> {
-    if (path === '') throw new RpcError('BAD_REQUEST', 'Cannot write the project root');
-    assertWritable(path);
-    /**
-     * A link is saved through to its target: the very path the jail checked, never looked up
-     * again (a dangling link is replaced, even if its target appears meanwhile).
-     */
-    const { target: absolute, real: target } = await this.jail.locate(path, packagesReason);
-    return this._writes.run(target, async () => {
+    return this._serial(async () => {
+      if (path === '') throw new RpcError('BAD_REQUEST', 'Cannot write the project root');
+      assertWritable(path);
+      /**
+       * A link is saved through to its target: the very path the jail checked, never looked up
+       * again (a dangling link is replaced, even if its target appears meanwhile).
+       */
+      const { target: absolute, real: target } = await this.jail.locate(path, packagesReason);
       if (options.expectedHash !== undefined) {
         const current = await readFile(absolute).then(
           (buffer) => sha1(buffer),
@@ -298,93 +302,109 @@ export class ProjectFileSystem {
     });
   }
 
-  async mkdir(path: string): Promise<FileEntry> {
-    assertWritable(path);
-    const absolute = await this.jail.resolve(path, packagesReason);
-    await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
-    return (await this.stat(path))!;
+  mkdir(path: string): Promise<FileEntry> {
+    return this._serial(async () => {
+      assertWritable(path);
+      const absolute = await this.jail.resolve(path, packagesReason);
+      await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
+      return (await this.stat(path))!;
+    });
   }
 
-  async rename(from: string, to: string, overwrite = false): Promise<FileEntry> {
-    assertWritable(from);
-    assertWritable(to);
-    const source = await this.jail.resolve(from, packagesReason);
-    const target = await this.jail.resolve(to, packagesReason);
-    if (!existsSync(source)) throw notFound(from);
-    if (!overwrite && existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
-    await mkdir(dirname(target), { recursive: true });
-    await rename(source, target).catch((error: unknown) => mapError(error, from));
-    return (await this.stat(to))!;
+  rename(from: string, to: string, overwrite = false): Promise<FileEntry> {
+    return this._serial(async () => {
+      assertWritable(from);
+      assertWritable(to);
+      const source = await this.jail.resolve(from, packagesReason);
+      const target = await this.jail.resolve(to, packagesReason);
+      if (!existsSync(source)) throw notFound(from);
+      if (!overwrite && existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
+      await mkdir(dirname(target), { recursive: true });
+      await rename(source, target).catch((error: unknown) => mapError(error, from));
+      return (await this.stat(to))!;
+    });
   }
 
-  async copy(from: string, to: string, overwrite = false): Promise<FileEntry> {
-    assertAccessible(from);
-    assertWritable(to);
-    const { real: source } = await this.jail.locate(from);
-    const { real: target } = await this.jail.locate(to, packagesReason);
-    if (!existsSync(source)) throw notFound(from);
-    if (target === source || target.startsWith(`${source}${sep}`))
-      throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
-    await mkdir(dirname(target), { recursive: true });
-    await copyTree(source, target, to, overwrite).catch((error: unknown) => mapError(error, to));
-    return (await this.stat(to))!;
+  copy(from: string, to: string, overwrite = false): Promise<FileEntry> {
+    return this._serial(async () => {
+      assertAccessible(from);
+      assertWritable(to);
+      const { real: source } = await this.jail.locate(from);
+      const { real: target } = await this.jail.locate(to, packagesReason);
+      if (!existsSync(source)) throw notFound(from);
+      if (target === source || target.startsWith(`${source}${sep}`))
+        throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
+      await mkdir(dirname(target), { recursive: true });
+      await copyTree(source, target, to, overwrite).catch((error: unknown) => mapError(error, to));
+      return (await this.stat(to))!;
+    });
   }
 
   /**
    * Moves the entry into the project trash (recoverable), never deletes directly. Returns its
    * place in the trash, for `restore`.
    */
-  async delete(path: string): Promise<{ trashPath: string }> {
-    if (path === '' || inTrash(path)) {
-      throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
-    }
-    assertWritable(path);
-    const source = await this.jail.resolve(path, packagesReason);
-    if (!existsSync(source)) throw notFound(path);
-    const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
-    await mkdir(trash, { recursive: true });
-    await this._ensureEditorGitignore();
-    const target = join(
-      trash,
-      `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(source)}`,
-    );
-    await rename(source, target).catch((error: unknown) => mapError(error, path));
-    return { trashPath: `${TRASH_DIR}/${basename(target)}` };
+  delete(path: string): Promise<{ trashPath: string }> {
+    return this._serial(async () => {
+      if (path === '' || inTrash(path)) {
+        throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
+      }
+      assertWritable(path);
+      const source = await this.jail.resolve(path, packagesReason);
+      if (!existsSync(source)) throw notFound(path);
+      const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
+      await mkdir(trash, { recursive: true });
+      await this._ensureEditorGitignore();
+      const target = join(
+        trash,
+        `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(source)}`,
+      );
+      await rename(source, target).catch((error: unknown) => mapError(error, path));
+      return { trashPath: `${TRASH_DIR}/${basename(target)}` };
+    });
   }
 
   /**
    * Empties the trash of entries deleted more than `TRASH_TTL_MS` ago (their undo can no longer
    * bring them back). Returns how many went.
    */
-  async purgeTrash(now = Date.now()): Promise<number> {
-    const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
-    const names = await readdir(trash).catch(() => [] as string[]);
-    let purged = 0;
-    for (const name of names) {
-      const deletedAt = Number(/^(\d+)-/.exec(name)?.[1]);
-      if (!Number.isFinite(deletedAt) || now - deletedAt <= TRASH_TTL_MS) continue;
-      await rm(join(trash, name), { recursive: true, force: true });
-      purged++;
-    }
-    return purged;
+  purgeTrash(now = Date.now()): Promise<number> {
+    return this._serial(async () => {
+      const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
+      const names = await readdir(trash).catch(() => [] as string[]);
+      let purged = 0;
+      for (const name of names) {
+        const deletedAt = Number(/^(\d+)-/.exec(name)?.[1]);
+        if (!Number.isFinite(deletedAt) || now - deletedAt <= TRASH_TTL_MS) continue;
+        await rm(join(trash, name), { recursive: true, force: true });
+        purged++;
+      }
+      return purged;
+    });
   }
 
   /** Brings a deleted entry back from the trash (undo of `delete`). */
-  async restore(trashPath: string, to: string): Promise<FileEntry> {
-    /** One entry of the trash: a plain name, no separator of any platform, never `.` or `..`. */
-    const name = trashPath.slice(TRASH_DIR.length + 1);
-    if (!trashPath.startsWith(`${TRASH_DIR}/`) || !name || /[\\/]|^\.\.?$/.test(name)) {
-      throw new RpcError('BAD_REQUEST', `Not in the trash: ${trashPath}`);
-    }
-    assertWritable(to);
-    /** The trash may be a link: what leaves it must not come out of nf_modules. */
-    const source = await this.jail.resolve(trashPath, packagesReason);
-    const target = await this.jail.resolve(to, packagesReason);
-    if (!existsSync(source)) throw notFound(trashPath);
-    if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
-    await mkdir(dirname(target), { recursive: true });
-    await rename(source, target).catch((error: unknown) => mapError(error, to));
-    return (await this.stat(to))!;
+  restore(trashPath: string, to: string): Promise<FileEntry> {
+    return this._serial(async () => {
+      /** One entry of the trash: a plain name, no separator of any platform, never `.` or `..`. */
+      const name = trashPath.slice(TRASH_DIR.length + 1);
+      if (!trashPath.startsWith(`${TRASH_DIR}/`) || !name || /[\\/]|^\.\.?$/.test(name)) {
+        throw new RpcError('BAD_REQUEST', `Not in the trash: ${trashPath}`);
+      }
+      assertWritable(to);
+      /** The trash may be a link: what leaves it must not come out of nf_modules. */
+      const source = await this.jail.resolve(trashPath, packagesReason);
+      const target = await this.jail.resolve(to, packagesReason);
+      if (!existsSync(source)) throw notFound(trashPath);
+      if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
+      await mkdir(dirname(target), { recursive: true });
+      await rename(source, target).catch((error: unknown) => mapError(error, to));
+      return (await this.stat(to))!;
+    });
+  }
+
+  private _serial<T>(task: () => Promise<T>): Promise<T> {
+    return this._changes.run(this.root, task);
   }
 
   private async _readOne(file: ReadRequest): Promise<ReadResult> {
