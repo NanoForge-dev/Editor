@@ -377,6 +377,21 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readFileSync(join(root, 'fresh/sub/h'), 'utf8')).toBe('NEW');
   });
 
+  it('never restores out of nf_modules through a linked trash, nor a name that leaves it', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'nf_modules/pkg'), { recursive: true });
+    mkdirSync(join(root, '.nanoforge/editor'), { recursive: true });
+    symlinkSync('../../nf_modules', join(root, '.nanoforge/editor/trash'));
+    await expect(fs.restore('.nanoforge/editor/trash/pkg', 'moved')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(existsSync(join(root, 'nf_modules/pkg'))).toBe(true);
+    for (const name of ['..', '.', '', '..\\..\\src', 'a\\b'])
+      await expect(fs.restore(`.nanoforge/editor/trash/${name}`, 'x'), name).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      });
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');

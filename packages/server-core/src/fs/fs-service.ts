@@ -366,14 +366,14 @@ export class ProjectFileSystem {
 
   /** Brings a deleted entry back from the trash (undo of `delete`). */
   async restore(trashPath: string, to: string): Promise<FileEntry> {
-    if (
-      !trashPath.startsWith(`${TRASH_DIR}/`) ||
-      trashPath.slice(TRASH_DIR.length + 1).includes('/')
-    ) {
+    /** One entry of the trash: a plain name, no separator of any platform, never `.` or `..`. */
+    const name = trashPath.slice(TRASH_DIR.length + 1);
+    if (!trashPath.startsWith(`${TRASH_DIR}/`) || !name || /[\\/]|^\.\.?$/.test(name)) {
       throw new RpcError('BAD_REQUEST', `Not in the trash: ${trashPath}`);
     }
     assertWritable(to);
-    const source = await this.jail.resolve(trashPath);
+    /** The trash may be a link: what leaves it must not come out of nf_modules. */
+    const source = await this.jail.resolve(trashPath, packagesReason);
     const target = await this.jail.resolve(to, packagesReason);
     if (!existsSync(source)) throw notFound(trashPath);
     if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
