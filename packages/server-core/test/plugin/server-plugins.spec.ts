@@ -259,6 +259,24 @@ describe('ServerPluginHost', () => {
     expect(host.active).toEqual(['@acme/a']);
   });
 
+  it('stops the project copy run again after a dev copy failed, when its project closed', async () => {
+    const release = gate();
+    const project = plugin('project', '@acme/a', 'project', {
+      activate: `if (events.filter((event) => event === 'project on').length === 2) ${GATED}`,
+    });
+    await host.syncProject([project]);
+    const failing = host.activate(
+      plugin('dev', '@acme/a', 'dev', { activate: 'throw new Error("boom")' }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const closing = host.syncProject([]);
+    release();
+    await Promise.all([failing, closing]);
+    expect(events.at(-1)).toBe('project off');
+    expect(host.active).toEqual([]);
+    expect(errors()).toEqual(['Server entry failed to activate']);
+  });
+
   it('runs the installed copy again when the project copy fails to activate', async () => {
     const installed = plugin('installed', '@acme/a', 'installed');
     await host.activate(installed);

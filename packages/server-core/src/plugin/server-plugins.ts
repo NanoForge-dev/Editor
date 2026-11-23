@@ -61,7 +61,8 @@ export class ServerPluginHost implements Disposable {
    * The last activation asked for, per name: a request for the same folder shares it, one for
    * another copy runs after it. Requests apply in order, except that a running copy of a higher
    * source (`SOURCE_RANK`) keeps running over one asked for later, which becomes its shadowed copy.
-   * `project`: a project copy is somewhere in the chain (a project sync waits for it).
+   * `project`: a project copy is somewhere in the chain, or may run again if the copy fails (a
+   * project sync waits for it).
    */
   private readonly _activating = new Map<
     string,
@@ -107,7 +108,11 @@ export class ServerPluginHost implements Disposable {
       });
     this._activating.set(name, {
       dir: plugin.dir,
-      project: plugin.source === 'project' || pending?.project === true,
+      project:
+        plugin.source === 'project' ||
+        pending?.project === true ||
+        this._active.get(name)?.plugin.source === 'project' ||
+        this._shadowed.get(name)?.source === 'project',
       done,
     });
     return done;
@@ -123,6 +128,7 @@ export class ServerPluginHost implements Disposable {
     const sync = this._project.sync + 1;
     this._project = { sync, dirs: wanted };
     const names = new Set(plugins.map((plugin) => plugin.manifest?.name));
+    /** shortcut: a hung project activate holds every later sync; add a timeout if that shows up. */
     await Promise.all(
       [...this._activating]
         .filter(([name, pending]) => pending.project || names.has(name))
@@ -198,7 +204,8 @@ export class ServerPluginHost implements Disposable {
     const shadowed = this._shadowed.get(name);
     if (shadowed && !this._active.has(name)) {
       this._shadowed.delete(name);
-      await this._activate(shadowed);
+      if (shadowed.source !== 'project' || this._project.dirs.has(shadowed.dir))
+        await this._activate(shadowed);
     }
   }
 
