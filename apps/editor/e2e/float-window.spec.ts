@@ -11,7 +11,7 @@ test('moves and resizes a floating window with the keyboard, keeping it on scree
 
   await panelTab(page, 'Console').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Float' }).click();
-  const float = page.getByRole('dialog', { name: 'Floating panel' });
+  const float = page.getByRole('dialog', { name: 'Console (floating)' });
   await expect(float).toBeVisible();
   const box = async () => (await float.boundingBox())!;
   const viewport = page.viewportSize()!;

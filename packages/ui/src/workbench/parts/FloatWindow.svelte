@@ -6,8 +6,14 @@
   import DockStack from './DockStack.svelte';
 
   const { float }: { float: FloatWindow } = $props();
-  const { layout, logger } = getWorkbenchContext();
+  const { workbench, layout, logger } = getWorkbenchContext();
   const uid = $props.id();
+  /** Named after its active tab, as a screen reader lists windows. */
+  const label = $derived.by(() => {
+    const tab = float.stack.tabs.find((candidate) => candidate.instanceId === float.stack.active);
+    if (!tab) return 'Floating panel';
+    return `${workbench.descriptor(tab.widgetId)?.title ?? tab.widgetId} (floating)`;
+  });
 
   let preview = $state.raw<{ x: number; y: number; width: number; height: number }>();
   let innerWidth = $state(Infinity);
@@ -109,7 +115,7 @@
   bind:this={element}
   class="float"
   role="dialog"
-  aria-label="Floating panel"
+  aria-label={label}
   data-float-id={float.id}
   style:left="{rect.x}px"
   style:top="{rect.y}px"
