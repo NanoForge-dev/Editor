@@ -12,6 +12,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   symlink,
   writeFile,
@@ -352,13 +353,21 @@ export class ProjectFileSystem {
       const source = isLink ? named.target : named.real;
       if (!isLink && (target === source || target.startsWith(`${source}${sep}`)))
         throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
-      /** What a failed copy to a new place removes: the first folder it had to make, or `target`. */
-      let made: string | undefined;
-      for (let folder = target; !(await lstat(folder).catch(() => undefined));) {
-        made = folder;
+      /** Folders made here to hold `target`, one by one: a failed copy removes those still empty. */
+      const missing: string[] = [];
+      for (let folder = dirname(target); !(await lstat(folder).catch(() => undefined));) {
+        missing.unshift(folder);
         folder = dirname(folder);
       }
-      await mkdir(dirname(target), { recursive: true });
+      const madeFolders: string[] = [];
+      for (const folder of missing) {
+        const made = await mkdir(folder).then(
+          () => true,
+          (error: unknown) => (errno(error) === 'EEXIST' ? false : mapError(error, to)),
+        );
+        if (made) madeFolders.push(folder);
+      }
+      const created = !(await lstat(target).catch(() => undefined));
       const walk: CopyWalk = {
         overwrite,
         checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
@@ -373,7 +382,8 @@ export class ProjectFileSystem {
         await copyLinks(walk);
       } catch (error) {
         /** A copy to a new place is all or nothing. */
-        if (made) await removeMade(made);
+        if (created) await removeMade(target);
+        for (const folder of madeFolders.reverse()) await removeEmptyFolder(folder);
         return mapError(error, to);
       }
       return (await this.stat(to))!;
@@ -671,6 +681,12 @@ const removeMade = async (made: string): Promise<void> => {
     )
   )
     await rm(temp, { recursive: true, force: true });
+};
+
+/** Removes a folder a failed copy made, if it is still empty and still really that folder. */
+const removeEmptyFolder = async (folder: string): Promise<void> => {
+  if ((await realpath(folder).catch(() => undefined)) === folder)
+    await rmdir(folder).catch(() => {});
 };
 
 /** Makes `to` through a temp name next to it, renamed over what was there (never followed). */

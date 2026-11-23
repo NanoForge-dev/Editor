@@ -75,4 +75,22 @@ describe('copy and changes outside the file API', () => {
     });
     expect(readFileSync(join(victim, 't/keep/precious'), 'utf8')).toBe('data');
   });
+
+  it('keeps what another writer adds to a folder a failing copy made', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'nf-moved-'));
+    roots.push(root);
+    mkdirSync(join(root, 'from'));
+    writeFileSync(join(root, 'from/f'), 'x');
+    symlinkSync('missing', join(root, 'from/l'));
+    beforeRead = (path) => {
+      if (!path.endsWith('from')) return;
+      beforeRead = undefined;
+      writeFileSync(join(root, 'new/deep/other.txt'), 'theirs');
+    };
+    await expect(new ProjectFileSystem(root).copy('from', 'new/deep/to')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(readFileSync(join(root, 'new/deep/other.txt'), 'utf8')).toBe('theirs');
+    expect(readdirSync(join(root, 'new/deep'))).toEqual(['other.txt']);
+  });
 });
