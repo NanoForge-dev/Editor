@@ -3,11 +3,13 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -201,6 +203,51 @@ describe('ProjectFileSystem', () => {
     });
     await fs.write('deep/new/file.ts', 'x', { expectedHash: null });
     expect(readdirSync(join(root, 'src')).some((name) => name.includes('.nf-'))).toBe(false);
+  });
+
+  it('keeps the mode of a saved file, and saves through a link to its target', async () => {
+    const { root, fs } = project();
+    writeFileSync(join(root, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 });
+    chmodSync(join(root, 'run.sh'), 0o755);
+    mkdirSync(join(root, 'real'));
+    writeFileSync(join(root, 'real/target.txt'), 'orig');
+    symlinkSync('real/target.txt', join(root, 'link.txt'));
+    await fs.write('run.sh', '#!/bin/sh\nexit 0\n');
+    await fs.write('link.txt', 'edited');
+    expect(statSync(join(root, 'run.sh')).mode & 0o777).toBe(0o755);
+    expect(lstatSync(join(root, 'link.txt')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(root, 'real/target.txt'), 'utf8')).toBe('edited');
+  });
+
+  it('never saves through a link to outside, to nf_modules or to .git', async () => {
+    const { root, fs } = project();
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(outside);
+    writeFileSync(join(outside, 'host.txt'), 'host');
+    mkdirSync(join(root, 'nf_modules/@a/b'), { recursive: true });
+    writeFileSync(join(root, 'nf_modules/@a/b/index.ts'), 'pkg');
+    mkdirSync(join(root, '.git'));
+    writeFileSync(join(root, '.git/config'), 'cfg');
+    symlinkSync(join(outside, 'host.txt'), join(root, 'out.txt'));
+    symlinkSync('nf_modules/@a/b/index.ts', join(root, 'pkg.ts'));
+    symlinkSync('.git/config', join(root, 'config'));
+    for (const path of ['out.txt', 'pkg.ts', 'config'])
+      await expect(fs.write(path, 'tampered'), path).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(readFileSync(join(outside, 'host.txt'), 'utf8')).toBe('host');
+    expect(readFileSync(join(root, 'nf_modules/@a/b/index.ts'), 'utf8')).toBe('pkg');
+    expect(readFileSync(join(root, '.git/config'), 'utf8')).toBe('cfg');
+    for (const link of ['out.txt', 'pkg.ts', 'config'])
+      expect(lstatSync(join(root, link)).isSymbolicLink()).toBe(true);
+  });
+
+  it('replaces a dangling link rather than writing outside the project', async () => {
+    const { root, fs } = project();
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    roots.push(outside);
+    symlinkSync(join(outside, 'planted.txt'), join(root, 'dangling.txt'));
+    await fs.write('dangling.txt', 'x');
+    expect(readdirSync(outside)).toEqual([]);
+    expect(lstatSync(join(root, 'dangling.txt')).isSymbolicLink()).toBe(false);
   });
 
   it('jails paths, including through symlinks', async () => {

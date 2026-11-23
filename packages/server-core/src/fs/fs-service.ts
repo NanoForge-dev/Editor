@@ -1,7 +1,7 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import type {
@@ -243,8 +243,12 @@ export class ProjectFileSystem {
   ): Promise<FileEntry & { hash: string }> {
     if (path === '') throw new RpcError('BAD_REQUEST', 'Cannot write the project root');
     assertWritable(path);
-    const absolute = await this.jail.resolve(path, packagesReason);
-    return this._writes.run(absolute, async () => {
+    /**
+     * A link is saved through to its target: the very path the jail checked, never looked up
+     * again (a dangling link is replaced, even if its target appears meanwhile).
+     */
+    const { target: absolute, real: target } = await this.jail.locate(path, packagesReason);
+    return this._writes.run(target, async () => {
       if (options.expectedHash !== undefined) {
         const current = await readFile(absolute).then(
           (buffer) => sha1(buffer),
@@ -256,12 +260,15 @@ export class ProjectFileSystem {
       }
       if (options.createParents !== false) await mkdir(dirname(absolute), { recursive: true });
       const temp = join(
-        dirname(absolute),
-        `.${basename(absolute)}.nf-${randomBytes(4).toString('hex')}`,
+        dirname(target),
+        `.${basename(target)}.nf-${randomBytes(4).toString('hex')}`,
       );
+      /** The new file keeps the old one's mode (an executable script or hook stays one). */
+      const mode = (await stat(target).catch(() => undefined))?.mode;
       try {
         await writeFile(temp, content);
-        await rename(temp, absolute);
+        if (mode !== undefined) await chmod(temp, mode & 0o7777);
+        await rename(temp, target);
       } catch (error) {
         await rm(temp, { force: true });
         return mapError(error, path);

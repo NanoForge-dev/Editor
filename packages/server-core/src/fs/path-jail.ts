@@ -57,6 +57,15 @@ export class PathJail {
   ) {}
 
   async resolve(path: string, guard?: PathGuard): Promise<string> {
+    return (await this.locate(path, guard)).target;
+  }
+
+  /**
+   * {@link resolve}, plus where the path really leads (`real`, links followed, the path the
+   * checks saw): write there, so that what is written is what was checked. A dangling link
+   * leads to itself (it has no target to check).
+   */
+  async locate(path: string, guard?: PathGuard): Promise<{ target: string; real: string }> {
     const target = resolve(this.root, path);
     if (!isInside(this.root, target)) throw this._escape(path);
     this._realRoot ??= await realpath(this.root);
@@ -65,7 +74,7 @@ export class PathJail {
     const rel = relative(this._realRoot, real).split(sep).join('/');
     const refused = this._guard?.(rel) ?? guard?.(rel);
     if (refused) throw new RpcError('FORBIDDEN', refused);
-    return target;
+    return { target, real };
   }
 
   /** Project-relative POSIX path of an absolute path inside the root. */
