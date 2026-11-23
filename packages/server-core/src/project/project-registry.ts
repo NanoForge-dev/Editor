@@ -19,7 +19,7 @@ import type { ApiClient } from '../api/api-client';
 import type { EditorEnv } from '../env/editor-env.type';
 import { FileHashes } from '../fs/file-hashes';
 import { MAX_READ_BYTES, NFIGNORE_FILE, ProjectFileSystem } from '../fs/fs-service';
-import { PathJail } from '../fs/path-jail';
+import { PathJail, gitReason } from '../fs/path-jail';
 import { ProjectWatcher } from '../fs/watcher';
 import type { GitService } from '../git/git-service';
 import type { Session } from '../session/session-store';
@@ -32,6 +32,14 @@ import { TrustStore } from './trust-store';
 const MAX_RECENT = 20;
 const GATEWAY_ID = /^[\w-]{1,60}$/;
 const CONFIG_CHANGE = /(^|\/)(nanoforge\.config\.[mc]?[jt]s|package\.json)$/;
+
+/**
+ * Root of a gateway project: the `dir` its metadata names inside the clone (the clone itself
+ * without one). The metadata comes from the API, so it is jailed like any path, and never
+ * leads into `.git` (a project there could write the repository's config: code on the next pull).
+ */
+export const gatewayProjectRoot = (clone: string, dir: string | null | undefined) =>
+  dir ? new PathJail(clone, gitReason).resolve(dir) : Promise.resolve(clone);
 
 /** An opened project: its files, watcher and live model. */
 export class OpenProject implements Disposable {
@@ -273,8 +281,10 @@ export class ProjectRegistry implements Disposable {
       } else if (!this._projects.has(id)) {
         await this._git.pull(root, url, gateway.token);
       }
-      const subdir = gateway.gatewayProjectRegistryMetadata.dir;
-      const projectRoot = subdir ? await new PathJail(root).resolve(subdir) : root;
+      const projectRoot = await gatewayProjectRoot(
+        root,
+        gateway.gatewayProjectRegistryMetadata.dir,
+      );
       return this._getOrCreate(id, projectRoot, { gatewayId }, gateway.name, false);
     });
   }
