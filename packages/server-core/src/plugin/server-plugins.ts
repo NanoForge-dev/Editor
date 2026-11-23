@@ -101,7 +101,8 @@ export class ServerPluginHost implements Disposable {
   async deactivate(name: string, dir?: string): Promise<void> {
     if (dir && this._shadowed.get(name)?.dir === dir) this._shadowed.delete(name);
     const stopped = await this._stop(name, dir);
-    const shadowed = stopped?.source === 'project' ? this._shadowed.get(name) : undefined;
+    if (!stopped) return;
+    const shadowed = stopped.source === 'project' ? this._shadowed.get(name) : undefined;
     this._shadowed.delete(name);
     if (shadowed) await this.activate(shadowed);
   }

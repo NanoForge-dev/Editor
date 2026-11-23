@@ -116,25 +116,17 @@ describe('ServerPluginHost', () => {
     expect(host.active).toEqual(['@acme/a']);
   });
 
-  /**
-   * Fails: `deactivate(name, dir)` forgets the shadowed copy even when `dir` is not the running
-   * copy's folder (nothing stopped), so installing the plugin in a third folder loses the copy to
-   * restore. Kept as `fails` until that bug is fixed on its own branch (issue candidate).
-   */
-  it.fails(
-    'runs the shadowed copy again when the project copy is deactivated by folder',
-    async () => {
-      const installed = plugin('installed', '@acme/a', 'installed');
-      const project = plugin('project', '@acme/a', 'project');
-      await host.activate(installed);
-      await host.activate(project);
+  it('runs the shadowed copy again when the project copy is deactivated by folder', async () => {
+    const installed = plugin('installed', '@acme/a', 'installed');
+    const project = plugin('project', '@acme/a', 'project');
+    await host.activate(installed);
+    await host.activate(project);
 
-      await host.deactivate('@acme/a', join(root, 'elsewhere'));
-      expect(events.at(-1)).toBe('project on');
-      await host.deactivate('@acme/a', project.dir);
-      expect(events.slice(-2)).toEqual(['project off', 'installed on']);
-    },
-  );
+    await host.deactivate('@acme/a', join(root, 'elsewhere'));
+    expect(events.at(-1)).toBe('project on');
+    await host.deactivate('@acme/a', project.dir);
+    expect(events.slice(-2)).toEqual(['project off', 'installed on']);
+  });
 
   it('does not run a shadowed copy that was removed meanwhile', async () => {
     const installed = plugin('installed', '@acme/a', 'installed');
