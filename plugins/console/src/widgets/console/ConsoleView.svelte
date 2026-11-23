@@ -119,7 +119,11 @@
       ? hidden.filter((other) => other !== source)
       : [...hidden, source];
   };
-  const menu = $derived(sourcesMenu(lines, hidden, toggleSource, () => (hidden = [])));
+  /** Built only while the menu is open: closed, a log frame doesn't pay for it. */
+  let sourcesOpen = $state(false);
+  const menu = $derived(
+    sourcesOpen ? sourcesMenu(lines, hidden, toggleSource, () => (hidden = [])) : [],
+  );
 
   const exists = (path: string) =>
     services.tryGet(ProjectServiceToken)?.current.get()?.fs.entry(path)?.kind === 'file';
@@ -200,7 +204,7 @@
 <div class="console">
   <div class="toolbar">
     <GroupChips bind:groups {stats} />
-    <Menu items={menu}>
+    <Menu items={menu} bind:open={sourcesOpen}>
       {#snippet trigger({ props })}
         <IconButton {...props} icon="list-filter" label="Sources" pressed={hidden.length > 0} />
       {/snippet}
