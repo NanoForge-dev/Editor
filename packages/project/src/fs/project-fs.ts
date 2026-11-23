@@ -201,7 +201,6 @@ export class ProjectFs implements Disposable {
   /** Direct children of a directory, from the tree. */
   children(path: string): FileEntry[] {
     return [...this._tree.childPaths(path)]
-      .filter((child) => child !== path)
       .map((child) => this._tree.get(child)!)
       .sort((a, b) =>
         a.kind === b.kind ? a.path.localeCompare(b.path) : a.kind === 'directory' ? -1 : 1,

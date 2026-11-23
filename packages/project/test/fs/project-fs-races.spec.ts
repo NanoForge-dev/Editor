@@ -415,7 +415,7 @@ describe('ProjectFs races', () => {
     fs.dispose();
   });
 
-  it('lists the children of a folder as the whole tree has them, through every change', async () => {
+  it('lists the children of a folder as a scan of the whole tree would', async () => {
     /** What `children` gave when it filtered the whole tree. */
     const scan = (fs: ProjectFs, path: string) => {
       const prefix = path ? `${path}/` : '';
