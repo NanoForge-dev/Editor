@@ -173,6 +173,100 @@ describe('SessionStore', () => {
     expect(asked).toBe(2);
   });
 
+  it('never hands a request whose check a sign-out dropped the user of a later check', async () => {
+    const asked: string[] = [];
+    const ada = Promise.withResolvers<undefined>();
+    const store = new SessionStore(env, {
+      verify: async (session) => {
+        const token = session.tokens?.accessToken ?? '';
+        asked.push(token);
+        if (token === 'access-ada' && asked.length === 1) await ada.promise;
+        return { id: token.replace('access-', ''), name: token };
+      },
+    });
+    const cookie = cookieOf((await store.resolve(null)).setCookies);
+
+    const first = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    await store.resolve(cookie);
+    const bob = await store.resolve(`${cookie}; accessToken=access-bob; refreshToken=r`);
+    expect(bob.session.user?.id).toBe('bob');
+    ada.resolve(undefined);
+    expect((await first).session.user?.id).toBe('ada');
+    expect(asked).toEqual(['access-ada', 'access-bob', 'access-ada']);
+  });
+
+  it('lets a request with other tokens wait for a check the API refuses', async () => {
+    const ada = Promise.withResolvers<undefined>();
+    const bob = Promise.withResolvers<undefined>();
+    const asked: string[] = [];
+    const store = new SessionStore(env, {
+      verify: async (session) => {
+        const token = session.tokens?.accessToken ?? '';
+        asked.push(token);
+        await (token === 'access-ada' ? ada : bob).promise;
+        return token === 'access-bob' ? { id: 'bob', name: 'Bob' } : null;
+      },
+    });
+    const cookie = cookieOf((await store.resolve(null)).setCookies);
+
+    const first = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    const second = store.resolve(`${cookie}; accessToken=access-bob; refreshToken=r`);
+    ada.resolve(undefined);
+    expect((await first).session.user).toBeNull();
+    bob.resolve(undefined);
+    expect((await second).session.user?.id).toBe('bob');
+    expect(asked).toEqual(['access-ada', 'access-bob']);
+  });
+
+  it('does not ask again when an outage answers a check a sign-out replaced', async () => {
+    let asked = 0;
+    const outage = Promise.withResolvers<undefined>();
+    const store = new SessionStore(env, {
+      verify: async (session) => {
+        asked++;
+        if (session.tokens?.accessToken === 'a1') return { id: 'ada', name: 'Ada' };
+        await outage.promise;
+        throw new RpcError('UNAVAILABLE', 'API down');
+      },
+    });
+    const first = await store.resolve('accessToken=a1; refreshToken=r1');
+    const cookie = cookieOf(first.setCookies);
+
+    const check = store.resolve(`${cookie}; accessToken=a2; refreshToken=r2`);
+    await store.resolve(cookie);
+    outage.resolve(undefined);
+    await check;
+    expect(first.session.user).toBeNull();
+    expect(first.session.tokens).toBeNull();
+    expect(asked).toBe(2);
+  });
+
+  it('signs out a session dropped while its check was pending', async () => {
+    const dropped: Session[] = [];
+    let asked = 0;
+    const ada = Promise.withResolvers<undefined>();
+    const store = new SessionStore(env, {
+      verify: async (session) => {
+        asked++;
+        if (session.tokens?.accessToken !== 'access-ada') return { id: 'bob', name: 'Bob' };
+        await ada.promise;
+        return { id: 'ada', name: 'Ada' };
+      },
+    });
+    store.onDidDrop((session) => dropped.push(session));
+    const bob = await store.resolve('accessToken=access-bob; refreshToken=r');
+    const cookie = cookieOf(bob.setCookies);
+
+    const check = store.resolve(`${cookie}; accessToken=access-ada; refreshToken=r`);
+    store.prune(Date.now() + 8 * 24 * 3600 * 1000);
+    expect(dropped).toEqual([bob.session]);
+    ada.resolve(undefined);
+    const { session } = await check;
+    expect(session.user).toBeNull();
+    expect(session.tokens).toBeNull();
+    expect(asked).toBe(2);
+  });
+
   it('asks the API once about tokens it refused, and keeps signed-in users over anonymous ones', async () => {
     let asked = 0;
     const store = new SessionStore(env, {

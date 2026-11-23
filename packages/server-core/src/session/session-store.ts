@@ -64,8 +64,10 @@ interface Verification {
   /** The token a refresh replaced: requests sent before the new cookie arrived still carry it. */
   replaced?: string;
   pending?: Promise<void>;
-  /** The tokens the pending check is for: only a request presenting them may wait on it. */
-  presented?: string;
+  /** The tokens the check is for: only a request presenting them may take its answer. */
+  key?: string;
+  /** A sign-out, a drop or another check replaced this one while it ran: its answer was dropped. */
+  superseded?: boolean;
   /** The API refused these tokens: until then, the same cookies are refused without asking. */
   rejectedUntil?: number;
 }
@@ -143,13 +145,14 @@ export class SessionStore {
       this._verifications.delete(session.id);
       return;
     }
-    const key = `${accessToken}\0${refreshToken}`;
+    const key = `${accessToken ?? ''}\0${refreshToken ?? ''}`;
     const known = this._verifications.get(session.id);
     if (known?.pending) {
-      if (known.presented === key) return known.pending;
       /** Other tokens wait for that check, then get their own: two at once would race on the session. */
       await known.pending;
-      return this._authenticate(session, cookies);
+      if (known.superseded) return this._afterSuperseded(session, cookies);
+      if (known.key !== key) return this._authenticate(session, cookies);
+      return;
     }
     if (known?.rejectedUntil !== undefined) {
       if (known.token === key && Date.now() < known.rejectedUntil) return;
@@ -160,7 +163,7 @@ export class SessionStore {
     const presented = { accessToken: accessToken ?? '', refreshToken: refreshToken ?? '' };
     /** Checked on a copy: the session keeps its verified tokens until the API accepts these. */
     const candidate: Session = { ...session, tokens: presented };
-    const verification: Verification = { token: presented.accessToken, presented: key };
+    const verification: Verification = { token: presented.accessToken, key };
     const signOut = () => {
       session.tokens = null;
       this._setUser(session, null);
@@ -173,7 +176,10 @@ export class SessionStore {
       });
     };
     /** A sign-out or a drop while this check ran replaced it: its answer no longer applies. */
-    const current = () => this._verifications.get(session.id) === verification;
+    const current = () => {
+      if (this._verifications.get(session.id) !== verification) verification.superseded = true;
+      return !verification.superseded;
+    };
     verification.pending = this._options.verify(candidate).then(
       (user) => {
         delete verification.pending;
@@ -196,7 +202,23 @@ export class SessionStore {
       },
     );
     this._verifications.set(session.id, verification);
-    return verification.pending;
+    await verification.pending;
+    if (verification.superseded) return this._afterSuperseded(session, cookies);
+  }
+
+  /**
+   * A request whose check was dropped. A dropped session is signed out, and so is one a sign-out
+   * left without a check. Otherwise the session may hold another request's user: the request is
+   * checked again with its own tokens (each pass awaits a check, so this never spins).
+   */
+  private async _afterSuperseded(session: Session, cookies: Record<string, string>): Promise<void> {
+    if (this._sessions.get(session.id) !== session) {
+      session.tokens = null;
+      this._setUser(session, null);
+      return;
+    }
+    if (!session.user && !this._verifications.has(session.id)) return;
+    return this._authenticate(session, cookies);
   }
 
   /**
