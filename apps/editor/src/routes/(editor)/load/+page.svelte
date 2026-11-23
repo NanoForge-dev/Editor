@@ -118,9 +118,8 @@
     let disposed = false;
     const open = (trust = false) =>
       editor.projects
-        .open(ref)
-        .then(async (project) => {
-          if (trust && !project.trusted) await editor.projects.trust();
+        .open(ref, { trust })
+        .then((project) => {
           if (!disposed) void goto(`/project/${project.id}`, { replaceState: true });
         })
         .catch((reason: unknown) => {
