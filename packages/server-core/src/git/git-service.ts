@@ -512,8 +512,9 @@ export class GitService {
     ]);
     if (config.exitCode !== 0 || config.truncated)
       throw refuse("This folder's git config could not be checked");
-    /** No `.git` at all: the command fails as in any folder ("not a git repository"). */
-    if (where.exitCode !== 0 && !existsSync(join(cwd, '.git'))) return [];
+    /** Git finds no repository: the command fails as in any folder. Any other failure is refused. */
+    const drivers = config.stdout.split('\0').filter((key) => DRIVER_COMMAND.test(key));
+    if (where.exitCode !== 0 && /not a git repository/.test(where.stderr)) return drivers;
     const [top = '', gitDir = '', commonDir = ''] = where.stdout.split('\n');
     const folder = await realpath(cwd);
     const own = join(folder, '.git');
@@ -527,7 +528,7 @@ export class GitService {
     ) {
       throw refuse("This folder's repository is not inside it");
     }
-    return config.stdout.split('\0').filter((key) => DRIVER_COMMAND.test(key));
+    return drivers;
   }
 
   private async _configured(cwd: string, key: string): Promise<boolean> {

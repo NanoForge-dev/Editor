@@ -276,6 +276,22 @@ describe('an untrusted folder', () => {
     expect((await service.log(outside)).length).toBe(1);
   });
 
+  it('refuses a folder that is a bare repository or a git dir', async () => {
+    const service = untrusted();
+    const outside = await repository('untrusted-bare-source');
+    const bare = join(workspace, 'untrusted-bare');
+    raw(workspace, 'clone', '-q', '--bare', outside, bare);
+    await expect(service.log(bare)).resolves.toEqual([]);
+    await expect(service.branches(bare)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const layout = join(workspace, 'untrusted-bare-commondir');
+    raw(workspace, 'init', '-q', '--bare', layout);
+    writeFileSync(join(layout, 'commondir'), `${join(outside, '.git')}\n`);
+    await expect(service.branches(layout)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(service.branches(join(outside, '.git'))).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+  });
+
   it('still says a plain folder is not a repository', async () => {
     const plain = join(workspace, 'untrusted-plain');
     mkdirSync(plain);
