@@ -16,7 +16,11 @@ import MenuHarness from './fixtures/MenuHarness.svelte';
 import TreeHarness from './fixtures/TreeHarness.svelte';
 
 /** The theme tokens aren't loaded here: a rule using an undefined var() would compute to nothing. */
-const TOKENS = { '--nf-color-focus': 'rgb(0, 0, 255)', '--nf-color-danger': 'rgb(255, 0, 0)' };
+const TOKENS = {
+  '--nf-color-focus': 'rgb(0, 0, 255)',
+  '--nf-color-danger': 'rgb(255, 0, 0)',
+  '--nf-space-2': '8px',
+};
 beforeAll(() => {
   for (const [name, value] of Object.entries(TOKENS))
     document.documentElement.style.setProperty(name, value);
@@ -106,6 +110,10 @@ describe('invalid fields', () => {
     expect(marker()).not.toBeNull();
     expect(field.querySelector('.mark')!.getAttribute('aria-hidden')).toBe('true');
     expect(width()).toBe(before);
+    const icon = marker()!.getBoundingClientRect();
+    const box = input.element().getBoundingClientRect();
+    const textStart = box.left + parseFloat(getComputedStyle(input.element()).paddingLeft);
+    expect(textStart).toBeGreaterThanOrEqual(icon.right);
   });
 });
 

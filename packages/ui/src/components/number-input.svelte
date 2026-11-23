@@ -197,6 +197,10 @@
     flex: none;
     margin-left: 4px;
   }
+  /* Long text starts after the icon instead of running under it. */
+  .invalid input {
+    padding-left: calc(var(--nf-space-2) + 12px);
+  }
   .disabled {
     opacity: 0.5;
   }
