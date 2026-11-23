@@ -192,12 +192,7 @@ describe('ServerPluginHost', () => {
     expect(events.at(-1)).toBe('project on');
   });
 
-  /**
-   * Fails: while one copy activates, `activate` hands back that activation for any copy of the
-   * same name, so the project copy asked for meanwhile never runs. Kept as `fails` until that bug
-   * is fixed on its own branch (issue candidate).
-   */
-  it.fails('runs a project copy asked for while the installed copy activates', async () => {
+  it('runs a project copy asked for while the installed copy activates', async () => {
     const installed = plugin('installed', '@acme/a', 'installed', {
       activate: 'await new Promise((resolve) => setTimeout(resolve, 20));',
     });

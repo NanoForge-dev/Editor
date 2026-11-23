@@ -49,8 +49,11 @@ interface ActiveServerPlugin {
 /** Runs `entry.server` of enabled plugins inside the editor server (trusted plugins). */
 export class ServerPluginHost implements Disposable {
   private readonly _active = new Map<string, ActiveServerPlugin>();
-  /** Activations in progress: a second request for the same plugin waits for the first one. */
-  private readonly _activating = new Map<string, Promise<void>>();
+  /**
+   * The last activation asked for, per name: a request for the same folder shares it, one for
+   * another copy runs after it.
+   */
+  private readonly _activating = new Map<string, { dir: string; done: Promise<void> }>();
   /** Plugins a project's copy of the same name replaced, run again when that copy stops. */
   private readonly _shadowed = new Map<string, LocatedPlugin>();
 
@@ -72,12 +75,15 @@ export class ServerPluginHost implements Disposable {
       this._active.get(name)?.plugin.dir === plugin.dir
     )
       return Promise.resolve();
-    let activating = this._activating.get(name);
-    if (!activating) {
-      activating = this._replace(plugin).finally(() => this._activating.delete(name));
-      this._activating.set(name, activating);
-    }
-    return activating;
+    const pending = this._activating.get(name);
+    if (pending?.dir === plugin.dir) return pending.done;
+    const done = (pending?.done ?? Promise.resolve())
+      .then(() => this._replace(plugin))
+      .finally(() => {
+        if (this._activating.get(name)?.done === done) this._activating.delete(name);
+      });
+    this._activating.set(name, { dir: plugin.dir, done });
+    return done;
   }
 
   /**
@@ -119,6 +125,7 @@ export class ServerPluginHost implements Disposable {
   private async _replace(plugin: LocatedPlugin): Promise<void> {
     const name = plugin.manifest!.name;
     const current = this._active.get(name);
+    if (current?.plugin.dir === plugin.dir) return;
     if (current) {
       if (plugin.source === 'project' && current.plugin.source !== 'project')
         this._shadowed.set(name, current.plugin);
@@ -132,7 +139,7 @@ export class ServerPluginHost implements Disposable {
    * an activation in progress finish first (not from inside that activation).
    */
   private async _stop(name: string, dir?: string, wait = true): Promise<LocatedPlugin | undefined> {
-    if (wait) await this._activating.get(name);
+    if (wait) await this._activating.get(name)?.done;
     const active = this._active.get(name);
     if (!active || (dir && active.plugin.dir !== dir)) return undefined;
     this._active.delete(name);
