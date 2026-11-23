@@ -179,6 +179,6 @@ export default definePlugin({
       'ecs.scenePanDown': ['Pan the scene down', (view) => panBy(view, 0, 1)],
     } satisfies Record<string, [string, Parameters<typeof changeSceneView>[0]]>;
     for (const [id, [title, next]] of Object.entries(sceneViews))
-      context.registerCommand(id, () => changeSceneView(next), { title, category: 'Scene' });
+      context.registerCommand(id, () => changeSceneView(next), { title, category: 'ECS' });
   },
 });

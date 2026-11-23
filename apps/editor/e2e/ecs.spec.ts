@@ -270,7 +270,7 @@ test('zooms and pans the 2D scene from the keyboard', async ({ page }) => {
   await page.getByRole('tab', { name: 'Scene', exact: true }).click();
   const scene = page.getByRole('application', { name: '2D scene' });
   await expect(scene).toBeVisible();
-  const zoom = page.getByLabel('Zoom', { exact: true });
+  const zoom = page.getByRole('status').filter({ hasText: /^Zoom \d+%$/ });
   const fit = page.getByRole('button', { name: 'Fit', exact: true });
   const viewBox = async () => (await scene.getAttribute('viewBox'))!.split(' ').map(Number);
   const fitted = await viewBox();
@@ -285,11 +285,11 @@ test('zooms and pans the 2D scene from the keyboard', async ({ page }) => {
 
   await scene.focus();
   await page.keyboard.press('=');
-  await expect(zoom).toHaveText('115%');
+  await expect(zoom).toHaveText('Zoom 115%');
   await page.keyboard.press('-');
-  await expect(zoom).toHaveText('100%');
+  await expect(zoom).toHaveText('Zoom 100%');
   await page.keyboard.press('=');
-  await expect(zoom).toHaveText('115%');
+  await expect(zoom).toHaveText('Zoom 115%');
   const zoomed = await viewBox();
   await page.keyboard.press('ControlOrMeta+ArrowRight');
   await page.keyboard.press('ControlOrMeta+ArrowDown');
@@ -299,6 +299,12 @@ test('zooms and pans the 2D scene from the keyboard', async ({ page }) => {
   await page.keyboard.press('0');
   await expect(fit).toBeDisabled();
   expect(await viewBox()).toEqual(fitted);
+
+  /** On AZERTY, the top-row 0 comes with Shift. */
+  await page.keyboard.press('=');
+  await expect(fit).toBeEnabled();
+  await scene.dispatchEvent('keydown', { key: '0', code: 'Digit0', shiftKey: true, bubbles: true });
+  await expect(fit).toBeDisabled();
   await page.getByRole('tab', { name: 'Project' }).click();
 });
 

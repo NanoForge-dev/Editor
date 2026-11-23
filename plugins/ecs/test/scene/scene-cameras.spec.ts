@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { addSceneCamera, changeSceneView } from '../../src/scene/scene-cameras';
 import { FIT, type SceneViewBox } from '../../src/widgets/scene/scene-camera';
 
-const camera = (inside: object) => {
+const camera = (inside: object, visible = true) => {
   let view: SceneViewBox = FIT;
   const remove = addSceneCamera({
     contains: (element) => element === inside,
+    visible: () => visible,
     change: (next) => (view = next(view)),
   });
   return { view: () => view, remove };
@@ -29,5 +30,13 @@ describe('scene cameras', () => {
     a.remove();
     b.remove();
     expect(changeSceneView(right, null)).toBe(false);
+  });
+
+  it('leaves a hidden scene alone, even when it holds the focus', () => {
+    const inside = {};
+    const hidden = camera(inside, false);
+    expect(changeSceneView(right, inside as Element)).toBe(false);
+    expect(hidden.view().x).toBe(FIT.x);
+    hidden.remove();
   });
 });

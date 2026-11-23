@@ -71,6 +71,18 @@
   let view = $state({ ...FIT });
   const zoom = $derived(zoomOf(view));
   const fitted = $derived(isFitted(view));
+  const uid = $props.id();
+  const hintId = `${uid}-hint`;
+  /** The pan keys' modifier, as `aria-keyshortcuts` names it (Ctrl, or ⌘ on macOS). */
+  const mod = formatKeybinding('Mod') === 'Ctrl' ? 'Control' : 'Meta';
+  const keyShortcuts = [
+    'ArrowLeft ArrowRight ArrowUp ArrowDown Plus = - 0',
+    ...['Left', 'Right', 'Up', 'Down'].map((arrow) => `${mod}+Arrow${arrow}`),
+  ].join(' ');
+  const keysHint =
+    'Arrow keys move the selected entity (Shift: 10 units). Scroll or press + and - to zoom, ' +
+    `0 to fit; drag the background, use the middle button or ${formatKeybinding('Mod')}+arrows ` +
+    'to pan.';
 
   let root = $state<HTMLElement>();
   let svg = $state<SVGSVGElement>();
@@ -80,6 +92,7 @@
   $effect(() =>
     addSceneCamera({
       contains: (element) => !!element && !!root?.contains(element),
+      visible: () => instance?.visible.get() ?? true,
       change: (next) => (view = next(view)),
     }),
   );
@@ -223,7 +236,8 @@
       role="application"
       aria-label="2D scene"
       aria-roledescription="scene"
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown = - 0"
+      aria-keyshortcuts={keyShortcuts}
+      aria-describedby={hintId}
       tabindex="0"
       onkeydown={nudge}
       onblur={nudges.flush}
@@ -278,7 +292,9 @@
       {/each}
     </svg>
     <div class="tools">
-      <span class="zoom" aria-label="Zoom">{Math.round(zoom * 100)}%</span>
+      <span class="zoom" role="status"
+        ><span class="nf-visually-hidden">Zoom</span> {Math.round(zoom * 100)}%</span
+      >
       <Button size="sm" variant="ghost" disabled={fitted} onclick={() => (view = { ...FIT })}
         >Fit</Button
       >
@@ -291,14 +307,13 @@
           : ''}
       </p>
     {/if}
-    <p class="hint">
+    <p class="hint" id={hintId}>
       {$catalog?.loading
         ? 'Reading the components: entities can be moved in a moment.'
         : $playing
           ? 'Dragging moves the entity in the running game.'
           : `Drag an entity to move it in ${$location?.label ?? 'main.ts'}.`}
-      Arrow keys move the selected entity (Shift: 10 units). Scroll or press + and - to zoom, 0 to fit;
-      drag the background, use the middle button or {formatKeybinding('Mod')}+arrows to pan.
+      {keysHint}
     </p>
   {/if}
 </div>

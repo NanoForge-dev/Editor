@@ -27,6 +27,13 @@
     "onWidget:ecs.systems",
     "onCommand:ecs.addEntity",
     "onCommand:ecs.removeEntity",
+    "onCommand:ecs.sceneZoomIn",
+    "onCommand:ecs.sceneZoomOut",
+    "onCommand:ecs.sceneFit",
+    "onCommand:ecs.scenePanLeft",
+    "onCommand:ecs.scenePanRight",
+    "onCommand:ecs.scenePanUp",
+    "onCommand:ecs.scenePanDown",
     "onWidget:code-editor.script",
     "onWidget:viewport.scene"
   ],
@@ -97,37 +104,37 @@
       {
         "id": "ecs.sceneZoomIn",
         "title": "Zoom in the scene",
-        "category": "Scene"
+        "category": "ECS"
       },
       {
         "id": "ecs.sceneZoomOut",
         "title": "Zoom out the scene",
-        "category": "Scene"
+        "category": "ECS"
       },
       {
         "id": "ecs.sceneFit",
         "title": "Fit the scene in view",
-        "category": "Scene"
+        "category": "ECS"
       },
       {
         "id": "ecs.scenePanLeft",
         "title": "Pan the scene left",
-        "category": "Scene"
+        "category": "ECS"
       },
       {
         "id": "ecs.scenePanRight",
         "title": "Pan the scene right",
-        "category": "Scene"
+        "category": "ECS"
       },
       {
         "id": "ecs.scenePanUp",
         "title": "Pan the scene up",
-        "category": "Scene"
+        "category": "ECS"
       },
       {
         "id": "ecs.scenePanDown",
         "title": "Pan the scene down",
-        "category": "Scene"
+        "category": "ECS"
       }
     ],
     "keybindings": [
@@ -153,6 +160,11 @@
       },
       {
         "key": "0",
+        "command": "ecs.sceneFit",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Shift+0",
         "command": "ecs.sceneFit",
         "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
       },
