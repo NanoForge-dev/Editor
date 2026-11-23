@@ -336,12 +336,20 @@ export class ProjectFileSystem {
       if (target === source || target.startsWith(`${source}${sep}`))
         throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
       await mkdir(dirname(target), { recursive: true });
-      /** A copied link is read from its new folder: it must still lead inside, never to nf_modules. */
-      const checkLink = (link: string, path: string) =>
-        this.jail.leadsInside(link, path, packagesReason);
-      await copyTree(source, target, to, overwrite, checkLink).catch((error: unknown) =>
-        mapError(error, to),
-      );
+      const walk: CopyWalk = {
+        overwrite,
+        checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
+        links: [],
+      };
+      const created = !(await lstat(target).catch(() => undefined));
+      try {
+        await copyTree(source, target, to, walk);
+        await copyLinks(walk);
+      } catch (error) {
+        /** A copy to a new place is all or nothing. */
+        if (created) await rm(target, { recursive: true, force: true });
+        return mapError(error, to);
+      }
       return (await this.stat(to))!;
     });
   }
@@ -448,55 +456,84 @@ const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
 const exists = (path: string) => Object.assign(new Error(path), { code: 'EEXIST' });
 
+interface CopyWalk {
+  readonly overwrite: boolean;
+  /** Where a copied link really leads must still be inside the project (and not nf_modules). */
+  readonly checkLink: (real: string, path: string) => Promise<unknown>;
+  /** Links met by the walk: made once the whole tree is there, so any target they have exists. */
+  readonly links: { from: string; to: string; path: string }[];
+}
+
 /**
  * Copies `from` to `to` entry by entry, never through a link at the destination (Bun's `cp`
  * writes through one, out of the project): a folder is made by a plain `mkdir` or must already
- * be a real folder, a file or link goes to a temp name renamed over the old entry (a link there
- * is replaced, not followed). Links of the source are copied as links, once `checkLink` accepts
- * the real path they lead to from their new folder (a relative `../../x` may leave the project
- * there; one that leads nowhere is refused); pipes, sockets and `.git` are left out. `path`
- * (project-relative) names the destination in errors.
+ * be a real folder, a file goes to a temp name renamed over the old entry (a link there is
+ * replaced, not followed). Links are only collected (see {@link copyLink}); pipes, sockets and
+ * `.git` are left out. `path` (project-relative) names the destination in errors.
  */
-const copyTree = async (
-  from: string,
-  to: string,
-  path: string,
-  overwrite: boolean,
-  checkLink: (target: string, path: string) => Promise<unknown>,
-): Promise<void> => {
+const copyTree = async (from: string, to: string, path: string, walk: CopyWalk): Promise<void> => {
   const info = await lstat(from);
+  if (info.isSymbolicLink()) {
+    walk.links.push({ from, to, path });
+    return;
+  }
   const existing = await lstat(to).catch(() => undefined);
   if (info.isDirectory()) {
     if (existing?.isSymbolicLink())
       throw new RpcError('FORBIDDEN', `${path} is a link: copy somewhere else`);
     if (!existing) await mkdir(to);
     else if (!existing.isDirectory()) throw exists(to);
-    /** Links last: one may lead to an entry of the same folder, which must be there to check. */
-    const entries = await readdir(from, { withFileTypes: true });
-    const ordered = [
-      ...entries.filter((entry) => !entry.isSymbolicLink()),
-      ...entries.filter((entry) => entry.isSymbolicLink()),
-    ];
-    for (const { name } of ordered) {
+    for (const name of await readdir(from)) {
       if (!isGitPath(name))
-        await copyTree(join(from, name), join(to, name), `${path}/${name}`, overwrite, checkLink);
+        await copyTree(join(from, name), join(to, name), `${path}/${name}`, walk);
     }
     return;
   }
-  if (!info.isFile() && !info.isSymbolicLink()) return;
-  if (existing && (!overwrite || existing.isDirectory())) throw exists(to);
+  if (!info.isFile()) return;
+  if (existing && (!walk.overwrite || existing.isDirectory())) throw exists(to);
+  await replaceWith(to, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
+};
+
+/**
+ * Copies the links a walk met, as links, once the real path each leads to from its new folder
+ * passes `checkLink`: followed as the system does (`..` is never collapsed as text, `hop/..` is
+ * above where `hop` leads), so a relative `../../x` that leaves the project there is refused. A
+ * link may lead through another one (`.bin/x -> ../x/bin`, `x` a link): those that lead nowhere
+ * yet wait for the others, and are refused once a round makes none.
+ */
+const copyLinks = async (walk: CopyWalk): Promise<void> => {
+  let pending = walk.links;
+  while (pending.length) {
+    const waiting: CopyWalk['links'] = [];
+    for (const link of pending) if (!(await copyLink(link, walk))) waiting.push(link);
+    if (waiting.length === pending.length)
+      throw new RpcError('FORBIDDEN', `${waiting[0]!.path} is a link that leads nowhere`);
+    pending = waiting;
+  }
+};
+
+/** One link of {@link copyLinks}: false when it leads nowhere (yet). */
+const copyLink = async (
+  { from, to, path }: CopyWalk['links'][number],
+  walk: CopyWalk,
+): Promise<boolean> => {
+  const existing = await lstat(to).catch(() => undefined);
+  if (existing && (!walk.overwrite || existing.isDirectory())) throw exists(to);
+  const link = await readlink(from);
+  const real = await realpath(isAbsolute(link) ? link : `${dirname(to)}${sep}${link}`).catch(
+    () => undefined,
+  );
+  if (!real) return false;
+  await walk.checkLink(real, path);
+  await replaceWith(to, (temp) => symlink(link, temp));
+  return true;
+};
+
+/** Makes `to` through a temp name next to it, renamed over what was there (never followed). */
+const replaceWith = async (to: string, make: (temp: string) => Promise<void>): Promise<void> => {
   const temp = join(dirname(to), `.${basename(to)}.nf-${randomBytes(4).toString('hex')}`);
   try {
-    if (info.isSymbolicLink()) {
-      const link = await readlink(from);
-      /** Followed as the system does: `..` is never collapsed as text (`hop/..` is above `hop`). */
-      const real = await realpath(isAbsolute(link) ? link : `${dirname(to)}${sep}${link}`).catch(
-        () => undefined,
-      );
-      if (!real) throw new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
-      await checkLink(real, path);
-      await symlink(link, temp);
-    } else await copyFile(from, temp, constants.COPYFILE_EXCL);
+    await make(temp);
     await rename(temp, to);
   } catch (error) {
     await rm(temp, { force: true });

@@ -480,6 +480,48 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     await expect(fs.copy('from', 'to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
+  it('copies links into a sibling folder, whatever order the folders are listed in', async () => {
+    const { root, fs } = project();
+    /** Each way round, so one of them lists the link's folder first. */
+    for (const [linked, target] of [
+      ['A', 'B'],
+      ['B', 'A'],
+    ] as const) {
+      mkdirSync(join(root, `x${linked}/${linked}`), { recursive: true });
+      mkdirSync(join(root, `x${linked}/${target}`), { recursive: true });
+      writeFileSync(join(root, `x${linked}/${target}/f`), 'x');
+      symlinkSync(`../${target}/f`, join(root, `x${linked}/${linked}/l`));
+      await fs.copy(`x${linked}`, `y${linked}`);
+      expect(lstatSync(join(root, `y${linked}/${linked}/l`)).isSymbolicLink()).toBe(true);
+    }
+  });
+
+  it('copies an npm-style node_modules, its .bin and .pnpm links included', async () => {
+    const { root, fs } = project();
+    const nm = join(root, 'app/node_modules');
+    mkdirSync(join(nm, '.bin'), { recursive: true });
+    mkdirSync(join(nm, '.pnpm/x@1.0.0/node_modules/x/bin'), { recursive: true });
+    mkdirSync(join(nm, '.pnpm/node_modules'), { recursive: true });
+    writeFileSync(join(nm, '.pnpm/x@1.0.0/node_modules/x/bin/x.js'), 'x');
+    symlinkSync('../x@1.0.0/node_modules/x', join(nm, '.pnpm/node_modules/x'));
+    symlinkSync('.pnpm/x@1.0.0/node_modules/x', join(nm, 'x'));
+    symlinkSync('../x/bin/x.js', join(nm, '.bin/x'));
+    await fs.copy('app', 'copy');
+    expect(readFileSync(join(root, 'copy/node_modules/.bin/x'), 'utf8')).toBe('x');
+    expect(
+      readFileSync(join(root, 'copy/node_modules/.pnpm/node_modules/x/bin/x.js'), 'utf8'),
+    ).toBe('x');
+  });
+
+  it('leaves nothing behind when a copy to a new place fails', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'from/sub'), { recursive: true });
+    writeFileSync(join(root, 'from/sub/f'), 'x');
+    symlinkSync('missing', join(root, 'from/l'));
+    await expect(fs.copy('from', 'to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(existsSync(join(root, 'to'))).toBe(false);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
