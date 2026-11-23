@@ -202,6 +202,17 @@ describe('ServerPluginHost', () => {
     expect(events).toEqual(['installed on', 'installed off', 'project on']);
   });
 
+  it('starts the next project when a subscription fails to dispose, and logs the error', async () => {
+    const a = plugin('project', '@acme/a', 'A', {
+      activate: 'context.subscriptions.add({ dispose() { throw new Error("boom"); } });',
+    });
+    const b = plugin('project', '@acme/b', 'B');
+    await host.syncProject([a]);
+    await expect(host.syncProject([b])).resolves.toBeUndefined();
+    expect(host.active).toEqual(['@acme/b']);
+    expect(errors()).toEqual(['Server entry failed to dispose its subscriptions']);
+  });
+
   it('stops every server entry on dispose', async () => {
     await host.activate(plugin('installed', '@acme/a', 'A'));
     await host.activate(plugin('installed', '@acme/b', 'B'));

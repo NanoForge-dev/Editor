@@ -147,9 +147,8 @@ export class ServerPluginHost implements Disposable {
       await active.module.deactivate?.();
     } catch (error) {
       this._logs.getLogger(`${name}(server)`).error('Server entry failed to deactivate', error);
-    } finally {
-      active.store.dispose();
     }
+    this._dispose(name, active.store);
     return active.plugin;
   }
 
@@ -186,8 +185,19 @@ export class ServerPluginHost implements Disposable {
       this._active.set(manifest.name, { plugin, module, store });
       logger.info('Server entry activated');
     } catch (error) {
-      store.dispose();
+      this._dispose(manifest.name, store);
       logger.error('Server entry failed to activate', error);
+    }
+  }
+
+  /** Disposes a server entry's subscriptions: one that throws is logged, never stops the caller. */
+  private _dispose(name: string, store: DisposableStore): void {
+    try {
+      store.dispose();
+    } catch (error) {
+      this._logs
+        .getLogger(`${name}(server)`)
+        .error('Server entry failed to dispose its subscriptions', error);
     }
   }
 }
