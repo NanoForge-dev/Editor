@@ -92,3 +92,22 @@ test('opens the menu of a tree row from the keyboard', async ({ page }) => {
   await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await page.keyboard.press('Escape');
 });
+
+test('moves the focus with F6 while a panel is maximized', async ({ page }) => {
+  await page
+    .getByRole('tablist', { name: 'Left top panels' })
+    .getByRole('tab', { name: 'Files' })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Maximize' }).click();
+  const maximized = page.locator('[data-nf-part="maximized"]');
+  const restore = maximized.getByRole('button', { name: 'Restore' });
+  await expect(restore).toBeVisible();
+  await maximized.getByRole('tree', { name: 'Project files' }).focus();
+  await page.keyboard.press('F6');
+  await expect(restore).toBeFocused();
+  await maximized.getByRole('tree', { name: 'Project files' }).focus();
+  await page.keyboard.press('Shift+F6');
+  await expect(restore).toBeFocused();
+  await restore.click();
+  await expect(maximized).toHaveCount(0);
+});
