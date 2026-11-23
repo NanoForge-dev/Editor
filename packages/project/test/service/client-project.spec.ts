@@ -187,4 +187,56 @@ describe('ClientProject reopen', () => {
     expect(lost).not.toHaveBeenCalled();
     project.dispose();
   });
+
+  it('gives up a project lost again within 30 s of its reopen, not later', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const projects = {
+      recent: vi.fn(() => Promise.resolve([RECENT])),
+      open: vi.fn(() => Promise.resolve({ id: 'p', name: 'p', trusted: false })),
+    };
+    const later = fakeRpc(projects);
+    const first = await start(later);
+    later.lose();
+    await settle();
+    now.mockReturnValue(1_000_000 + 31_000);
+    later.lose();
+    await settle();
+    expect(projects.open).toHaveBeenCalledTimes(2);
+    expect(first.lost).not.toHaveBeenCalled();
+    first.project.dispose();
+
+    projects.open.mockClear();
+    now.mockReturnValue(2_000_000);
+    const soon = fakeRpc(projects);
+    const second = await start(soon);
+    soon.lose();
+    await settle();
+    now.mockReturnValue(2_000_000 + 29_000);
+    soon.lose();
+    await settle();
+    expect(projects.open).toHaveBeenCalledOnce();
+    expect(second.lost).toHaveBeenCalledOnce();
+    second.project.dispose();
+    now.mockRestore();
+  });
+
+  it('takes no refusal of a request sent before the reopen for a new loss', async () => {
+    const projects = {
+      recent: vi.fn(() => Promise.resolve([RECENT])),
+      open: vi.fn(() => Promise.resolve({ id: 'p', name: 'p', trusted: false })),
+    };
+    const server = fakeRpc(projects);
+    const { project, lost } = await start(server);
+    let refuse!: (error: RpcError) => void;
+    server.lists.push(new Promise<[]>((_resolve, reject) => (refuse = reject)));
+    /** The reconnect's refresh is on its way when the stream reports the loss. */
+    server.reconnect();
+    server.lose();
+    await settle();
+    refuse(new RpcError('NOT_FOUND', 'Project p is not open'));
+    await settle();
+    expect(projects.open).toHaveBeenCalledOnce();
+    expect(lost).not.toHaveBeenCalled();
+    project.dispose();
+  });
 });
