@@ -15,7 +15,7 @@ import { RpcError } from '@nanoforge-dev/editor-rpc';
 import { sha1 } from '../util/hash';
 import { KeyedMutex } from '../util/keyed-mutex';
 import { FileHashes, type FileVersion } from './file-hashes';
-import { PathJail } from './path-jail';
+import { type PathGuard, PathJail, gitReason, isGitPath } from './path-jail';
 
 export const EDITOR_DIR = '.nanoforge/editor';
 export const TRASH_DIR = `${EDITOR_DIR}/trash`;
@@ -54,29 +54,21 @@ const mapError = (error: unknown, path: string): never => {
   }
 };
 
-/**
- * A repository's own folder is never reached through the file API: writing hooks or config there
- * runs code on the next git command, and its config may hold credentials.
- */
-const isGitPath = (path: string) =>
-  path.split(/[\\/]/).some((part) => part.toLowerCase() === '.git');
-
-const gitReason = (path: string) =>
-  isGitPath(path) ? `${path} is inside a .git folder` : undefined;
-
 const assertAccessible = (path: string) => {
   const refused = gitReason(path);
   if (refused) throw new RpcError('FORBIDDEN', refused);
 };
 
+/** {@link PathGuard} refusing a path inside `nf_modules`: installing is the only way to change it. */
+const packagesReason: PathGuard = (path) =>
+  path === PACKAGES_DIR || path.startsWith(`${PACKAGES_DIR}/`)
+    ? `${path} is part of an installed package (nf_modules), which cannot be changed. Copy it into your project to modify it.`
+    : undefined;
+
 const assertWritable = (path: string) => {
   assertAccessible(path);
-  if (path === PACKAGES_DIR || path.startsWith(`${PACKAGES_DIR}/`)) {
-    throw new RpcError(
-      'FORBIDDEN',
-      `${path} is part of an installed package (nf_modules), which cannot be changed. Copy it into your project to modify it.`,
-    );
-  }
+  const refused = packagesReason(path);
+  if (refused) throw new RpcError('FORBIDDEN', refused);
 };
 
 /** File operations of one project, jailed to its root. */
@@ -251,7 +243,7 @@ export class ProjectFileSystem {
   ): Promise<FileEntry & { hash: string }> {
     if (path === '') throw new RpcError('BAD_REQUEST', 'Cannot write the project root');
     assertWritable(path);
-    const absolute = await this.jail.resolve(path);
+    const absolute = await this.jail.resolve(path, packagesReason);
     return this._writes.run(absolute, async () => {
       if (options.expectedHash !== undefined) {
         const current = await readFile(absolute).then(
@@ -283,7 +275,7 @@ export class ProjectFileSystem {
 
   async mkdir(path: string): Promise<FileEntry> {
     assertWritable(path);
-    const absolute = await this.jail.resolve(path);
+    const absolute = await this.jail.resolve(path, packagesReason);
     await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
     return (await this.stat(path))!;
   }
@@ -291,8 +283,8 @@ export class ProjectFileSystem {
   async rename(from: string, to: string, overwrite = false): Promise<FileEntry> {
     assertWritable(from);
     assertWritable(to);
-    const source = await this.jail.resolve(from);
-    const target = await this.jail.resolve(to);
+    const source = await this.jail.resolve(from, packagesReason);
+    const target = await this.jail.resolve(to, packagesReason);
     if (!existsSync(source)) throw notFound(from);
     if (!overwrite && existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
     await mkdir(dirname(target), { recursive: true });
@@ -304,7 +296,7 @@ export class ProjectFileSystem {
     assertAccessible(from);
     assertWritable(to);
     const source = await this.jail.resolve(from);
-    const target = await this.jail.resolve(to);
+    const target = await this.jail.resolve(to, packagesReason);
     if (!existsSync(source)) throw notFound(from);
     await cp(source, target, { recursive: true, force: overwrite, errorOnExist: !overwrite }).catch(
       (error: unknown) => mapError(error, from),
@@ -321,9 +313,9 @@ export class ProjectFileSystem {
       throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
     }
     assertWritable(path);
-    const source = await this.jail.resolve(path);
+    const source = await this.jail.resolve(path, packagesReason);
     if (!existsSync(source)) throw notFound(path);
-    const trash = await this.jail.resolve(TRASH_DIR);
+    const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
     await mkdir(trash, { recursive: true });
     await this._ensureEditorGitignore();
     const target = join(
@@ -339,7 +331,7 @@ export class ProjectFileSystem {
    * bring them back). Returns how many went.
    */
   async purgeTrash(now = Date.now()): Promise<number> {
-    const trash = await this.jail.resolve(TRASH_DIR);
+    const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
     const names = await readdir(trash).catch(() => [] as string[]);
     let purged = 0;
     for (const name of names) {
@@ -361,7 +353,7 @@ export class ProjectFileSystem {
     }
     assertWritable(to);
     const source = await this.jail.resolve(trashPath);
-    const target = await this.jail.resolve(to);
+    const target = await this.jail.resolve(to, packagesReason);
     if (!existsSync(source)) throw notFound(trashPath);
     if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
     await mkdir(dirname(target), { recursive: true });
@@ -388,7 +380,7 @@ export class ProjectFileSystem {
   }
 
   private async _ensureEditorGitignore(): Promise<void> {
-    const file = await this.jail.resolve(`${EDITOR_DIR}/.gitignore`);
+    const file = await this.jail.resolve(`${EDITOR_DIR}/.gitignore`, packagesReason);
     if (!existsSync(file)) await writeFile(file, EDITOR_GITIGNORE);
   }
 }

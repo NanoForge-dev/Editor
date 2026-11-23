@@ -265,6 +265,39 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readFileSync(join(root, 'src/body.ts'), 'utf8')).toBe('export {};\n');
   });
 
+  it('never changes installed packages through a link inside the project', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'nf_modules/@a/b'), { recursive: true });
+    writeFileSync(join(root, 'nf_modules/@a/b/index.ts'), 'export {};\n');
+    symlinkSync('nf_modules', join(root, 'mods'));
+    symlinkSync('../nf_modules/@a/b/index.ts', join(root, 'src/index.ts'));
+    const { trashPath } = await fs.delete('src/main.ts');
+    const refused = { code: 'FORBIDDEN' };
+    await expect(fs.write('mods/@a/b/index.ts', 'tampered')).rejects.toMatchObject(refused);
+    await expect(fs.write('mods/@a/b/new.ts', 'x')).rejects.toMatchObject(refused);
+    await expect(fs.write('src/index.ts', 'tampered')).rejects.toMatchObject(refused);
+    await expect(fs.mkdir('mods/@a/c')).rejects.toMatchObject(refused);
+    await expect(fs.delete('mods/@a/b/index.ts')).rejects.toMatchObject(refused);
+    await expect(fs.rename('mods/@a/b/index.ts', 'src/moved.ts')).rejects.toMatchObject(refused);
+    await expect(fs.copy('src/index.ts', 'mods/@a/b/copy.ts')).rejects.toMatchObject(refused);
+    await expect(fs.restore(trashPath, 'mods/@a/b/main.ts')).rejects.toMatchObject(refused);
+    expect(readdirSync(join(root, 'nf_modules/@a'))).toEqual(['b']);
+    expect(readdirSync(join(root, 'nf_modules/@a/b'))).toEqual(['index.ts']);
+    expect(readFileSync(join(root, 'nf_modules/@a/b/index.ts'), 'utf8')).toBe('export {};\n');
+    expect(new TextDecoder().decode((await fs.read('mods/@a/b/index.ts')).content)).toBe(
+      'export {};\n',
+    );
+  });
+
+  it('never moves deleted entries into nf_modules through a linked trash', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'nf_modules'));
+    mkdirSync(join(root, '.nanoforge/editor'), { recursive: true });
+    symlinkSync('../../nf_modules', join(root, '.nanoforge/editor/trash'));
+    await expect(fs.delete('src/main.ts')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(readdirSync(join(root, 'nf_modules'))).toEqual([]);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');

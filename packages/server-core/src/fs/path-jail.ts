@@ -32,9 +32,21 @@ const realpathLenient = async (target: string): Promise<string> => {
 export type PathGuard = (real: string) => string | undefined;
 
 /**
+ * A repository's own folder is never reached through the file API: writing hooks or config there
+ * runs code on the next git command, and its config may hold credentials.
+ */
+export const isGitPath = (path: string): boolean =>
+  path.split(/[\\/]/).some((part) => part.toLowerCase() === '.git');
+
+/** {@link PathGuard} refusing a path inside a `.git` folder. */
+export const gitReason: PathGuard = (path) =>
+  isGitPath(path) ? `${path} is inside a .git folder` : undefined;
+
+/**
  * Resolves project-relative paths to absolute ones inside `root`, rejecting `..` escapes and
  * symlinks pointing outside of the project. `guard` also sees where a path really leads, so a
  * link inside the project cannot reach a folder the requested path does not name (`.git`).
+ * A `guard` given to {@link PathJail.resolve} also applies, to that call only (writes).
  */
 export class PathJail {
   private _realRoot: string | undefined;
@@ -44,13 +56,14 @@ export class PathJail {
     private readonly _guard?: PathGuard,
   ) {}
 
-  async resolve(path: string): Promise<string> {
+  async resolve(path: string, guard?: PathGuard): Promise<string> {
     const target = resolve(this.root, path);
     if (!isInside(this.root, target)) throw this._escape(path);
     this._realRoot ??= await realpath(this.root);
     const real = await realpathLenient(target);
     if (!isInside(this._realRoot, real)) throw this._escape(path);
-    const refused = this._guard?.(relative(this._realRoot, real).split(sep).join('/'));
+    const rel = relative(this._realRoot, real).split(sep).join('/');
+    const refused = this._guard?.(rel) ?? guard?.(rel);
     if (refused) throw new RpcError('FORBIDDEN', refused);
     return target;
   }
