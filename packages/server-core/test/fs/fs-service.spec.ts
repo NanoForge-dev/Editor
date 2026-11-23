@@ -522,6 +522,18 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(existsSync(join(root, 'to'))).toBe(false);
   });
 
+  it('copies a link named by the copy as a link, and never copies into a link', async () => {
+    const { root, fs } = project();
+    symlinkSync('main.ts', join(root, 'src/alias.ts'));
+    await fs.copy('src/alias.ts', 'src/alias-copy.ts');
+    expect(lstatSync(join(root, 'src/alias-copy.ts')).isSymbolicLink()).toBe(true);
+    mkdirSync(join(root, 'from'));
+    writeFileSync(join(root, 'from/new.ts'), 'x');
+    symlinkSync('src', join(root, 'linked'));
+    await expect(fs.copy('from', 'linked', true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(existsSync(join(root, 'src/new.ts'))).toBe(false);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');

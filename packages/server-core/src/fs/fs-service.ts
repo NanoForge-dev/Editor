@@ -330,10 +330,15 @@ export class ProjectFileSystem {
     return this._serial(async () => {
       assertAccessible(from);
       assertWritable(to);
-      const { real: source } = await this.jail.locate(from);
-      const { real: target } = await this.jail.locate(to, packagesReason);
-      if (!existsSync(source)) throw notFound(from);
-      if (target === source || target.startsWith(`${source}${sep}`))
+      const named = await this.jail.locate(from);
+      const { target: destination, real: target } = await this.jail.locate(to, packagesReason);
+      if (!existsSync(named.real)) throw notFound(from);
+      if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink())
+        throw new RpcError('FORBIDDEN', `${to} is a link: copy somewhere else`);
+      /** A link the copy names is copied as a link (see `copyLink`), not what it leads to. */
+      const isLink = (await lstat(named.target)).isSymbolicLink();
+      const source = isLink ? named.target : named.real;
+      if (!isLink && (target === source || target.startsWith(`${source}${sep}`)))
         throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
       await mkdir(dirname(target), { recursive: true });
       const walk: CopyWalk = {
