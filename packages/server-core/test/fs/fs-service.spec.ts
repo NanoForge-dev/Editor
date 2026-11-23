@@ -568,6 +568,34 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(done).toEqual(['copy', 'write']);
   });
 
+  it('checks copied links once they are all made, whatever their names', async () => {
+    /** `a` sorts before `b`, `z` after: either way `b` is replaced by the copy. */
+    for (const name of ['a', 'z']) {
+      const { root, fs } = project();
+      mkdirSync(join(root, 'deep/from'), { recursive: true });
+      mkdirSync(join(root, 'dst/deep1/deep2'), { recursive: true });
+      writeFileSync(join(root, 'dst/x'), 'in');
+      symlinkSync('deep1/deep2', join(root, 'dst/b'));
+      symlinkSync('b/../../x', join(root, `deep/from/${name}`));
+      symlinkSync('.', join(root, 'deep/from/b'));
+      await expect(fs.copy('deep/from', 'dst', true), name).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      });
+      expect(lstatSync(join(root, `dst/${name}`), { throwIfNoEntry: false }), name).toBeUndefined();
+    }
+  });
+
+  it('checks a copied link through what it really leads through (hop -> ..)', async () => {
+    const { root, fs } = project();
+    writeFileSync(join(root, 'x'), 'in');
+    mkdirSync(join(root, 'deep/from'), { recursive: true });
+    writeFileSync(join(root, 'deep/from/x'), 'in');
+    symlinkSync('..', join(root, 'deep/from/hop'));
+    symlinkSync('hop/../x', join(root, 'deep/from/a'));
+    await expect(fs.copy('deep/from', 'dst')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(existsSync(join(root, 'dst'))).toBe(false);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');

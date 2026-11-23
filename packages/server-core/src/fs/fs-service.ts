@@ -16,7 +16,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -567,13 +567,14 @@ const copyEntry = async (
 
 /**
  * Copies the links a walk met, as links, once the real path each leads to from its new folder
- * passes `checkLink`: followed as the system does (`..` is never collapsed as text, `hop/..` is
- * above where `hop` leads), so a relative `../../x` that leaves the project there is refused. A
- * link may lead through another one (`.bin/x -> ../x/bin`, `x` a link): those that lead nowhere
- * yet wait for the others, and are refused once a round makes none.
+ * passes `checkLink`. A link may lead through another one (`.bin/x -> ../x/bin`, `x` a link):
+ * those that lead nowhere yet wait for the others, and are refused once a round makes none. A
+ * link the copy replaces can change where an earlier one leads, so every link made is checked
+ * again at the end. In path order, so what is refused does not depend on timing.
  */
 const copyLinks = async (walk: CopyWalk): Promise<void> => {
-  let pending = walk.links;
+  const links = walk.links.sort((a, b) => a.path.localeCompare(b.path));
+  let pending = links;
   while (pending.length) {
     const waiting: CopyWalk['links'] = [];
     for (const link of pending) if (!(await copyLink(link, walk))) waiting.push(link);
@@ -581,9 +582,30 @@ const copyLinks = async (walk: CopyWalk): Promise<void> => {
       throw new RpcError('FORBIDDEN', `${waiting[0]!.path} is a link that leads nowhere`);
     pending = waiting;
   }
+  for (const { to, path } of links) {
+    const real = await realpath(to).catch(() => undefined);
+    const refused = real
+      ? await walk.checkLink(real, path).then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+      : new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
+    if (refused) {
+      if ((await lstat(to).catch(() => undefined))?.isSymbolicLink()) await rm(to);
+      throw refused;
+    }
+  }
 };
 
-/** One link of {@link copyLinks}: false when it leads nowhere (yet). */
+/** Thrown inside {@link copyLink} for a link that leads nowhere (yet). */
+const NOWHERE = new Error('leads nowhere');
+
+/**
+ * One link of {@link copyLinks}: false when it leads nowhere (yet). It is made at a temp name
+ * next to where it goes and checked there by `realpath`: the system follows it as it will follow
+ * the copy (a link's text is never joined to a path, where `..` would be collapsed as text: Bun's
+ * `realpath` does that, and `hop/..` is above where `hop` leads).
+ */
 const copyLink = async (
   { from, to, path }: CopyWalk['links'][number],
   walk: CopyWalk,
@@ -592,13 +614,18 @@ const copyLink = async (
   const existing = await lstat(to).catch(() => undefined);
   if (existing && (!walk.overwrite || existing.isDirectory())) throw inTheWay(path);
   const link = await readlink(from);
-  const real = await realpath(isAbsolute(link) ? link : `${dirname(to)}${sep}${link}`).catch(
-    () => undefined,
+  return replaceWith(to, path, async (temp) => {
+    await symlink(link, temp);
+    const real = await realpath(temp).catch(() => undefined);
+    if (!real) throw NOWHERE;
+    await walk.checkLink(real, path);
+  }).then(
+    () => true,
+    (error: unknown) => {
+      if (error === NOWHERE) return false;
+      throw error;
+    },
   );
-  if (!real) return false;
-  await walk.checkLink(real, path);
-  await replaceWith(to, path, (temp) => symlink(link, temp));
-  return true;
 };
 
 /**
