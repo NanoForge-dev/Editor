@@ -74,10 +74,14 @@ const assertAccessible = (path: string) => {
   if (refused) throw new RpcError('FORBIDDEN', refused);
 };
 
-/** {@link PathGuard} refusing a path inside `nf_modules`: installing is the only way to change it. */
+/**
+ * {@link PathGuard} refusing a path inside `nf_modules`, whatever its case (one folder on macOS and
+ * Windows, as `.git` is): installing is the only way to change it.
+ */
 const packagesReason: PathGuard = (path) =>
-  path === PACKAGES_DIR || path.startsWith(`${PACKAGES_DIR}/`)
-    ? `${path} is part of an installed package (nf_modules), which cannot be changed. Copy it into your project to modify it.`
+  path.split(/[\\/]/, 1)[0]!.toLowerCase() === PACKAGES_DIR
+    ? `${path} is part of an installed package (nf_modules), which cannot be changed. ` +
+      'Copy it into your project to modify it.'
     : undefined;
 
 const assertWritable = (path: string) => {

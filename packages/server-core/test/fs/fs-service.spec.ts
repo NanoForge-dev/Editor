@@ -637,6 +637,13 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(readlinkSync(join(root, 'dst/b'))).toBe('../src');
   });
 
+  it('refuses nf_modules whatever its case (one folder on macOS and Windows)', async () => {
+    const { fs } = project();
+    for (const path of ['NF_Modules/pkg/index.js', 'Nf_modules', 'NF_MODULES/x'])
+      await expect(fs.write(path, 'x'), path).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await fs.write('nf_modules_backup/x', 'x');
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
