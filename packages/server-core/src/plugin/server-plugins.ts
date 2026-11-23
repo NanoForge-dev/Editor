@@ -54,6 +54,11 @@ export class ServerPluginHost implements Disposable {
    * another copy runs after it.
    */
   private readonly _activating = new Map<string, { dir: string; done: Promise<void> }>();
+  /**
+   * The project plugins the last `syncProject` wanted, and its count: a project copy asked for
+   * before it and not wanted by it never starts (its project closed meanwhile).
+   */
+  private _project = { sync: 0, dirs: new Set<string>() };
   /** Plugins a project's copy of the same name replaced, run again when that copy stops. */
   private readonly _shadowed = new Map<string, LocatedPlugin>();
 
@@ -77,8 +82,9 @@ export class ServerPluginHost implements Disposable {
       return Promise.resolve();
     const pending = this._activating.get(name);
     if (pending?.dir === plugin.dir) return pending.done;
+    const { sync } = this._project;
     const done = (pending?.done ?? Promise.resolve())
-      .then(() => this._replace(plugin))
+      .then(() => (this._outdated(plugin, sync) ? undefined : this._replace(plugin)))
       .finally(() => {
         if (this._activating.get(name)?.done === done) this._activating.delete(name);
       });
@@ -93,6 +99,8 @@ export class ServerPluginHost implements Disposable {
    */
   async syncProject(plugins: readonly LocatedPlugin[]): Promise<void> {
     const wanted = new Set(plugins.map((plugin) => plugin.dir));
+    this._project = { sync: this._project.sync + 1, dirs: wanted };
+    await Promise.all([...this._activating.values()].map((pending) => pending.done));
     for (const [name, active] of [...this._active]) {
       if (active.plugin.source === 'project' && !wanted.has(active.plugin.dir))
         await this.deactivate(name);
@@ -119,6 +127,15 @@ export class ServerPluginHost implements Disposable {
         this._logs.getLogger(`${name}(server)`).error('Server entry failed to deactivate', error),
       );
     }
+  }
+
+  /** Whether a project copy asked for during sync `sync` is no longer wanted. */
+  private _outdated(plugin: LocatedPlugin, sync: number): boolean {
+    return (
+      plugin.source === 'project' &&
+      sync !== this._project.sync &&
+      !this._project.dirs.has(plugin.dir)
+    );
   }
 
   /** Activates a plugin, stopping first another copy of the same name (it shadows it). */

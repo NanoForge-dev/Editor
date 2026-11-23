@@ -65,6 +65,17 @@ export const deactivate = async () => { events.push('${label} off'); ${options.d
   };
 };
 
+/** Code that makes a fixture's `activate` wait for the last `gate()` to be released. */
+const GATED = 'await globalThis.__serverPluginGate;';
+
+const gate = () => {
+  let release!: () => void;
+  (globalThis as { __serverPluginGate?: Promise<void> }).__serverPluginGate = new Promise<void>(
+    (resolve) => (release = resolve),
+  );
+  return release;
+};
+
 const errors = () => entries.filter((entry) => entry.level === 4).map((entry) => entry.message);
 
 describe('ServerPluginHost', () => {
@@ -211,6 +222,27 @@ describe('ServerPluginHost', () => {
     await expect(host.syncProject([b])).resolves.toBeUndefined();
     expect(host.active).toEqual(['@acme/b']);
     expect(errors()).toEqual(['Server entry failed to dispose its subscriptions']);
+  });
+
+  it('does not run a project copy asked for before its project closed', async () => {
+    const release = gate();
+    const installed = plugin('installed', '@acme/a', 'installed', { activate: GATED });
+    const activating = host.activate(installed);
+    const project = host.activate(plugin('project', '@acme/a', 'project'));
+    const closing = host.syncProject([]);
+    release();
+    await Promise.all([activating, project, closing]);
+    expect(events).toEqual(['installed on']);
+    expect(host.active).toEqual(['@acme/a']);
+  });
+
+  it('does not keep a project copy still activating when its project closed', async () => {
+    const release = gate();
+    const project = host.activate(plugin('project', '@acme/a', 'project', { activate: GATED }));
+    const closing = host.syncProject([]);
+    release();
+    await Promise.all([project, closing]);
+    expect(host.active).toEqual([]);
   });
 
   it('stops every server entry on dispose', async () => {
