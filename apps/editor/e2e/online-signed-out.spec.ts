@@ -13,12 +13,23 @@ const LOGIN = 'http://127.0.0.1:9/login';
 
 let server: ChildProcess | undefined;
 let folder: string;
+/** What the hosted editor wrote to stderr: why it could not start, in the failure message. */
+let stderr = '';
+
+const healthy = () =>
+  fetch(`${URL}/healthz`).then(
+    (response) => response.ok,
+    () => false,
+  );
 
 test.beforeAll(async () => {
+  /** An orphan from a crashed run would answer the health check in place of this server. */
+  if (await healthy())
+    throw new Error(`Port ${PORT} is already in use: stop what listens there, then run again.`);
   folder = mkdtempSync(join(tmpdir(), 'nf-online-e2e-'));
-  server = spawn('bun', ['./dist/index.js'], {
+  const child = spawn('bun', ['./dist/index.js'], {
     cwd: join(import.meta.dirname, '..'),
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', 'pipe'],
     env: {
       ...process.env,
       PUBLIC_MODE: 'ONLINE',
@@ -31,23 +42,29 @@ test.beforeAll(async () => {
       PUBLIC_PM_URL: LOGIN,
     },
   });
-  await expect
-    .poll(
-      () =>
-        fetch(`${URL}/healthz`).then(
-          (response) => response.ok,
-          () => false,
+  server = child;
+  child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+  const exited = new Promise<never>((_, reject) => {
+    child.once('error', reject);
+    child.once('exit', (code, signal) =>
+      reject(
+        new Error(
+          `The hosted editor on port ${PORT} exited (${signal ?? `code ${code}`}) before answering:\n${stderr}`,
         ),
-      {
-        timeout: 30_000,
-      },
-    )
-    .toBe(true);
+      ),
+    );
+  });
+  await Promise.race([expect.poll(healthy, { timeout: 30_000 }).toBe(true), exited]);
 });
 
-test.afterAll(() => {
-  server?.kill();
-  rmSync(folder, { recursive: true, force: true });
+test.afterAll(async () => {
+  /** Waits for it to go: a retry's health check must not find it still answering. */
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const exited = new Promise((resolve) => server!.once('exit', resolve));
+    server.kill();
+    await exited;
+  }
+  if (folder) rmSync(folder, { recursive: true, force: true });
 });
 
 test('a hosted editor asks a signed-out visitor to sign in', async ({ page }) => {
