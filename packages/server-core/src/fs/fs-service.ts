@@ -15,7 +15,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -335,7 +335,12 @@ export class ProjectFileSystem {
       if (target === source || target.startsWith(`${source}${sep}`))
         throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
       await mkdir(dirname(target), { recursive: true });
-      await copyTree(source, target, to, overwrite).catch((error: unknown) => mapError(error, to));
+      /** A copied link is read from its new folder: it must still lead inside, never to nf_modules. */
+      const checkLink = (link: string, path: string) =>
+        this.jail.leadsInside(link, path, packagesReason);
+      await copyTree(source, target, to, overwrite, checkLink).catch((error: unknown) =>
+        mapError(error, to),
+      );
       return (await this.stat(to))!;
     });
   }
@@ -446,14 +451,16 @@ const exists = (path: string) => Object.assign(new Error(path), { code: 'EEXIST'
  * Copies `from` to `to` entry by entry, never through a link at the destination (Bun's `cp`
  * writes through one, out of the project): a folder is made by a plain `mkdir` or must already
  * be a real folder, a file or link goes to a temp name renamed over the old entry (a link there
- * is replaced, not followed). Links of the source are copied as links; pipes, sockets and `.git`
- * are left out. `path` (project-relative) names the destination in errors.
+ * is replaced, not followed). Links of the source are copied as links, once `checkLink` accepts
+ * where they lead from their new folder (a relative `../../x` may leave the project there); pipes,
+ * sockets and `.git` are left out. `path` (project-relative) names the destination in errors.
  */
 const copyTree = async (
   from: string,
   to: string,
   path: string,
   overwrite: boolean,
+  checkLink: (target: string, path: string) => Promise<unknown>,
 ): Promise<void> => {
   const info = await lstat(from);
   const existing = await lstat(to).catch(() => undefined);
@@ -464,7 +471,7 @@ const copyTree = async (
     else if (!existing.isDirectory()) throw exists(to);
     for (const name of await readdir(from)) {
       if (!isGitPath(name))
-        await copyTree(join(from, name), join(to, name), `${path}/${name}`, overwrite);
+        await copyTree(join(from, name), join(to, name), `${path}/${name}`, overwrite, checkLink);
     }
     return;
   }
@@ -472,8 +479,11 @@ const copyTree = async (
   if (existing && (!overwrite || existing.isDirectory())) throw exists(to);
   const temp = join(dirname(to), `.${basename(to)}.nf-${randomBytes(4).toString('hex')}`);
   try {
-    if (info.isSymbolicLink()) await symlink(await readlink(from), temp);
-    else await copyFile(from, temp, constants.COPYFILE_EXCL);
+    if (info.isSymbolicLink()) {
+      const link = await readlink(from);
+      await checkLink(resolve(dirname(to), link), path);
+      await symlink(link, temp);
+    } else await copyFile(from, temp, constants.COPYFILE_EXCL);
     await rename(temp, to);
   } catch (error) {
     await rm(temp, { force: true });

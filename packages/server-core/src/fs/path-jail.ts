@@ -68,13 +68,21 @@ export class PathJail {
   async locate(path: string, guard?: PathGuard): Promise<{ target: string; real: string }> {
     const target = resolve(this.root, path);
     if (!isInside(this.root, target)) throw this._escape(path);
+    return { target, real: await this.leadsInside(target, path, guard) };
+  }
+
+  /**
+   * Checks where an absolute path really leads (links followed): inside the root, and accepted
+   * by the guards. Returns that real path; `name` is the path shown in the error.
+   */
+  async leadsInside(absolute: string, name: string, guard?: PathGuard): Promise<string> {
     this._realRoot ??= await realpath(this.root);
-    const real = await realpathLenient(target);
-    if (!isInside(this._realRoot, real)) throw this._escape(path);
+    const real = await realpathLenient(absolute);
+    if (!isInside(this._realRoot, real)) throw this._escape(name);
     const rel = relative(this._realRoot, real).split(sep).join('/');
     const refused = this._guard?.(rel) ?? guard?.(rel);
     if (refused) throw new RpcError('FORBIDDEN', refused);
-    return { target, real };
+    return real;
   }
 
   /** Project-relative POSIX path of an absolute path inside the root. */

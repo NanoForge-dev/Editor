@@ -438,6 +438,24 @@ describe('ProjectFileSystem packages, ignore and trash', () => {
     expect(done).toEqual(['copy', 'rename', 'write']);
   });
 
+  it('never copies a relative link that would leave the project, or reach nf_modules, from its new place', async () => {
+    const { root, fs } = project();
+    mkdirSync(join(root, 'p/q/from/deep'), { recursive: true });
+    symlinkSync('../../../../src/main.ts', join(root, 'p/q/from/deep/l'));
+    await expect(fs.copy('p/q/from', 'to')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(lstatSync(join(root, 'to/deep/l'), { throwIfNoEntry: false })).toBeUndefined();
+    mkdirSync(join(root, 'nf_modules/pkg'), { recursive: true });
+    mkdirSync(join(root, 'a/b/from'), { recursive: true });
+    symlinkSync('../nf_modules/pkg', join(root, 'a/b/from/m'));
+    await expect(fs.copy('a/b/from', 'from')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(lstatSync(join(root, 'from/m'), { throwIfNoEntry: false })).toBeUndefined();
+    /** A link that still leads inside from its new folder is copied as a link. */
+    mkdirSync(join(root, 'src/links'));
+    symlinkSync('../main.ts', join(root, 'src/links/self'));
+    await fs.copy('src/links', 'src/copied');
+    expect(lstatSync(join(root, 'src/copied/self')).isSymbolicLink()).toBe(true);
+  });
+
   it('restores deleted entries from the trash', async () => {
     const { root, fs } = project();
     const { trashPath } = await fs.delete('src/main.ts');
