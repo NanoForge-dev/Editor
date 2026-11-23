@@ -26,9 +26,18 @@ export const commandTitle = (context: MenuContext, command: string): string =>
     ?.title ??
   command;
 
+/** A toggle's state: a clause that does not parse leaves it unchecked, not the menu broken. */
+const isChecked = (context: MenuContext, when: string): boolean => {
+  try {
+    return context.contextKeys.evaluate(when);
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Menu entries of a menu id: contributed items passing their `when`, grouped (separators
- * between groups) and sorted by order.
+ * between groups) and sorted by order. An item with `checked` is a toggle, checked while it holds.
  */
 export const resolveMenu = (context: MenuContext, menu: string, depth = 0): MenuEntry[] => {
   if (depth > 5) return [];
@@ -61,6 +70,7 @@ export const resolveMenu = (context: MenuContext, menu: string, depth = 0): Menu
         label: item.title ?? commandTitle(context, command),
         ...(item.icon && { icon: item.icon }),
         ...(key && { shortcut: formatKeybinding(key) }),
+        ...(item.checked !== undefined && { checked: isChecked(context, item.checked) }),
         disabled: context.commands.has(command) && !context.commands.isEnabled(command),
         onSelect: () => {
           context.commands
