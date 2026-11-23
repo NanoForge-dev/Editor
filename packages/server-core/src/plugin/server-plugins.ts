@@ -150,12 +150,10 @@ export class ServerPluginHost implements Disposable {
     if (shadowed) await this.activate(shadowed);
   }
 
+  /** Stops every server entry; no shadowed copy runs again. `_stop` logs its own errors. */
   dispose(): void {
-    for (const name of [...this._active.keys()]) {
-      this.deactivate(name).catch((error: unknown) =>
-        this._logs.getLogger(`${name}(server)`).error('Server entry failed to deactivate', error),
-      );
-    }
+    this._shadowed.clear();
+    for (const name of [...this._active.keys()]) void this._stop(name);
   }
 
   /** Whether a project copy asked for during sync `sync` is no longer wanted. */

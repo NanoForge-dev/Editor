@@ -325,4 +325,13 @@ describe('ServerPluginHost', () => {
     expect(events.slice(2).sort()).toEqual(['A off', 'B off']);
     expect(host.active).toEqual([]);
   });
+
+  it('runs no shadowed copy again on dispose', async () => {
+    await host.activate(plugin('installed', '@acme/a', 'installed'));
+    await host.syncProject([plugin('project', '@acme/a', 'project')]);
+    host.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.at(-1)).toBe('project off');
+    expect(host.active).toEqual([]);
+  });
 });
