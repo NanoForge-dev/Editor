@@ -102,7 +102,7 @@ test('disables a plugin', async ({ page }) => {
   await plugins.getByRole('switch', { name: 'Disable Hello' }).click();
   await plugins.getByRole('button', { name: 'Apply and reload' }).click();
   await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Say hello twice' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
@@ -110,7 +110,7 @@ test('disables a plugin', async ({ page }) => {
   await dialog(page).getByRole('treeitem', { name: 'Plugins' }).click();
   await plugins.getByRole('switch', { name: 'Enable Hello' }).click();
   await plugins.getByRole('button', { name: 'Apply and reload' }).click();
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Say hello twice' })).toBeVisible();
   await page.keyboard.press('Escape');
   await openSettings(page);
