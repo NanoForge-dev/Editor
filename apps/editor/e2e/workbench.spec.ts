@@ -177,7 +177,8 @@ test('opens a project from a link (nf editor <folder>)', async ({ page }) => {
   await page.waitForURL(/\/project\//);
   await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
 
-  await openProject(page, 'missing-folder');
+  /** A missing folder gets no trust prompt. */
+  await page.goto('/load?path=missing-folder');
   await expect(page.getByText('No project folder at missing-folder')).toBeVisible();
   await page.getByRole('button', { name: 'Back to projects' }).click();
   await expect(page.getByLabel('Project folder')).toBeVisible();
