@@ -4,7 +4,9 @@ import {
   type ContextKeyService,
   type ExtensionRegistry,
   type Logger,
+  parseWhen,
 } from '@nanoforge-dev/editor-kernel';
+import type { SettingsService } from '@nanoforge-dev/editor-settings';
 
 import type { MenuEntry } from '../../components/menu-entry.type';
 import { MENU_ITEMS, type MenuItem } from '../extension-point/menu.extension-point';
@@ -17,6 +19,8 @@ export interface MenuContext {
   readonly contextKeys: ContextKeyService;
   readonly keybindings?: KeybindingService;
   readonly logger?: Logger;
+  /** Read by `config.<setting key>` in a `checked` clause. */
+  readonly settings?: SettingsService;
 }
 
 /** Title of a command: its runtime registration, else its manifest metadata, else its id. */
@@ -26,9 +30,31 @@ export const commandTitle = (context: MenuContext, command: string): string =>
     ?.title ??
   command;
 
+const SETTING_KEY = 'config.';
+/** Clauses already warned about: a bad one warns once, not on every menu opening. */
+const warned = new Set<string>();
+
+/**
+ * A toggle's state. `config.<setting key>` reads the setting, so the state shows before its
+ * plugin activates. A clause that fails leaves the entry unchecked, not the menu broken.
+ */
+const isChecked = (context: MenuContext, when: string): boolean => {
+  try {
+    return parseWhen(when).evaluate((key) =>
+      key.startsWith(SETTING_KEY) && context.settings
+        ? context.settings.get(key.slice(SETTING_KEY.length))
+        : context.contextKeys.get(key),
+    );
+  } catch (error) {
+    if (!warned.has(when)) context.logger?.warn(`Menu checked clause "${when}" failed`, error);
+    warned.add(when);
+    return false;
+  }
+};
+
 /**
  * Menu entries of a menu id: contributed items passing their `when`, grouped (separators
- * between groups) and sorted by order.
+ * between groups) and sorted by order. An item with `checked` is a toggle, checked while it holds.
  */
 export const resolveMenu = (context: MenuContext, menu: string, depth = 0): MenuEntry[] => {
   if (depth > 5) return [];
@@ -61,6 +87,7 @@ export const resolveMenu = (context: MenuContext, menu: string, depth = 0): Menu
         label: item.title ?? commandTitle(context, command),
         ...(item.icon && { icon: item.icon }),
         ...(key && { shortcut: formatKeybinding(key) }),
+        ...(item.checked !== undefined && { checked: isChecked(context, item.checked) }),
         disabled: context.commands.has(command) && !context.commands.isEnabled(command),
         onSelect: () => {
           context.commands

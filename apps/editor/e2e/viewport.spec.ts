@@ -69,7 +69,7 @@ test.describe('while playing', () => {
     await view(page, 'Stats').click();
     await play(page);
     await page.getByRole('button', { name: 'Resolution' }).click();
-    await page.getByRole('menuitem', { name: /1280 × 720/ }).click();
+    await page.getByRole('menuitemradio', { name: /1280 × 720/ }).click();
     const frame = page.getByRole('application', { name: 'Running game' });
     await expect.poll(async () => (await frame.boundingBox())?.width).toBe(1280);
     await page.getByRole('button', { name: 'Zoom out' }).click();
