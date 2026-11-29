@@ -70,15 +70,18 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   A session whose user changes or signs out loses its grants, and it leaves every channel of the
   project.
 - **LOCAL (OFFLINE):** a **host** and **guests** (built in #365).
-  - The host is a session whose requests come from a loopback address. Any other session is a
-    guest.
+  - The host is a session that opened the **host link**, which the editor prints at start, with a
+    secret of its own. Any other session is a guest. Host status never comes from the peer address:
+    through an ssh tunnel or a local proxy, every guest would come from loopback.
   - The host shares projects. A guest reaches only the shared projects. Opening another folder,
     trusting a folder, and git (commit, pull, push, which use the host's credentials) stay with the
     host.
   - Guests connect through the existing guards. Sharing sets a non-loopback `HOST` with
     `ALLOW_REMOTE_OFFLINE=1`, adds the LAN name to `ALLOWED_HOSTS`, and sets a random
     `EDITOR_TOKEN`. `ALLOW_REMOTE_OFFLINE` without `EDITOR_TOKEN` is refused at startup.
-  - Stopping the share (a new token) drops every guest.
+  - Stopping the share replaces the guest token and closes the guests' open sockets. The token is
+    checked only before the WebSocket upgrade, so the server closes them itself. The host keeps its
+    session.
 - **Identity.**
   - ONLINE uses the API user (`id`, `name`). In LOCAL, the host is the OS user, and a guest picks a
     display name when it joins, kept in its session.
@@ -95,9 +98,14 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **A doc outlives sessions and the project.** It survives a closed project, an idle sweep, a
   restart and a folder trust. The last tab closing with unsaved text leaves it dirty for the next
   person to open the file.
-- **Creating a doc.** A new doc starts from the file on disk. A client's unsaved text (its browser
-  store) seeds it only when the store's base hash is the file's current hash. Otherwise that client
-  gets today's conflict.
+- **A client's unsaved text** (its browser store, which outlives a reload, unlike its Yjs state)
+  follows one rule, whether the doc is new or already exists:
+  - it is applied as one edit only when the store's base hash is the file's current hash and the
+    doc has no unsaved changes;
+  - otherwise the client gets the conflict dialog with its text.
+
+  A new doc otherwise starts from the file on disk.
+
 - **Generations.** Each doc has a generation id, which changes only when its stored state is lost
   (`DATA_DIR` wiped). A client that comes back with a doc of another generation never merges it.
   If its base hash is the file's hash and the new doc has no unsaved changes, its text is applied
@@ -116,13 +124,16 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 ### Saves
 
 - **Every save of a shared file is a server save of its doc**, whoever triggers it and whatever
-  path triggers it: Save, Save all, the user's autosave, a scene step, Play's `saveBeforePlay`.
+  path triggers it: Save, Save all, a scene step, Play's `saveBeforePlay`, and the autosave of any
+  participant who has it on (the project owner's choice, 2026-11-29).
   - It writes everyone's current text, a collaborator's half-typed line included.
   - It clears the dirty state for everyone. A shared file is dirty when its text differs from the
-    last version saved or read.
+    last version saved or read. With one participant on autosave, the others rarely see it dirty.
   - The server never saves on its own.
 - **Actions on save** (format, organize imports) run in the client that saves, as edits on the
-  shared doc, before it asks the server to write. Its settings apply.
+  shared doc, before it asks the server to write. Its settings apply. Their result is applied as
+  the smallest diff, after checking that the text is still the one they formatted, so concurrent
+  typing isn't overwritten.
 - **The server writes** with the hash of the last disk version it knows. It records the hash it
   wrote, so the watcher event of its own write is not a disk change. On a mismatch, it applies the
   disk change first (below), then writes.
@@ -139,9 +150,12 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     concurrent edits.
   - The sessions that have the file open are told that the disk change was merged. This replaces
     the conflict dialog for shared files; files that no one shares keep it.
-- **Deleted** (by anyone, or on disk): the doc closes for everyone, and its stored state goes. Each
-  session that had the file open keeps the text in today's "deleted on disk" conflict, where saving
-  creates the file again.
+- **Deleted** (by anyone, or on disk): the doc closes for everyone. Each session that had the file
+  open keeps the text in today's "deleted on disk" conflict, where saving creates the file again.
+  - A doc with unsaved changes is kept with the trash entry, so undoing the delete brings back its
+    text, not only the disk copy.
+  - A delete of a file whose doc has unsaved changes warns first.
+  - The Files panel marks files with unsaved shared changes.
 - **Renamed or moved:** the doc follows the file. Its stored state moves, and open editors are
   retargeted, as the code editor does today.
 - **Created:** a new file is not shared until someone opens it. An undo that would delete a file
@@ -169,10 +183,13 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Undo is local only.**
   - Typing on a shared doc undoes through a `Y.UndoManager` tracking the local origin, in place of
     Monaco's undo.
-  - An operation (`DocumentService.edit`) on a shared doc is one Yjs transaction. Its
-    `HistoryStack` step undoes through a `Y.UndoManager` scoped to that transaction, and its check
-    looks at that transaction's own items, not at a fingerprint of the whole file. Remote edits
-    elsewhere in the file leave it undoable.
+  - An operation (`DocumentService.edit`) on a shared doc is one Yjs transaction with an origin of
+    its own. One `Y.UndoManager` per doc tracks the operations, and maps its stack items to their
+    `HistoryStack` steps. An item is dropped when its step leaves the stack.
+  - A step's check looks at that transaction's own items, not at a fingerprint of the whole file,
+    so remote edits elsewhere in the file leave it undoable.
+  - The typing manager leaves out the operations' origin, so Ctrl+Z never undoes an operation
+    twice.
   - Where a remote change touched the same range, undo reverts what is left of yours.
 - **Remote operations go into the history.** Each relayed `DocumentService.edit` carries its label
   and author. Other sessions add it with `HistoryStack.record` and
@@ -218,6 +235,10 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 7. **The server saves on its own.** It would change the save UX for everyone. Not chosen.
 8. **Global undo** (undo the last change on the file, whoever made it). It surprises users when two
    people type. Not chosen.
+9. **No autosave on shared files** (only explicit actions save them). It keeps the dirty marker
+   meaningful for everyone. Not chosen: the project owner keeps autosave (2026-11-29).
+10. **The host is whoever connects from loopback.** Simpler, but every guest becomes host through
+    a tunnel or a local proxy. Not chosen (2026-11-29).
 
 ## Consequences
 
@@ -225,21 +246,26 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   reach the same server. Scaling out needs routing by project id. The projects folder is on the
   pod's disk anyway.
 - **Storage.** `DATA_DIR` grows with the shared docs. Saving compacts them, and deleting a file
-  removes its doc. Documents in a hosted editor share the pod's disk.
-- **Saves carry everyone's text.** A save, or Play, writes a collaborator's unfinished line. That is
-  what explicit save means with several users.
+  removes its doc.
+- **Hosted disk:** the hosted editor declares no volume (`nanoforge.yaml`). `DATA_DIR` and the
+  projects folder are on the pod's own disk, so a pod rescheduling loses both: the docs change
+  generation, and saved work not yet pushed is gone. A volume is phase 14's call.
+- **Saves carry everyone's text.** A save, Play, or someone's autosave writes a collaborator's
+  unfinished line.
 - **Disk changes merge, with a notification.** A git checkout of another branch merges into open
   shared docs. Revisit if users lose work this way.
 - **Changed rule:** `AGENTS.md` says an operation "never writes a file behind an open document".
   For a shared file, the open document is the shared doc. #231 updates the rule.
 - **Work items:**
   - #230: relay, channels, limits, doc storage and generations, server save, disk merge, and
-    delete and rename handling on the server;
+    delete (trash) and rename handling on the server;
   - #231: Monaco binding, `DocumentService.edit` and every save caller on shared docs, the
-    generation conflict, delete and rename in the code editor, and the `AGENTS.md` rule;
+    unsaved-text rule, actions on save as a minimal diff, delete and rename in the code editor, the
+    Files panel mark, and the `AGENTS.md` rule;
   - #232: remote operations in the history, operation undo through Yjs, and refusing an undo that
     deletes a file someone has open;
   - #233: presence and its accessibility;
-  - #365: LOCAL host and guests, the required token, display names and the share flow.
+  - #365: LOCAL host link and guests, the required token, closing guest sockets, display names and
+    the share flow.
 - **Check under Bun,** not only in the Node unit tests: `yjs` and `lib0` on the server, and the
   WebSocket messages.
