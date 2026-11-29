@@ -265,7 +265,9 @@
       {/each}
     </svg>
     <div class="tools">
-      <span class="zoom" aria-label="Zoom">{Math.round(zoom * 100)}%</span>
+      <span class="zoom" role="status"
+        ><span class="nf-visually-hidden">Zoom</span> {Math.round(zoom * 100)}%</span
+      >
       <Button size="sm" variant="ghost" disabled={fitted} onclick={() => (view = { ...FIT })}
         >Fit</Button
       >
