@@ -155,6 +155,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - A doc with unsaved changes is kept with the trash entry, so undoing the delete brings back its
     text, not only the disk copy.
   - A delete of a file whose doc has unsaved changes warns first.
+  - A file deleted on disk (a git checkout, a hand delete) has no trash entry and gives no warning.
+    Its doc's unsaved text is then kept as a recoverable "deleted on disk" entry.
   - The Files panel marks files with unsaved shared changes.
 - **Renamed or moved:** the doc follows the file. Its stored state moves, and open editors are
   retargeted, as the code editor does today.
@@ -246,7 +248,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   reach the same server. Scaling out needs routing by project id. The projects folder is on the
   pod's disk anyway.
 - **Storage.** `DATA_DIR` grows with the shared docs. Saving compacts them, and deleting a file
-  removes its doc.
+  removes its doc, except that unsaved changes are kept (with the trash entry, or as a "deleted on
+  disk" entry).
 - **Hosted disk:** the hosted editor declares no volume (`nanoforge.yaml`). `DATA_DIR` and the
   projects folder are on the pod's own disk, so a pod rescheduling loses both: the docs change
   generation, and saved work not yet pushed is gone. A volume is phase 14's call.
