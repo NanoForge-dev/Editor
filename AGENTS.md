@@ -35,7 +35,7 @@ The NanoForge editor, rewritten from scratch. The full plan, with status per pha
   - The shell cwd resets after each command: `cd` inside each command.
 - **Ports.**
   - 5174 is the user's own dev server: don't touch it. Use `EDITOR_API_PORT` for another dev server.
-  - The e2e tests use port 4790.
+  - The e2e tests use port 4790, and `e2e/online-signed-out.spec.ts` starts a hosted editor of its own on 4791: it fails at once when something already answers there.
 
 ## Commands
 
