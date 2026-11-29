@@ -32,9 +32,21 @@ const realpathLenient = async (target: string): Promise<string> => {
 export type PathGuard = (real: string) => string | undefined;
 
 /**
+ * A repository's own folder is never reached through the file API: writing hooks or config there
+ * runs code on the next git command, and its config may hold credentials.
+ */
+export const isGitPath = (path: string): boolean =>
+  path.split(/[\\/]/).some((part) => part.toLowerCase() === '.git');
+
+/** {@link PathGuard} refusing a path inside a `.git` folder. */
+export const gitReason: PathGuard = (path) =>
+  isGitPath(path) ? `${path} is inside a .git folder` : undefined;
+
+/**
  * Resolves project-relative paths to absolute ones inside `root`, rejecting `..` escapes and
  * symlinks pointing outside of the project. `guard` also sees where a path really leads, so a
  * link inside the project cannot reach a folder the requested path does not name (`.git`).
+ * A `guard` given to {@link PathJail.resolve} also applies, to that call only (writes).
  */
 export class PathJail {
   private _realRoot: string | undefined;
@@ -44,15 +56,33 @@ export class PathJail {
     private readonly _guard?: PathGuard,
   ) {}
 
-  async resolve(path: string): Promise<string> {
+  async resolve(path: string, guard?: PathGuard): Promise<string> {
+    return (await this.locate(path, guard)).target;
+  }
+
+  /**
+   * {@link resolve}, plus where the path really leads (`real`, links followed, the path the
+   * checks saw): write there, so that what is written is what was checked. A dangling link
+   * leads to itself (it has no target to check).
+   */
+  async locate(path: string, guard?: PathGuard): Promise<{ target: string; real: string }> {
     const target = resolve(this.root, path);
     if (!isInside(this.root, target)) throw this._escape(path);
+    return { target, real: await this.leadsInside(target, path, guard) };
+  }
+
+  /**
+   * Checks where an absolute path really leads (links followed): inside the root, and accepted
+   * by the guards. Returns that real path; `name` is the path shown in the error.
+   */
+  async leadsInside(absolute: string, name: string, guard?: PathGuard): Promise<string> {
     this._realRoot ??= await realpath(this.root);
-    const real = await realpathLenient(target);
-    if (!isInside(this._realRoot, real)) throw this._escape(path);
-    const refused = this._guard?.(relative(this._realRoot, real).split(sep).join('/'));
+    const real = await realpathLenient(absolute);
+    if (!isInside(this._realRoot, real)) throw this._escape(name);
+    const rel = relative(this._realRoot, real).split(sep).join('/');
+    const refused = this._guard?.(rel) ?? guard?.(rel);
     if (refused) throw new RpcError('FORBIDDEN', refused);
-    return target;
+    return real;
   }
 
   /** Project-relative POSIX path of an absolute path inside the root. */
