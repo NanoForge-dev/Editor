@@ -254,5 +254,8 @@ apps/editor/build/
 .examples/
 .vitest-attachments
 
+# What the Vitest browser tests write (attachments, failure screenshots)
+.vitest/
+
 # Engine and CLI built by pnpm setup:engine
 .engine/

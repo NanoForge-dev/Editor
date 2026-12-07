@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { openProject, resetLayout, saved, showPanel } from './helpers';
 import { type Page, expect, test } from './test';
@@ -86,8 +86,14 @@ test('console: groups, levels, search, repeats, values and file links', async ({
 
   await page.getByRole('button', { name: 'Sources' }).click();
   await page.getByRole('menuitem', { name: 'Plugins' }).click();
-  await page.getByRole('menuitem', { name: '@acme/hello' }).click();
+  const source = page.getByRole('menuitemcheckbox', { name: '@acme/hello' });
+  await expect(source).toHaveAttribute('aria-checked', 'true');
+  await source.click();
   await expect(hello).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sources' }).click();
+  await page.getByRole('menuitem', { name: 'Plugins' }).click();
+  await expect(source).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Sources' }).click();
   await page.getByRole('menuitem', { name: 'Show every source' }).click();
   await expect(hello.filter({ hasText: 'Hello state' })).toHaveCount(1);
@@ -103,6 +109,36 @@ test('console: groups, levels, search, repeats, values and file links', async ({
   await expect(chip(page, 'Plugins')).toHaveAttribute('aria-pressed', 'false');
   await page.getByRole('tab', { name: 'main.ts' }).click({ button: 'middle' });
   await saved(page);
+});
+
+test('console: the open Sources menu lists a source that logs while it is open', async ({
+  page,
+}) => {
+  const file = join(PONG, '.nanoforge/editor/settings.json');
+  const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+  await open(page);
+  await page.getByRole('button', { name: 'Sources' }).click();
+  const editor = page.getByRole('menuitem', { name: 'Editor', exact: true });
+  /** A source is a `menuitemcheckbox` once toggle entries show their state (#311). */
+  const settings = page
+    .getByRole('menuitem', { name: 'settings', exact: true })
+    .or(page.getByRole('menuitemcheckbox', { name: 'settings', exact: true }));
+  if (await editor.isVisible()) {
+    await editor.click();
+    await expect(settings).toHaveCount(0);
+  }
+  try {
+    /** The theme can't be set for a project: the settings service warns, as source `settings`. */
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(before ?? '{}'), 'appearance.theme': 'x' }));
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await expect(settings).toBeVisible();
+  } finally {
+    if (before === undefined) rmSync(file, { force: true });
+    else writeFileSync(file, before);
+  }
+  await page.keyboard.press('Escape');
 });
 
 test('problems: a file that is not open, grouped by file, opens at its position', async ({

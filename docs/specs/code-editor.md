@@ -60,7 +60,7 @@ Autosave and the actions on save apply to every save path (explicit, delayed, fo
 - Debugger and breakpoints (needs the runtime inspector work, phase 11).
 - Git gutter and blame (git plugin, 11.4).
 - Refactorings beyond rename and organize imports; snippets.
-- Real-time collaboration (the `DocumentBackend` seam stays ready for it).
+- Real-time collaboration: decided in ADR 0008 (Yjs docs bound to the open document, not to `DocumentBackend`), built in #230 and #231.
 
 ## Done when
 

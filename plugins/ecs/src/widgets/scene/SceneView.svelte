@@ -1,11 +1,17 @@
 <script lang="ts">
   import { documentHistoryId } from '@nanoforge-dev/editor-sdk';
-  import { Button, EmptyState, type WidgetInstance } from '@nanoforge-dev/editor-sdk/ui';
+  import {
+    Button,
+    EmptyState,
+    type WidgetInstance,
+    formatKeybinding,
+  } from '@nanoforge-dev/editor-sdk/ui';
 
   import { EcsServiceToken } from '../../service/ecs-service';
   import { ecsData } from '../../service/ecs-data';
   import { LiveServiceToken } from '../../live/live-service';
   import { type SceneShape, buildScene, withLivePositions } from '../../scene/build-scene';
+  import { addSceneCamera } from '../../scene/scene-cameras';
   import { panelServices } from '../../session/panel-services';
   import { type KeyMove, keyNudges, nudgeStep } from './key-nudges';
   import { moveShape } from './move-shape';
@@ -65,11 +71,31 @@
   let view = $state({ ...FIT });
   const zoom = $derived(zoomOf(view));
   const fitted = $derived(isFitted(view));
+  const uid = $props.id();
+  const hintId = `${uid}-hint`;
+  /** The pan keys' modifier, as `aria-keyshortcuts` names it (Ctrl, or ⌘ on macOS). */
+  const mod = formatKeybinding('Mod') === 'Ctrl' ? 'Control' : 'Meta';
+  const keyShortcuts = [
+    'ArrowLeft ArrowRight ArrowUp ArrowDown Plus = - 0',
+    ...['Left', 'Right', 'Up', 'Down'].map((arrow) => `${mod}+Arrow${arrow}`),
+  ].join(' ');
+  const keysHint =
+    'Arrow keys move the selected entity (Shift: 10 units). Scroll or press + and - to zoom, ' +
+    `0 to fit; drag the background, use the middle button or ${formatKeybinding('Mod')}+arrows ` +
+    'to pan.';
 
   let root = $state<HTMLElement>();
   let svg = $state<SVGSVGElement>();
   let pan = $state<{ clientX: number; clientY: number; x: number; y: number }>();
   let drag = $state<{ entity: string; dx: number; dy: number; startX: number; startY: number }>();
+  /** The zoom and pan commands (keys from the keymap) move this view. */
+  $effect(() =>
+    addSceneCamera({
+      contains: (element) => !!element && !!root?.contains(element),
+      visible: () => instance?.visible.get() ?? true,
+      change: (next) => (view = next(view)),
+    }),
+  );
 
   const toScene = (event: MouseEvent) => {
     const point = svg!.createSVGPoint();
@@ -210,7 +236,8 @@
       role="application"
       aria-label="2D scene"
       aria-roledescription="scene"
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+      aria-keyshortcuts={keyShortcuts}
+      aria-describedby={hintId}
       tabindex="0"
       onkeydown={nudge}
       onblur={nudges.flush}
@@ -265,7 +292,9 @@
       {/each}
     </svg>
     <div class="tools">
-      <span class="zoom" aria-label="Zoom">{Math.round(zoom * 100)}%</span>
+      <span class="zoom" role="status"
+        ><span class="nf-visually-hidden">Zoom</span> {Math.round(zoom * 100)}%</span
+      >
       <Button size="sm" variant="ghost" disabled={fitted} onclick={() => (view = { ...FIT })}
         >Fit</Button
       >
@@ -278,14 +307,13 @@
           : ''}
       </p>
     {/if}
-    <p class="hint">
+    <p class="hint" id={hintId}>
       {$catalog?.loading
         ? 'Reading the components: entities can be moved in a moment.'
         : $playing
           ? 'Dragging moves the entity in the running game.'
           : `Drag an entity to move it in ${$location?.label ?? 'main.ts'}.`}
-      Arrow keys move the selected entity (Shift: 10 units). Scroll to zoom; drag the background or use
-      the middle button to pan.
+      {keysHint}
     </p>
   {/if}
 </div>

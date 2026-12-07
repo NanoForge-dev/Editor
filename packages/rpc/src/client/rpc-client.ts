@@ -10,7 +10,7 @@ import {
   toDisposable,
 } from '@nanoforge-dev/editor-kernel';
 
-import { decode, encode } from '../codec/codec';
+import { decode, encode, hasTags } from '../codec/codec';
 import type { ClientMessage, Contract, ServerMessage } from '../contract/contract.type';
 import { RPC_HTTP_PREFIX, RPC_WS_PATH } from '../contract/rpc.const';
 import {
@@ -202,7 +202,8 @@ export class RpcClient implements Disposable {
     if (!subscription) return;
     switch (message.t) {
       case 'event':
-        subscription.onEvent(decode(JSON.stringify(message.data)));
+        /** Revive only when the server's text holds a tag: most events (game frames) have none. */
+        subscription.onEvent(hasTags(raw) ? decode(JSON.stringify(message.data)) : message.data);
         return;
       case 'error':
         this._subscriptions.delete(message.id);
