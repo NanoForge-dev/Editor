@@ -58,7 +58,7 @@ test('follows the focused history, jumps to steps, searches and clears', async (
 
 test('expands grouped steps', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Help' }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Say hello twice' }).click();
   await panel(page).getByRole('switch', { name: 'All' }).click();
   const hello = section(page, 'Hello');

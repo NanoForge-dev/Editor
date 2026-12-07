@@ -130,7 +130,7 @@ test('shows and hides panels from the tool window stripes, and docks one bottom 
 
   await page.getByRole('button', { name: 'Hide Files' }).click();
   await expect(tree).toHaveCount(0);
-  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'View', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Panels' }).click();
   await page.getByRole('menuitem', { name: 'Files', exact: true }).click();
   await expect(tree).toBeVisible();
@@ -155,7 +155,7 @@ test('runs a local plugin built against the shared runtime', async ({ page }) =>
   const logs: string[] = [];
   page.on('console', (message) => logs.push(message.text()));
   await openPong(page);
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Say hello twice' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect
@@ -212,7 +212,7 @@ test('a simple layout shows the main panels only, all panels come back from the 
 }) => {
   await openPong(page);
   const layouts = async (entry: string) => {
-    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'View', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Layouts' }).click();
     await page.getByRole('menuitem', { name: entry }).click();
   };

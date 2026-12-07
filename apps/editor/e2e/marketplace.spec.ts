@@ -53,7 +53,7 @@ const openPlugins = async (page: Page, tab: 'Marketplace' | 'Installed') => {
 };
 
 const openPackages = async (page: Page) => {
-  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Packages…' }).click();
   return page.getByRole('dialog', { name: 'Packages' });
 };

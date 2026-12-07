@@ -214,3 +214,14 @@ test('saves on focus loss, formatting on save', async ({ page }) => {
     rmSync(settings, { force: true });
   }
 });
+
+test('keeps the focus in the editor clicked while a top menu is open', async ({ page }) => {
+  await openScratch(page, 'format');
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.locator('.monaco-editor .view-lines').first().click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('.monaco-editor'))))
+    .toBe(true);
+});

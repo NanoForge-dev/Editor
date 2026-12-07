@@ -26,7 +26,7 @@ const group = (page: Page, name: string) =>
 const row = (page: Page, list: string, path: string) =>
   group(page, list).getByRole('treeitem', { name: path, exact: true });
 const vcs = async (page: Page, entry: string) => {
-  await page.getByRole('button', { name: 'VCS', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'VCS', exact: true }).click();
   await page
     .getByRole('menuitem', { name: new RegExp(`^${entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
     .click();
