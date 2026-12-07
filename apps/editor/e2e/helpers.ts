@@ -26,7 +26,7 @@ export const stopGame = async (page: Page): Promise<void> => {
  * projects, and expect the panels of the full layout).
  */
 export const resetLayout = async (page: Page): Promise<void> => {
-  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'View', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Layouts' }).click();
   await page.getByRole('menuitem', { name: 'All panels' }).click();
   await expect(page.getByText('Layout reset with all panels').last()).toBeVisible();
@@ -58,7 +58,7 @@ export const showPanel = async (page: Page, name: string | RegExp): Promise<void
   const tab = panelTab(page, name);
   /** A panel the layout does not show (History, by default) opens from View › Panels. */
   if (typeof name === 'string' && !(await tab.count())) {
-    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'View', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Panels' }).click();
     await page.getByRole('menuitem', { name, exact: true }).click();
   }

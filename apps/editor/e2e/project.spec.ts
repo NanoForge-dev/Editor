@@ -142,7 +142,7 @@ test('adds a shared library, chooses the apps that use it, renames and removes i
 test('adds a server app as a copy, and the Run menu then chooses which server plays', async ({
   page,
 }) => {
-  const run = page.getByRole('button', { name: 'Run', exact: true });
+  const run = page.getByRole('menuitem', { name: 'Run', exact: true });
   await run.click();
   await expect(page.getByRole('menuitem', { name: 'Play client only' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Server app' })).toHaveCount(0);
