@@ -1,6 +1,7 @@
 import type { CommandOrigin, HistoryCommand } from '../command/history-command.type';
 
 export interface HistoryEntry {
+  /** Unique in its stack, but not in stack order (restored and recorded steps): compare positions. */
   readonly id: number;
   readonly command: HistoryCommand;
   readonly origin: CommandOrigin;

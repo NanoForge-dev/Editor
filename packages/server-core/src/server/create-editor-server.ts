@@ -191,7 +191,8 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
 
   /**
    * Build outputs of running games: `/runtime/<projectId>/<app>/<file>`. Local editors only, like
-   * the runtime RPC: a hosted editor never builds nor runs a project's code.
+   * the runtime RPC: a hosted editor never builds nor runs a project's code. Trusted projects only,
+   * and only files inside the project.
    */
   const handleRuntime = async (request: Request, url: URL): Promise<Response> => {
     const [projectId, appSegment, ...rest] = url.pathname.slice('/runtime/'.length).split('/');
@@ -201,9 +202,14 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     let file: string | undefined;
     let output: BuildOutput;
     try {
-      const projectRuntime = runtime.get(projects.get(session, projectId));
+      const project = projects.get(session, projectId);
+      /** Only a game that may run is served: its output holds what the project's code wrote. */
+      if (!project.trusted) throw new RpcError('FORBIDDEN', 'Not a trusted project');
+      const projectRuntime = runtime.get(project);
       output = projectRuntime.builds.output(projectRuntime.app(decodeRuntimeApp(appSegment)));
       file = await new PathJail(output.dir).resolve(rest.map(decodeURIComponent).join('/'));
+      /** The output folder may itself be a link out of the project (`dist -> /`). */
+      await project.fs.jail.resolve(project.fs.jail.relative(file));
     } catch {
       return json(404, { error: 'Not found' });
     }

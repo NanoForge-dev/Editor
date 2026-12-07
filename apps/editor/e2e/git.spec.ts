@@ -22,11 +22,11 @@ const git = (cwd: string, ...args: string[]) =>
 const commitPanel = (page: Page) => page.getByRole('region', { name: 'Commit', exact: true });
 const logPanel = (page: Page) => page.getByRole('region', { name: 'Git', exact: true });
 const group = (page: Page, name: string) =>
-  commitPanel(page).getByRole('region', { name, exact: true });
+  commitPanel(page).getByRole('treeitem', { name: new RegExp(`^${name}, \\d+ files?\\b`) });
 const row = (page: Page, list: string, path: string) =>
-  group(page, list).getByRole('option', { name: path, exact: true });
+  group(page, list).getByRole('treeitem', { name: path, exact: true });
 const vcs = async (page: Page, entry: string) => {
-  await page.getByRole('button', { name: 'VCS', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'VCS', exact: true }).click();
   await page
     .getByRole('menuitem', { name: new RegExp(`^${entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
     .click();
@@ -40,6 +40,22 @@ const commit = async (page: Page, text: string, button = 'Commit') => {
 const branchStatus = (page: Page, text: string) =>
   page.getByRole('contentinfo').getByRole('button', { name: text, exact: true });
 const commits = (page: Page) => logPanel(page).getByRole('grid', { name: 'Commits' });
+/**
+ * Controls inside a role whose children are presentational (axe `nested-interactive`), as
+ * `outer > inner` names. Hidden or `tabindex="-1"` controls count: they are still in the DOM.
+ */
+const nestedControls = (page: Page) =>
+  commitPanel(page).evaluate((panel) => {
+    const name = (element: Element) =>
+      element.getAttribute('aria-label') ?? element.getAttribute('role') ?? element.localName;
+    const controls =
+      'button, input, select, textarea, a[href], [tabindex], [role="button"], [role="checkbox"], [role="option"]';
+    return [
+      ...panel.querySelectorAll('button, [role="button"], [role="option"], [role="checkbox"]'),
+    ].flatMap((outer) =>
+      [...outer.querySelectorAll(controls)].map((inner) => `${name(outer)} > ${name(inner)}`),
+    );
+  });
 
 const original = readFileSync(join(PONG, FILE), 'utf8');
 const otherOriginal = readFileSync(join(PONG, OTHER_FILE), 'utf8');
@@ -105,7 +121,6 @@ test('initializes a repository, commits what is checked and shows the log', asyn
   await expect(commitButton(page)).toBeDisabled();
   const includeAll = group(page, 'Unversioned files').getByRole('checkbox', {
     name: 'Include all: Unversioned files',
-    includeHidden: true,
   });
   await nested.getByRole('checkbox').check();
   expect(await includeAll.evaluate((box: HTMLInputElement) => box.indeterminate)).toBe(true);
@@ -150,14 +165,10 @@ test('shows a change in the Files panel and as a diff, and keeps the panel state
   await page.getByRole('tab', { name: 'rename-me.txt' }).click({ button: 'middle' });
   await page.getByRole('tab', { name: 'Project', exact: true }).click();
 
-  await group(page, 'Changes')
-    .getByRole('button', { name: 'Collapse Changes', includeHidden: true })
-    .click();
+  await group(page, 'Changes').locator('.chevron').click();
   await expect(changed(page)).toHaveCount(0);
   await expect(group(page, 'Changes')).toContainText('1 file');
-  await group(page, 'Changes')
-    .getByRole('button', { name: 'Expand Changes', includeHidden: true })
-    .click();
+  await group(page, 'Changes').locator('.chevron').click();
   await expect(changed(page)).toBeVisible();
 
   await changed(page)
@@ -182,7 +193,7 @@ test('selects changes, rolls them back, adds and deletes an unversioned file', a
 
   const rollBack = commitPanel(page).getByRole('button', { name: 'Rollback' });
   await commitPanel(page)
-    .getByRole('group', { name: 'Changed files' })
+    .getByRole('tree', { name: 'Changed files' })
     .click({
       position: { x: 100, y: 200 },
     });
@@ -295,8 +306,9 @@ test('pushes, fetches, filters the log, merges a conflict and pushes the merge',
   await expect(page.getByText('The update stopped on conflicts').last()).toBeVisible();
   const conflict = row(page, 'Merge conflicts', FILE);
   await expect(conflict).toBeVisible();
+  expect(await nestedControls(page)).toEqual([]);
   writeFileSync(join(PONG, FILE), 'both\n');
-  await conflict.getByRole('button', { name: 'Mark resolved' }).click();
+  await conflict.getByRole('button', { name: `Mark resolved: ${FILE}` }).click();
   await expect(group(page, 'Merge conflicts')).toHaveCount(0);
   await commit(page, 'merge', 'Commit and push…');
   const afterMerge = await pushDialog(page);
@@ -387,18 +399,27 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   await resetLayout(page);
   await showPanel(page, 'Commit');
   await vcs(page, 'Initialize repository');
-  const files = commitPanel(page).getByRole('group', { name: 'Changed files' });
-  const node = commitPanel(page).getByRole('button', { name: /^Unversioned files, / });
+  const files = commitPanel(page).getByRole('tree', { name: 'Changed files' });
+  const node = commitPanel(page).getByRole('treeitem', { name: /^Unversioned files, / });
   const includeAll = commitPanel(page).getByRole('checkbox', {
     name: 'Include all: Unversioned files',
-    includeHidden: true,
   });
   const active = () =>
     files.evaluate(
       (list) =>
         document.getElementById(list.getAttribute('aria-activedescendant') ?? '')?.ariaLabel ?? '',
     );
+  /** The outline of the row at the cursor, or of the group node's header. */
+  const cursorOutline = () =>
+    files.evaluate((list) => {
+      const item = document.getElementById(list.getAttribute('aria-activedescendant') ?? '');
+      const shown = item?.hasAttribute('aria-expanded')
+        ? item.querySelector(':scope > .group')
+        : item;
+      return shown ? getComputedStyle(shown).outlineStyle : '';
+    });
   await expect(node).toBeVisible();
+  expect(await nestedControls(page)).toEqual([]);
   await files.focus();
   await page.keyboard.press('ArrowDown');
   await expect.poll(active).toMatch(/^Changes, 0 files/);
@@ -415,10 +436,75 @@ test('browses, folds and includes changes from the keyboard', async ({ page }) =
   await page.keyboard.press('ArrowRight');
   await expect.poll(active).not.toMatch(/^Unversioned files/);
   await expect(
-    group(page, 'Unversioned files').getByRole('option', { selected: true }),
+    group(page, 'Unversioned files').getByRole('treeitem', { selected: true }),
   ).toHaveCount(1);
   await page.keyboard.press('ArrowLeft');
   await expect.poll(active).toMatch(/^Unversioned files, /);
+  await expect.poll(cursorOutline).toBe('solid');
+
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(active).not.toMatch(/^Unversioned files/);
+  await expect.poll(cursorOutline).toBe('solid');
+  for (let press = 0; press < 45; press++) await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(active).toMatch(/^Unversioned files, /);
+  await expect(node.getByText('Unversioned files', { exact: true })).toBeInViewport();
+
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(active).not.toMatch(/^Unversioned files/);
+  await commitPanel(page).getByRole('button', { name: 'Collapse all' }).click();
+  await expect.poll(active).toMatch(/^Unversioned files, /);
+  await commitPanel(page).getByRole('button', { name: 'Expand all' }).click();
   await resetLayout(page);
   await saved(page);
+});
+
+test('fits the log filter bar in a 1280x720 window', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  initRepository();
+  await open(page);
+  await showPanel(page, 'Git');
+  const bar = logPanel(page).getByRole('textbox', { name: 'Text or hash' }).locator('..');
+  await expect(bar).toBeVisible();
+  const fit = await bar.evaluate((filters) => {
+    const box = filters.getBoundingClientRect();
+    const lines = (element: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    };
+    return {
+      overflow: filters.scrollWidth - filters.clientWidth,
+      outside: [...filters.children]
+        .filter((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.left < box.left - 0.5 || rect.right > box.right + 0.5;
+        })
+        .map((child) => child.getAttribute('aria-label') ?? child.textContent),
+      wrapped: [...filters.querySelectorAll('[aria-label="User"], [aria-label="Date"]')]
+        .filter((trigger) => lines(trigger.querySelector('span')!) > 1)
+        .map((trigger) => trigger.getAttribute('aria-label')),
+      input: filters.querySelector('input')!.getBoundingClientRect().width,
+      wide: [...filters.querySelectorAll('[aria-label="User"], [aria-label="Date"]')]
+        .filter((trigger) => trigger.getBoundingClientRect().width >= box.width / 2)
+        .map((trigger) => trigger.getAttribute('aria-label')),
+      rows: new Set(
+        [...filters.children]
+          .map((child) => child.getBoundingClientRect())
+          .filter((rect) => rect.width > 0 && rect.height > 0)
+          .map((rect) => Math.round((rect.top + rect.bottom) / 8)),
+      ).size,
+    };
+  });
+  expect(fit).toEqual({
+    overflow: 0,
+    outside: [],
+    wrapped: [],
+    wide: [],
+    input: expect.any(Number),
+    rows: expect.any(Number),
+  });
+  expect(fit.input).toBeGreaterThanOrEqual(140);
+  /** The default commits column is about 181 px wide: input, branch and two selects take 3 rows. */
+  expect(fit.rows).toBeLessThanOrEqual(3);
 });

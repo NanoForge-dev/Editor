@@ -110,8 +110,8 @@ test('the tutorial: from the welcome to a first commit', async ({ page }) => {
   await press(page, 'Show Commit');
   const commit = page.getByRole('region', { name: 'Commit', exact: true });
   await commit
-    .getByRole('region', { name: 'Unversioned files', exact: true })
-    .getByRole('checkbox', { name: 'Include all: Unversioned files', includeHidden: true })
+    .getByRole('treeitem', { name: /^Unversioned files, / })
+    .getByRole('checkbox', { name: 'Include all: Unversioned files' })
     .check();
   await commit.getByRole('textbox', { name: 'Commit message' }).fill('my first game');
   await commit.getByRole('button', { name: 'Commit', exact: true }).click();
@@ -126,7 +126,7 @@ test('the tutorial: from the welcome to a first commit', async ({ page }) => {
 test('Help › Tutorial replays the tour, and Escape ends it', async ({ page }) => {
   await openProject(page, 'my-first-game');
   await page.waitForURL(/\/project\//);
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Tutorial' }).click();
   await step(page, 'Your first game');
   await expect(bubble(page).getByText(/^Tutorial · 1 of \d+$/)).toBeVisible();

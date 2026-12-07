@@ -54,10 +54,21 @@ Browse and organize a game's files: a folder tree, plus a grid of the selected f
 ## Core and server additions
 
 - `fs.delete` returns the trash location, and `fs.restore` brings it back (undo).
-- `fs.reveal` (local only) opens the OS file manager.
+- `fs.reveal` (local only) opens the OS file manager (`open -R` on macOS, which selects the file).
 - `GET /files/<project>/<path>` serves a project file (thumbnails, downloads); on a folder with `?download` it serves a `.zip`.
 - `.nfignore` is read by the server: listings and watch events skip it.
-- `nf_modules/**` is read-only for every write.
+- `nf_modules/**` is read-only for every write, and so is a link that leads there (the check uses where a path really leads; `.git` is refused the same way).
+- A write through a link goes to the link's real target and keeps the file's mode.
+- A subfolder the server cannot read (permission denied) is skipped in listings and does not stop the watcher; the rest of the project still shows.
+- Changes through the file API (write, create a folder, rename, copy, delete, restore, empty the trash) run one at a time per project folder.
+- `fs.copy` never writes through a link:
+  - a link in the destination where a folder goes is refused, and a destination that is a link is refused;
+  - a file already there is replaced (with `overwrite`) or is a conflict that names that entry; a link already there is always a conflict (replacing it could change where other links lead);
+  - no entry goes into `nf_modules` (in any case) or `.git`, even from a copy into the project root, and `.git` folders of the source are left out;
+  - entries are started in name order, 16 at a time, and the copy stops at the first failure (entries already under way still finish); the error reported is one of the failing entries;
+  - links are copied as links, after the rest of the tree, and only when they lead inside the project from their new place, as the system follows them; they are all checked again at the end, and every one that no longer leads inside is removed; a link that leads nowhere is refused; a link named by the copy stays a link;
+  - a copy to a new place that fails removes what it made, and the folders it made to hold it if they are still empty; one into an existing folder keeps what it had copied;
+  - a folder swapped for a link by another program during the copy stops it, and the cleanup checks that the folder is the same before removing.
 
 ## Done when
 
