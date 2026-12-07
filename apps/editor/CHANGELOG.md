@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+# [1.1.1](https://github.com/NanoForge-dev/Editor/compare/1.1.0...1.1.1) - (2026-12-07)
+
+## Bug Fixes
+
+- **editor:** Build the example plugin before the e2e run and stop pnpm examples following symlinks (#376) ([a26660d](https://github.com/NanoForge-dev/Editor/commit/a26660d2589486e626d443a47c9f1eb7fc89797f)) by @Exeloo
+- **ui:** Move between the top menus with the arrow keys (#383) ([b5407f6](https://github.com/NanoForge-dev/Editor/commit/b5407f6ff52d9a86b0f8a60cc7a3435f1dcfd9ec)) by @Exeloo
+- **ui:** Reach a maximized panel with f6 and keep tabs direct children of their tab list (#374) ([7b06b5e](https://github.com/NanoForge-dev/Editor/commit/7b06b5e3672a2b5ff4ddc1f3e4a79d9eb4baa8f4)) by @Exeloo
+- **console:** Expose the problems as a tree of files and problems (#382) ([8d4c35a](https://github.com/NanoForge-dev/Editor/commit/8d4c35a71701b8b9fb42f68354740a6503133770)) by @Exeloo
+- **ui:** Announce and show the on or off state of toggle menu entries (#381) ([a4f0f4e](https://github.com/NanoForge-dev/Editor/commit/a4f0f4e239e2ce18b78d318374412ed5629531ac)) by @Exeloo
+- **git:** Make the commit panel change list a tree and wrap the log filter bar (#377) ([1635206](https://github.com/NanoForge-dev/Editor/commit/1635206cc38413aad51c85f130ff7c22e1e09593)) by @Exeloo
+- **editor:** Make no signed-in rpc call from a signed-out hosted editor (#388) ([75311c8](https://github.com/NanoForge-dev/Editor/commit/75311c840092f5ed9a9831cc53941ab8fc639bc8)) by @Exeloo
+- **server-core:** Gate package and project plugin changes on a trusted folder (#386) ([b1d7705](https://github.com/NanoForge-dev/Editor/commit/b1d770517e35b8f8c392f5dda3d80de4c0a790f7)) by @Exeloo
+- **ui:** Move and resize floating windows from the keyboard (#373) ([67c576e](https://github.com/NanoForge-dev/Editor/commit/67c576e9a4f4aaf711247c974ee9e9c395217abc)) by @Exeloo
+- **project:** Trust a folder before the window loads it when opening with trust (#372) ([e98d470](https://github.com/NanoForge-dev/Editor/commit/e98d4701653f4c9e1ef53891671e32971fb2149c)) by @Exeloo
+- **file-manager:** Show the file grid focus and take its play button out of the tab order (#370) ([a3d7a07](https://github.com/NanoForge-dev/Editor/commit/a3d7a0765ae1bc825cba728d6f6d8cf7745a3ef1)) by @Exeloo
+- **ecs:** Zoom and pan the scene view from the keyboard (#369) ([d081baf](https://github.com/NanoForge-dev/Editor/commit/d081baf6217c350361dbf1a75bdf35df6881fc30)) by @Exeloo
+- **editor:** Say a missing folder of a link is missing before the trust prompt (#371) ([2c43089](https://github.com/NanoForge-dev/Editor/commit/2c4308958d79cb62f8d105f91268d6b7a0c9a80b)) by @Exeloo
+- **editor:** Show an editor error page for unknown routes (#368) ([edb85fa](https://github.com/NanoForge-dev/Editor/commit/edb85fae77c0e5d848bcfcf73febf0369c6b7f8d)) by @Exeloo
+- **editor:** Focus the loading screen errors and keep the new project dialog open (#367) ([bd5cd31](https://github.com/NanoForge-dev/Editor/commit/bd5cd31efa5164c773e2c667f3101b79b8cf7ad0)) by @Exeloo
+
+## Performance
+
+- **console:** Build the sources menu in one pass and only while it is open (#380) ([36c747c](https://github.com/NanoForge-dev/Editor/commit/36c747c0aa9709cbc0d014bd151e6bcd9e794b2e)) by @Exeloo
+
 # [1.1.0](https://github.com/NanoForge-dev/Editor/compare/1.0.0...1.1.0) - (2026-11-22)
 
 ## Bug Fixes
