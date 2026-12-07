@@ -12,6 +12,16 @@
   const { step = '', description, progress = 0, error }: Props = $props();
   let running = $state<string>();
 
+  /**
+   * Moves focus to the error's title each time an error replaces what was shown, so it is read
+   * out (its hint as the description) rather than focus falling to the page body.
+   */
+  const focusOn = (shown: ErrorDescription) => (title: HTMLElement) => {
+    /** Reading `shown` makes the attachment re-run, and focus again, on each new error. */
+    void shown;
+    title.focus();
+  };
+
   const run = async (label: string, action: () => void | Promise<void>) => {
     running = label;
     try {
@@ -25,8 +35,17 @@
 <main class="loading" aria-busy={!error}>
   <p class="brand">NanoForge</p>
   {#if error}
-    <h1 class="title">{error.title}</h1>
-    {#if error.hint}<p class="hint">{error.hint}</p>{/if}
+    <h1
+      class="title"
+      tabindex="-1"
+      aria-describedby={[error.hint && 'loading-hint', error.detail && 'loading-detail']
+        .filter(Boolean)
+        .join(' ') || undefined}
+      {@attach focusOn(error)}
+    >
+      {error.title}
+    </h1>
+    {#if error.hint}<p class="hint" id="loading-hint">{error.hint}</p>{/if}
     {#if error.actions.length}
       <div class="actions">
         {#each error.actions as action (action.label)}
@@ -41,7 +60,7 @@
         {/each}
       </div>
     {/if}
-    {#if error.detail}<p class="detail" role="alert">{error.detail}</p>{/if}
+    {#if error.detail}<p class="detail" id="loading-detail">{error.detail}</p>{/if}
   {:else}
     <div
       class="bar"
