@@ -14,7 +14,8 @@
   "activation": [
     "onWidget:file-manager.files",
     "onCommand:fileManager.import",
-    "onCommand:fileManager.preview"
+    "onCommand:fileManager.preview",
+    "onCommand:fileManager.toggleHidden"
   ],
   "contributes": {
     "widgets": [
@@ -160,6 +161,8 @@
       {
         "menu": "view",
         "command": "fileManager.toggleHidden",
+        "title": "Show hidden files",
+        "checked": "config.@nanoforge/file-manager.showHidden",
         "group": "files"
       }
     ],

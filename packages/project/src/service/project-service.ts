@@ -31,8 +31,16 @@ export class ProjectService implements Disposable {
     return this._current.readonly();
   }
 
-  async open(ref: ProjectRef): Promise<ClientProject> {
+  /**
+   * Opens a project. `trust`: a local folder not trusted yet is trusted first, before this window
+   * loads it, so nothing asks for the instance the server closes when it trusts it.
+   */
+  async open(ref: ProjectRef, options: { trust?: boolean } = {}): Promise<ClientProject> {
     const projects = this._rpc.api(ProjectsContract);
+    const opened = await projects.open(ref);
+    if (!options.trust || opened.trusted) return this.load(opened.id);
+    if (this._current.get()?.id === opened.id) this.close();
+    await projects.trust({ id: opened.id });
     const { id } = await projects.open(ref);
     return this.load(id);
   }
@@ -62,6 +70,11 @@ export class ProjectService implements Disposable {
     await api.trust({ id: current.id });
     await api.open({ path: current.model.get().location });
     if (this._current.get() === current) this.close();
+  }
+
+  /** Throws, as `open` would, when a local folder can't be opened: nothing opens, no code runs. */
+  async locate(path: string): Promise<void> {
+    await this._rpc.api(ProjectsContract).locate({ path });
   }
 
   recent(): Promise<RecentProject[]> {

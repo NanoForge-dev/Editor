@@ -108,9 +108,11 @@ export class HistoryStack {
         }
         return;
       }
-      for (;;) {
-        const last = this._past.findLast((entry) => entry.undoable);
-        if (!last || last.id <= entryId) return;
+      /** Positions, not ids: restored and recorded steps are numbered out of stack order. */
+      const target =
+        entryId === SAVED_AT_START ? -1 : this._past.findIndex((entry) => entry.id === entryId);
+      if (target < 0 && entryId !== SAVED_AT_START) return;
+      while (this._past.findLastIndex((entry) => entry.undoable) > target) {
         if (!(await this._undoOne())) return;
       }
     });
@@ -137,6 +139,8 @@ export class HistoryStack {
         this._future = [];
         this._savedAt = null;
       }
+      /** The state at load (savepoint 0) is now the one after the restored steps. */
+      if (this._savedAt === SAVED_AT_START && restored.length) this._savedAt = restored.at(-1)!.id;
       this._past = [...restored, ...this._past];
       this._trim();
       this._changed();

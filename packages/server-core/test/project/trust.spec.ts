@@ -42,9 +42,9 @@ afterEach(() => {
   rmSync(workspace, { recursive: true, force: true });
 });
 
-const start = () => {
+const start = (extra: Record<string, string> = {}) => {
   const editor = createEditorServer({
-    env: loadEnv({ NODE_ENV: 'test', FS_ROOT: workspace, DATA_DIR: dataDir }, workspace),
+    env: loadEnv({ NODE_ENV: 'test', FS_ROOT: workspace, DATA_DIR: dataDir, ...extra }, workspace),
     version: '1.0.0',
   });
   servers.push(editor);
@@ -76,6 +76,38 @@ describe('folder trust', () => {
 
     const again = start();
     expect((await again.api(ProjectsContract).open({ path: 'pong' })).trusted).toBe(true);
+  });
+
+  it('locates a folder without opening it or running its code', async () => {
+    const projects = start().api(ProjectsContract);
+    /** Trusted: opening it would run its config. */
+    await projects.trust({ id: (await projects.open({ path: 'pong' })).id });
+    expect(existsSync(marker)).toBe(false);
+
+    await expect(projects.locate({ path: 'pong' })).resolves.toBeNull();
+    expect(existsSync(marker)).toBe(false);
+    await expect(projects.locate({ path: 'missing-folder' })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(projects.locate({ path: 'pong/nanoforge.config.ts' })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(projects.locate({ path: '../outside' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+
+    /** A hosted editor opens projects by id: an existing and a missing folder get one refusal. */
+    const hosted = start({ PUBLIC_MODE: 'ONLINE', API_KEY: 'key', SESSION_SECRET: 'x'.repeat(32) });
+    const refusal = (path: string) =>
+      hosted
+        .api(ProjectsContract)
+        .locate({ path })
+        .then(
+          () => 'located',
+          (error: { code: string; message: string }) => `${error.code}: ${error.message}`,
+        );
+    expect(await refusal('pong')).toBe(await refusal('missing-folder'));
+    expect(await refusal('pong')).not.toBe('located');
   });
 
   it('trusts the folders opened before trust existed', async () => {

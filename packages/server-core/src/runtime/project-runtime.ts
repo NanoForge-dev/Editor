@@ -127,7 +127,13 @@ export class ProjectRuntime implements Disposable {
         if (this._servers.get(app.id) === server) this._servers.delete(app.id);
       }
     });
-    await server.start();
+    try {
+      await server.start();
+    } catch (error) {
+      forward.dispose();
+      this._servers.delete(app.id);
+      throw error;
+    }
     this._logger.info(`Started the game server of ${app.name}`);
   }
 

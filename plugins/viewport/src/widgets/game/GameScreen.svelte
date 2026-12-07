@@ -74,6 +74,7 @@
       id: 'fit',
       label: 'Fit to screen',
       checked: $resolution === 'fit',
+      radio: true,
       onSelect: () => run('viewport.setResolution', 'fit'),
     },
     { kind: 'separator' },
@@ -82,6 +83,7 @@
       id: preset.id,
       label: preset.label,
       checked: $resolution === preset.id,
+      radio: true,
       onSelect: () => run('viewport.setResolution', preset.id),
     })),
     { kind: 'separator' },
@@ -90,6 +92,7 @@
       id: 'custom',
       label: 'Custom size…',
       checked: /^\d+x\d+$/.test($resolution ?? ''),
+      radio: true,
       onSelect: () => run('viewport.customResolution'),
     },
   ];

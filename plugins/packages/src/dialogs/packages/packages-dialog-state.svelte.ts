@@ -135,10 +135,8 @@ export class PackagesDialogState {
       this.installed = await action();
       void this._catalog?.refresh();
     } catch (error) {
-      this.failure =
-        errorCodeOf(error) === 'FORBIDDEN'
-          ? 'Packages can only be installed in a local editor.'
-          : message(error);
+      /** FORBIDDEN means hosted or untrusted: the server's message says which. */
+      this.failure = message(error);
     } finally {
       this.busy = undefined;
     }

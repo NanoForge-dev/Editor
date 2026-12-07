@@ -9,6 +9,7 @@ import type { ClientProject } from '@nanoforge-dev/editor-project';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 
 import { AccountSyncStore } from '../account-sync/account-sync-store';
+import type { AccountDocument, AccountRemote } from '../account-sync/account-sync.type';
 import { rpcAccountRemote } from '../account-sync/rpc-account-remote';
 import { CoreSettings } from '../definition/core-settings';
 import { IndexedDbKeyValueStore } from '../key-value/indexed-db.key-value-store';
@@ -31,6 +32,11 @@ export interface SettingsSetupOptions {
   mode: 'OFFLINE' | 'ONLINE';
   /** Identifies whose account data the browser caches (a user id). */
   userId: string;
+  /**
+   * A hosted editor with no signed-in user: the server refuses its account calls, so the account
+   * scope stays in this browser and nothing is synced.
+   */
+  signedOut?: boolean;
   kv?: KeyValueStore;
 }
 
@@ -41,6 +47,16 @@ export interface SettingsSetup extends Disposable {
   /** Attaches the project and projectLocal scopes of a project (detached on dispose). */
   attachProject(project: ClientProject): Promise<Disposable>;
 }
+
+/** The account document kept in the browser, for an editor that has no account to sync with. */
+const browserAccountRemote = (kv: KeyValueStore, key: string): AccountRemote => ({
+  get: async () => (await kv.get<AccountDocument>(key)) ?? { revision: null, values: {} },
+  put: async (baseRevision, values) => {
+    const revision = String(Number(baseRevision ?? 0) + 1);
+    await kv.set(key, { revision, values });
+    return { revision };
+  },
+});
 
 /**
  * Creates the settings services of an editor window: machine scope in IndexedDB, account scope
@@ -64,15 +80,16 @@ export const setupSettings = async (options: SettingsSetupOptions): Promise<Sett
 
   store.add(await settings.setStore('machine', new KeyValueScopeStore(kv, 'scope:machine')));
 
-  const remote = rpcAccountRemote(rpc);
+  const accountKey = `scope:account:${options.userId}`;
+  const server = options.signedOut ? undefined : rpcAccountRemote(rpc);
+  const remote = server ?? browserAccountRemote(kv, `${accountKey}:document`);
   const account = store.add(
-    new AccountSyncStore(remote, kv, `scope:account:${options.userId}`, {
+    new AccountSyncStore(remote, kv, accountKey, {
       isSynced: (key) => registry.get(key)?.sync ?? true,
     }),
   );
   store.add(await settings.setStore('account', account));
-  const unwatch = remote.watch(() => void account.sync());
-  store.add({ dispose: unwatch });
+  if (server) store.add({ dispose: server.watch(() => void account.sync()) });
 
   const i18n = services.get(CoreServices.Localization);
   store.add(observe(settings.observe(CoreSettings.locale), (locale) => i18n.setLocale(locale)));
