@@ -45,6 +45,24 @@
   };
 
   type Handler = ((event: Event) => void) | undefined;
+  type TriggerProps = Record<string, unknown>;
+
+  /**
+   * The tooltip's trigger props over the context menu's (the tab is the trigger of both), both
+   * handlers called when both set one.
+   */
+  const triggerProps = (menu: TriggerProps, tip: TriggerProps): TriggerProps => {
+    const merged: TriggerProps = { ...menu, ...tip };
+    for (const key of Object.keys(tip)) {
+      const [first, second] = [menu[key], tip[key]];
+      if (key.startsWith('on') && typeof first === 'function' && typeof second === 'function')
+        merged[key] = (event: Event) => {
+          (first as Handler)?.(event);
+          (second as Handler)?.(event);
+        };
+    }
+    return merged;
+  };
 </script>
 
 {#snippet group(slot: SlotId)}
@@ -65,49 +83,52 @@
     {#each stack.tabs as tab, index (tab.instanceId)}
       {@const selected = shown && tab.instanceId === stack.active}
       <ContextMenu items={() => tabMenu(layout, tab.instanceId, title(tab.widgetId), run)}>
-        <Tooltip text={title(tab.widgetId)} side={side === 'left' ? 'right' : 'left'}>
-          {#snippet children({ props })}
-            <div
-              {...props}
-              class="tool"
-              class:selected
-              role="tab"
-              tabindex={tab.instanceId === stack.active ? 0 : -1}
-              aria-label={title(tab.widgetId)}
-              aria-selected={selected}
-              data-nf-drop="tab"
-              data-axis="y"
-              data-slot={slot}
-              data-index={index}
-              data-contains={contains}
-              data-instance={tab.instanceId}
-              onpointerdown={(event) => {
-                (props.onpointerdown as Handler)?.(event);
-                drag.begin(event, tab.instanceId, title(tab.widgetId), onDrop(tab.instanceId));
-              }}
-              onclick={(event) => {
-                (props.onclick as Handler)?.(event);
-                layout.toggleTool(tab.instanceId);
-              }}
-              onauxclick={(event) => event.button === 1 && run(layout.close(tab.instanceId))}
-              aria-keyshortcuts="Delete"
-              onkeydown={(event) => {
-                if (moveTabFocus(event, 'vertical')) return;
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  const showing = !selected;
+        {#snippet child({ props: menuProps })}
+          <Tooltip text={title(tab.widgetId)} side={side === 'left' ? 'right' : 'left'}>
+            {#snippet children({ props: tipProps })}
+              {@const props = triggerProps(menuProps, tipProps)}
+              <div
+                {...props}
+                class="tool"
+                class:selected
+                role="tab"
+                tabindex={tab.instanceId === stack.active ? 0 : -1}
+                aria-label={title(tab.widgetId)}
+                aria-selected={selected}
+                data-nf-drop="tab"
+                data-axis="y"
+                data-slot={slot}
+                data-index={index}
+                data-contains={contains}
+                data-instance={tab.instanceId}
+                onpointerdown={(event) => {
+                  (props.onpointerdown as Handler)?.(event);
+                  drag.begin(event, tab.instanceId, title(tab.widgetId), onDrop(tab.instanceId));
+                }}
+                onclick={(event) => {
+                  (props.onclick as Handler)?.(event);
                   layout.toggleTool(tab.instanceId);
-                  if (showing) focusPanel(tab.instanceId);
-                } else if (event.key === 'Delete') {
-                  run(layout.close(tab.instanceId));
-                  focusAfterPanel(tab.instanceId);
-                }
-              }}
-            >
-              <Icon name={icon(tab.widgetId)} size={18} />
-            </div>
-          {/snippet}
-        </Tooltip>
+                }}
+                onauxclick={(event) => event.button === 1 && run(layout.close(tab.instanceId))}
+                aria-keyshortcuts="Delete"
+                onkeydown={(event) => {
+                  if (moveTabFocus(event, 'vertical')) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    const showing = !selected;
+                    layout.toggleTool(tab.instanceId);
+                    if (showing) focusPanel(tab.instanceId);
+                  } else if (event.key === 'Delete') {
+                    run(layout.close(tab.instanceId));
+                    focusAfterPanel(tab.instanceId);
+                  }
+                }}
+              >
+                <Icon name={icon(tab.widgetId)} size={18} />
+              </div>
+            {/snippet}
+          </Tooltip>
+        {/snippet}
       </ContextMenu>
     {/each}
   </div>

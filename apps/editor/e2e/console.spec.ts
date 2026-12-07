@@ -155,20 +155,30 @@ test('problems: a file that is not open, grouped by file, opens at its position'
     'true',
   );
 
-  const file = page
-    .getByRole('list', { name: 'Problems' })
-    .getByRole('listitem', { name: 'scratch/broken.ts' });
-  const problem = file.getByRole('button', { name: /is not assignable to type 'number'/ });
+  /** A tree: files at level 1 fold, their problems are the level 2 items. */
+  const tree = page.getByRole('tree', { name: 'Problems' });
+  const file = tree.getByRole('treeitem', { name: /scratch\/broken\.ts/, level: 1 });
+  const problem = tree.getByRole('treeitem', {
+    name: /is not assignable to type 'number'/,
+    level: 2,
+  });
   await expect(problem).toContainText('typescript 2322');
   await expect(problem).toContainText('2:14');
-  await expect(file.getByRole('button', { name: /scratch\/broken\.ts/ })).toContainText('1 error');
+  await expect(file).toContainText('1 error');
+  await expect(file).toHaveAttribute('aria-expanded', 'true');
 
-  await file.getByRole('button', { name: /scratch\/broken\.ts/ }).click();
+  await file.click();
+  await expect(file).toHaveAttribute('aria-expanded', 'false');
   await expect(problem).toHaveCount(0);
-  await file.getByRole('button', { name: /scratch\/broken\.ts/ }).click();
+  await file.click();
+  await file.press('Space');
+  await expect(file).toHaveAttribute('aria-expanded', 'false');
+  await file.press('Space');
+  await expect(file).toHaveAttribute('aria-expanded', 'true');
 
   await page.getByLabel('Search problems').fill("assignable to type 'number'");
-  await expect(page.getByRole('list', { name: 'Problems' }).getByRole('listitem')).toHaveCount(1);
+  await expect(tree.getByRole('treeitem', { level: 1 })).toHaveCount(1);
+  await expect(tree.getByRole('treeitem', { level: 2 })).toHaveCount(1);
   await page
     .getByRole('group', { name: 'Severities' })
     .getByRole('button', { name: 'Errors' })
@@ -181,13 +191,12 @@ test('problems: a file that is not open, grouped by file, opens at its position'
   await page.getByLabel('Search problems').fill('');
 
   /** One Tab stop: arrows go through files and problems, Enter opens one. */
-  const header = file.getByRole('button', { name: /scratch\/broken\.ts/ });
-  await header.focus();
+  await file.focus();
   await page.keyboard.press('ArrowRight');
   await expect(problem).toBeFocused();
-  await expect(header).toHaveAttribute('tabindex', '-1');
+  await expect(file).toHaveAttribute('tabindex', '-1');
   await page.keyboard.press('ArrowLeft');
-  await expect(header).toBeFocused();
+  await expect(file).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect(problem).toHaveCount(0);
   await page.keyboard.press('ArrowRight');
@@ -217,12 +226,13 @@ test.describe('with the engine', () => {
       await open(page, 'game');
       await showPanel(page, 'Problems');
       writeFileSync(MAIN, `${original}const = ;\n`);
-      const file = page
-        .getByRole('list', { name: 'Problems' })
-        .getByRole('listitem', { name: 'apps/client/src/main.ts' });
-      const build = file.getByRole('button').filter({ hasText: /\bbuild\b/ });
+      const tree = page.getByRole('tree', { name: 'Problems' });
+      const build = tree.getByRole('treeitem', { level: 2 }).filter({ hasText: /\bbuild\b/ });
       await expect(build.first()).toBeVisible({ timeout: 30_000 });
-      await expect(build.first()).toContainText(new RegExp(`${errorLine}:\\d+$`));
+      await expect(
+        tree.getByRole('treeitem', { name: /apps\/client\/src\/main\.ts/, level: 1 }),
+      ).toBeVisible();
+      await expect(build.filter({ hasText: new RegExp(`${errorLine}:\\d+$`) })).not.toHaveCount(0);
       await showPanel(page, 'Console');
       await expect(
         log(page)

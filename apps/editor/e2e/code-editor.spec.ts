@@ -63,6 +63,11 @@ test('asks before closing a tab with unsaved changes from the keyboard', async (
   const tab = page.getByRole('tab', { name: /close\.ts/ });
   await typeAtEnd(page, '\nexport const unsaved = 1;');
   await expect(tab.getByLabel('Unsaved changes')).toBeVisible();
+  /** One Tab stop per tablist: Delete closes the tab, so its Close button is out of the order. */
+  await expect(tab.getByRole('button', { name: 'Close close.ts' })).toHaveAttribute(
+    'tabindex',
+    '-1',
+  );
 
   await page.keyboard.press('Alt+w');
   const dialog = page.getByRole('dialog', { name: 'Save changes to close.ts?' });
