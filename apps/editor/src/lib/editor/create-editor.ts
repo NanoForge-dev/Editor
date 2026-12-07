@@ -116,6 +116,8 @@ export const createEditor = async (
   });
 
   const session = await rpc.api(SessionContract).info(null, { timeoutMs: STARTUP_TIMEOUT_MS });
+  /** A hosted editor answers signed-in users only: signed out, the home page asks to sign in. */
+  const signedOut = session.mode === 'ONLINE' && !session.user;
   onProgress(
     'Loading settings',
     1,
@@ -130,6 +132,7 @@ export const createEditor = async (
       rpc,
       mode: session.mode,
       userId: session.user?.id ?? 'anonymous',
+      signedOut,
     }),
   );
   store.add(settingsSetup.registry.register(...Object.values(RuntimeSettings)));
@@ -164,11 +167,9 @@ export const createEditor = async (
   );
 
   onProgress('Loading plugins', 2, TOTAL, 'Finding built-in, installed and local plugins.');
-  /** A hosted editor lists plugins to signed-in users only: signed out, the home page asks to sign in. */
-  const listings =
-    session.mode === 'ONLINE' && !session.user
-      ? []
-      : await rpc.api(PluginsContract).list(null, { timeoutMs: STARTUP_TIMEOUT_MS });
+  const listings = signedOut
+    ? []
+    : await rpc.api(PluginsContract).list(null, { timeoutMs: STARTUP_TIMEOUT_MS });
   const plugins = store.add(
     new PluginHost({
       services,
@@ -302,21 +303,22 @@ export const createEditor = async (
     }),
   );
 
-  store.add(
-    rpc.subscribe(PluginsContract, 'devChanges', null, ({ name, listing }) => {
-      const descriptor = toDescriptor(listing, logger);
-      if (descriptor?.manifest.entry.worker) {
-        code.reloadWorkerPlugin(
-          name,
-          new URL(descriptor.manifest.entry.worker, descriptor.baseUrl).href,
-        );
-      }
-      if (descriptor)
-        plugins
-          .reload(name, descriptor)
-          .catch((error: unknown) => logger.error(`Reload of ${name} failed`, error));
-    }),
-  );
+  if (!signedOut)
+    store.add(
+      rpc.subscribe(PluginsContract, 'devChanges', null, ({ name, listing }) => {
+        const descriptor = toDescriptor(listing, logger);
+        if (descriptor?.manifest.entry.worker) {
+          code.reloadWorkerPlugin(
+            name,
+            new URL(descriptor.manifest.entry.worker, descriptor.baseUrl).href,
+          );
+        }
+        if (descriptor)
+          plugins
+            .reload(name, descriptor)
+            .catch((error: unknown) => logger.error(`Reload of ${name} failed`, error));
+      }),
+    );
 
   return {
     services,
