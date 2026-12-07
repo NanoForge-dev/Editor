@@ -125,6 +125,232 @@ describe('repository settings that run commands', () => {
   });
 });
 
+describe('an untrusted folder', () => {
+  const untrusted = () =>
+    new GitService(loadEnv({ NODE_ENV: 'test', FS_ROOT: workspace }, workspace), undefined, () =>
+      Promise.resolve(false),
+    );
+  /** A repository whose own config runs a filter, a diff driver and a signing program. */
+  const armed = async (name: string) => {
+    const root = await repository(name);
+    const marks = join(workspace, `${name}-marks`);
+    mkdirSync(marks);
+    const mark = (what: string) => `touch "${join(marks, what)}"`;
+    write(root, '.gitattributes', '*.txt filter=evil diff=evil merge=evil\n');
+    raw(root, 'add', '.gitattributes');
+    raw(root, 'commit', '-q', '-m', 'attributes');
+    raw(root, 'branch', 'other');
+    raw(root, 'remote', 'add', 'origin', 'https://git.test/a.git');
+    write(root, 'a.txt', 'stashed\n');
+    raw(root, 'stash', 'push', '--quiet');
+    raw(root, 'config', 'filter.evil.clean', `${mark('clean')}; cat`);
+    raw(root, 'config', 'filter.evil.smudge', `${mark('smudge')}; cat`);
+    raw(root, 'config', 'filter.evil.process', mark('process'));
+    raw(root, 'config', 'filter.evil.required', 'true');
+    raw(root, 'config', 'diff.evil.textconv', `${mark('textconv')}; cat`);
+    raw(root, 'config', 'diff.external', mark('external'));
+    raw(root, 'config', 'merge.evil.driver', mark('merge'));
+    raw(root, 'config', 'gpg.program', mark('gpg'));
+    raw(root, 'config', 'commit.gpgSign', 'true');
+    raw(root, 'config', 'log.showSignature', 'true');
+    raw(root, 'config', 'core.fsmonitor', mark('fsmonitor'));
+    /** Same size as `one\n`: status hashes it again, through the filter. */
+    write(root, 'a.txt', 'two\n');
+    return { root, marks };
+  };
+  const ran = (marks: string) =>
+    ['clean', 'smudge', 'process', 'textconv', 'external', 'merge', 'gpg', 'fsmonitor'].filter(
+      (what) => existsSync(join(marks, what)),
+    );
+
+  it('reads the repository without running its commands', async () => {
+    const service = untrusted();
+    const { root, marks } = await armed('untrusted-read');
+    const status = await service.projectStatus(root);
+    expect(status.files.map((file) => file.path)).toEqual(['a.txt']);
+    expect(await service.show(root, 'a.txt', 'HEAD')).toBe('one\n');
+    expect(await service.show(root, 'a.txt', 'INDEX')).toBe('one\n');
+    const [last] = await service.log(root);
+    expect(last?.subject).toBe('attributes');
+    await service.commitFiles(root, 'HEAD');
+    await service.headMessage(root);
+    await service.branches(root);
+    await service.stashes(root);
+    await service.outgoing(root);
+    expect(ran(marks)).toEqual([]);
+  });
+
+  it('never fetches a missing object from a promisor remote', async () => {
+    const service = untrusted();
+    const remote = await repository('untrusted-promisor-remote');
+    const root = await repository('untrusted-promisor');
+    const marks = join(workspace, 'untrusted-promisor-marks');
+    mkdirSync(marks);
+    raw(root, 'config', 'core.repositoryformatversion', '1');
+    raw(root, 'config', 'extensions.partialClone', 'origin');
+    raw(root, 'remote', 'add', 'origin', remote);
+    raw(root, 'config', 'remote.origin.promisor', 'true');
+    raw(
+      root,
+      'config',
+      'remote.origin.uploadpack',
+      `touch "${join(marks, 'uploadpack')}"; git-upload-pack`,
+    );
+    raw(root, 'config', 'protocol.file.allow', 'always');
+    const blob = raw(root, 'rev-parse', 'HEAD:a.txt').trim();
+    rmSync(join(root, '.git/objects', blob.slice(0, 2), blob.slice(2)));
+    expect(await service.show(root, 'a.txt', 'HEAD')).toBeNull();
+    await service.projectStatus(root);
+    expect(existsSync(join(marks, 'uploadpack'))).toBe(false);
+  });
+
+  it('refuses to run when the listing of its config is cut short', async () => {
+    const service = untrusted();
+    const root = await repository('untrusted-long-config');
+    const marks = join(workspace, 'untrusted-long-config-marks');
+    mkdirSync(marks);
+    write(root, '.gitattributes', '*.txt filter=evil\n');
+    raw(root, 'add', '.gitattributes');
+    raw(root, 'commit', '-q', '-m', 'attributes');
+    /** Past the 16 MiB a listing keeps, so the filter's keys come after the cut. */
+    writeFileSync(join(root, '.git/padding'), `[pad]\n${'k = v\n'.repeat(3_500_000)}`);
+    raw(root, 'config', 'include.path', 'padding');
+    raw(root, 'config', '--add', 'include.path', 'evil');
+    writeFileSync(
+      join(root, '.git/evil'),
+      `[filter "evil"]\n  process = touch "${join(marks, 'process')}"\n`,
+    );
+    write(root, 'a.txt', 'two\n');
+    await expect(service.projectStatus(root)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(existsSync(join(marks, 'process'))).toBe(false);
+  }, 30_000);
+
+  it("does not run the user's own drivers on the folder's files", async () => {
+    const service = untrusted();
+    const root = await repository('untrusted-global-driver');
+    const marks = join(workspace, 'untrusted-global-driver-marks');
+    const home = join(workspace, 'untrusted-global-driver-home');
+    mkdirSync(marks);
+    mkdirSync(home);
+    write(root, '.gitattributes', '* filter=evil\n');
+    raw(root, 'add', '.gitattributes');
+    raw(root, 'commit', '-q', '-m', 'attributes');
+    writeFileSync(
+      join(home, '.gitconfig'),
+      `[filter "evil"]\n  process = touch "${join(marks, 'process')}"\n  required = true\n`,
+    );
+    write(root, 'a.txt', 'two\n');
+    const previous = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      await service.projectStatus(root);
+    } finally {
+      if (previous === undefined) delete process.env.HOME;
+      else process.env.HOME = previous;
+    }
+    expect(existsSync(join(marks, 'process'))).toBe(false);
+  });
+
+  it('refuses a repository that lives outside the folder', async () => {
+    const service = untrusted();
+    const outside = await repository('untrusted-outside-repo');
+    const root = join(workspace, 'untrusted-gitfile');
+    mkdirSync(root);
+    writeFileSync(join(root, '.git'), `gitdir: ${join(outside, '.git')}\n`);
+    await expect(service.branches(root)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const worktree = await repository('untrusted-core-worktree');
+    raw(worktree, 'config', 'core.worktree', outside);
+    await expect(service.branches(worktree)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const linked = join(workspace, 'untrusted-git-symlink');
+    mkdirSync(linked);
+    symlinkSync(join(outside, '.git'), join(linked, '.git'));
+    await expect(service.branches(linked)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const common = await repository('untrusted-commondir');
+    writeFileSync(join(common, '.git/commondir'), `${join(outside, '.git')}\n`);
+    await expect(service.branches(common)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const borrowing = await repository('untrusted-alternates');
+    writeFileSync(
+      join(borrowing, '.git/objects/info/alternates'),
+      `${join(outside, '.git/objects')}\n`,
+    );
+    await expect(service.branches(borrowing)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await service.log(outside)).length).toBe(1);
+  });
+
+  it('refuses a folder that is a bare repository or a git dir', async () => {
+    const service = untrusted();
+    const outside = await repository('untrusted-bare-source');
+    const bare = join(workspace, 'untrusted-bare');
+    raw(workspace, 'clone', '-q', '--bare', outside, bare);
+    await expect(service.log(bare)).resolves.toEqual([]);
+    await expect(service.branches(bare)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const layout = join(workspace, 'untrusted-bare-commondir');
+    raw(workspace, 'init', '-q', '--bare', layout);
+    writeFileSync(join(layout, 'commondir'), `${join(outside, '.git')}\n`);
+    await expect(service.branches(layout)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(service.branches(join(outside, '.git'))).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+  });
+
+  it('still says a plain folder is not a repository', async () => {
+    const plain = join(workspace, 'untrusted-plain');
+    mkdirSync(plain);
+    await expect(untrusted().branches(plain)).rejects.toThrow(/not a git repository/);
+  });
+
+  it("does not run a submodule's own commands either", async () => {
+    const service = untrusted();
+    const inner = await repository('untrusted-inner');
+    const root = await repository('untrusted-outer');
+    raw(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'inner');
+    raw(root, 'commit', '-q', '-m', 'submodule');
+    const sub = join(root, 'inner');
+    const marks = join(workspace, 'untrusted-submodule-marks');
+    mkdirSync(marks);
+    write(sub, '.gitattributes', '*.txt filter=evil\n');
+    raw(sub, 'add', '.gitattributes');
+    raw(sub, 'commit', '-q', '-m', 'attributes');
+    raw(sub, 'config', 'filter.evil.process', `touch "${join(marks, 'process')}"`);
+    raw(sub, 'config', 'filter.evil.clean', `touch "${join(marks, 'clean')}"; cat`);
+    write(sub, 'a.txt', 'two\n');
+    await service.projectStatus(root);
+    expect(ran(marks)).toEqual([]);
+  });
+
+  it('refuses what writes to the repository or talks to a remote', async () => {
+    const service = untrusted();
+    const { root, marks } = await armed('untrusted-write');
+    const [stash] = await service.stashes(root);
+    const refused = [
+      service.init(root),
+      service.stage(root, ['a.txt']),
+      service.unstage(root, ['a.txt']),
+      service.discard(root, ['a.txt']),
+      service.commit(root, 'evil', { all: true }),
+      service.commit(root, 'evil', { paths: ['a.txt'] }),
+      service.switchBranch(root, 'other'),
+      service.createBranch(root, 'evil'),
+      service.deleteBranch(root, 'other'),
+      service.stash(root),
+      service.applyStash(root, stash!.hash),
+      service.applyStash(root, stash!.hash, true),
+      service.dropStash(root, stash!.hash),
+      service.fetch(root),
+      service.mergePull(root),
+      service.push(root),
+      service.pull(root, 'https://git.test/a.git'),
+    ];
+    const results = await Promise.allSettled(refused);
+    expect(ran(marks)).toEqual([]);
+    expect(
+      results.map((result) => (result.status === 'rejected' ? result.reason.code : 'ran')),
+    ).toEqual(refused.map(() => 'FORBIDDEN'));
+    expect(raw(root, 'stash', 'list')).toContain('stash@{0}');
+    expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('two\n');
+  });
+});
+
 describe('links in a repository', () => {
   it('are checked out as plain files by a hosted editor, in a clone and a pull', async () => {
     const hosted = new GitService(
