@@ -1,10 +1,13 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -245,6 +248,112 @@ describe('registry', () => {
     ]);
     expect(await registry.uninstallPackage({ project, name: '@acme/render' })).toEqual([]);
     expect(existsSync(join(root, 'nf_modules/@acme'))).toBe(false);
+  });
+
+  it('changes the packages and plugins of a trusted project only', async () => {
+    cpSync(join(FIXTURES, 'pong-network'), join(workspace, 'untrusted'), { recursive: true });
+    const id = (await client.api(ProjectsContract).open({ path: 'untrusted' })).id;
+    const registry = client.api(RegistryContract);
+    const refused = { code: 'FORBIDDEN', message: expect.stringMatching(/trust/) as string };
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    await expect(
+      registry.installPackage({ project: id, name: '@acme/shapes' }),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      registry.updatePackage({ project: id, name: '@acme/shapes' }),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      registry.uninstallPackage({ project: id, name: '@acme/shapes' }),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      registry.installPlugin({ name: '@acme/greeter', scope: 'project', project: id }),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      registry.uninstallPlugin({ name: '@acme/greeter', scope: 'project', project: id }),
+    ).rejects.toMatchObject(refused);
+    expect(await registry.packages({ project: id })).toEqual([]);
+    expect(existsSync(join(workspace, 'untrusted/nf_modules'))).toBe(false);
+    expect(existsSync(join(workspace, 'untrusted/.nanoforge/plugins'))).toBe(false);
+  });
+
+  it('never changes packages through a symbolic link in nf_modules', async () => {
+    const registry = client.api(RegistryContract);
+    const root = join(workspace, 'linked-modules');
+    cpSync(join(FIXTURES, 'pong-network'), root, { recursive: true });
+    const victim = join(workspace, 'linked-modules-victim');
+    mkdirSync(join(victim, 'documents'), { recursive: true });
+    writeFileSync(join(victim, 'notes.txt'), 'mine');
+    mkdirSync(join(root, 'nf_modules'), { recursive: true });
+    symlinkSync(victim, join(root, 'nf_modules/@evil'), 'junction');
+    writeFileSync(
+      join(root, 'nanoforge.packages.lock.json'),
+      JSON.stringify({ lockVersion: 1, packages: {} }),
+    );
+    const id = await openTrustedProject(client, 'linked-modules');
+    const refused = { code: 'BAD_REQUEST', message: expect.stringMatching(/symbolic link/) };
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    await expect(
+      registry.installPackage({ project: id, name: '@acme/shapes' }),
+    ).rejects.toMatchObject(refused);
+    expect(readdirSync(victim).sort()).toEqual(['documents', 'notes.txt']);
+  });
+
+  it('never reads or writes the project files of packages through a symbolic link', async () => {
+    const registry = client.api(RegistryContract);
+    const root = join(workspace, 'linked-files');
+    cpSync(join(FIXTURES, 'pong-network'), root, { recursive: true });
+    const id = await openTrustedProject(client, 'linked-files');
+    await registry.installPackage({ project: id, name: '@acme/shapes' });
+    const refused = { code: 'BAD_REQUEST', message: expect.stringMatching(/symbolic link/) };
+    const link = (file: string, target: string) => {
+      rmSync(join(root, file), { force: true });
+      symlinkSync(target, join(root, file));
+    };
+
+    const outside = join(workspace, 'linked-files-tsconfig.json');
+    writeFileSync(outside, '{}\n');
+    link('tsconfig.json', outside);
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    expect(readFileSync(outside, 'utf8')).toBe('{}\n');
+
+    const nowhere = join(workspace, 'linked-files-nowhere.json');
+    link('tsconfig.json', nowhere);
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    expect(existsSync(nowhere)).toBe(false);
+    rmSync(join(root, 'tsconfig.json'));
+
+    const list = join(workspace, 'linked-files-list.json');
+    writeFileSync(list, JSON.stringify({ packages: { '@acme/render': '^1.0.0' } }));
+    link('nanoforge.packages.json', list);
+    await expect(registry.restorePackages({ project: id })).rejects.toMatchObject(refused);
+    await expect(
+      registry.installPackage({ project: id, name: '@acme/shapes' }),
+    ).rejects.toMatchObject(refused);
+    expect(lstatSync(join(root, 'nanoforge.packages.json')).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(root, 'nf_modules/@acme/render'))).toBe(false);
+  });
+
+  it('never installs or removes project plugins through a symbolic link', async () => {
+    const registry = client.api(RegistryContract);
+    for (const linked of ['.nanoforge', '.nanoforge/plugins', '.nanoforge/plugins/@acme']) {
+      const name = `linked-${linked.split('/').length}`;
+      const root = join(workspace, name);
+      cpSync(join(FIXTURES, 'pong-network'), root, { recursive: true });
+      rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
+      const victim = join(workspace, `${name}-victim`);
+      mkdirSync(join(victim, 'greeter'), { recursive: true });
+      writeFileSync(join(victim, 'greeter/nanoforge.manifest.json'), '{}');
+      writeFileSync(join(victim, 'notes.txt'), 'mine');
+      mkdirSync(join(root, linked, '..'), { recursive: true });
+      symlinkSync(victim, join(root, linked), 'junction');
+      const id = await openTrustedProject(client, name);
+      const target = { name: '@acme/greeter', scope: 'project', project: id } as const;
+      const refused = { code: 'BAD_REQUEST', message: expect.stringMatching(/symbolic link/) };
+      await expect(registry.installPlugin(target)).rejects.toMatchObject(refused);
+      await expect(registry.uninstallPlugin(target)).rejects.toMatchObject(refused);
+      expect(readdirSync(victim).sort()).toEqual(['greeter', 'notes.txt']);
+      expect(readdirSync(join(victim, 'greeter'))).toEqual(['nanoforge.manifest.json']);
+    }
   });
 
   it('says the registry is unavailable, and still lists what is installed', async () => {

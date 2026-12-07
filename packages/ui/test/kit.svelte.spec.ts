@@ -1,18 +1,34 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page, userEvent } from 'vitest/browser';
 
 import ColorPicker from '../src/components/color-picker.svelte';
 import Dialog from '../src/components/dialog.svelte';
+import Input from '../src/components/input.svelte';
 import NumberInput from '../src/components/number-input.svelte';
 import Select from '../src/components/select.svelte';
 import Splitter from '../src/components/splitter.svelte';
 import Switch from '../src/components/switch.svelte';
 import Tabs from '../src/components/tabs.svelte';
 import type { TreeNode } from '../src/components/tree-model';
+import ContextMenuHarness from './fixtures/ContextMenuHarness.svelte';
 import DialogHarness from './fixtures/DialogHarness.svelte';
 import MenuHarness from './fixtures/MenuHarness.svelte';
 import TreeHarness from './fixtures/TreeHarness.svelte';
+
+/** The theme tokens aren't loaded here: a rule using an undefined var() would compute to nothing. */
+const TOKENS = {
+  '--nf-color-focus': 'rgb(0, 0, 255)',
+  '--nf-color-danger': 'rgb(255, 0, 0)',
+  '--nf-space-2': '8px',
+};
+beforeAll(() => {
+  for (const [name, value] of Object.entries(TOKENS))
+    document.documentElement.style.setProperty(name, value);
+});
+afterAll(() => {
+  for (const name of Object.keys(TOKENS)) document.documentElement.style.removeProperty(name);
+});
 
 describe('NumberInput', () => {
   it('commits typed values, arrows and scrubbing', async () => {
@@ -58,6 +74,47 @@ describe('NumberInput', () => {
     pointer('pointerup', rect.left + 50);
     expect(onchange).toHaveBeenCalledWith(20, false);
     expect(onchange).toHaveBeenLastCalledWith(20, true);
+  });
+});
+
+describe('invalid fields', () => {
+  /** A sign besides the border colour (WCAG 1.4.1) that forced-colors mode keeps: an inner outline. */
+  const thickBorder = (element: Element) => {
+    const { outlineStyle, outlineWidth } = getComputedStyle(element);
+    return `${outlineStyle} ${outlineWidth}`;
+  };
+
+  it('Input marks an invalid value with more than colour, hovered too', async () => {
+    const screen = await render(Input, { value: 'x', invalid: true, 'aria-label': 'Name' });
+    const input = screen.getByRole('textbox', { name: 'Name' });
+    await expect.element(input).toHaveAttribute('aria-invalid', 'true');
+    expect(thickBorder(input.element())).toBe('solid 1px');
+    await input.hover();
+    expect(getComputedStyle(input.element()).borderColor).toBe(TOKENS['--nf-color-danger']);
+    await screen.rerender({ invalid: false });
+    expect(thickBorder(input.element())).toMatch(/^none/);
+  });
+
+  it('NumberInput marks text that is not a number with more than colour', async () => {
+    const screen = await render(NumberInput, { value: 1, label: 'X' });
+    const input = screen.getByRole('textbox', { name: 'X' });
+    const field = screen.container.querySelector('.number')!;
+    const marker = () => field.querySelector('.mark svg');
+    await input.fill('1');
+    expect(thickBorder(field)).toMatch(/^none/);
+    expect(marker()).toBeNull();
+    const width = () => input.element().getBoundingClientRect().width;
+    const before = width();
+    await input.fill('abc');
+    await expect.element(input).toHaveAttribute('aria-invalid', 'true');
+    expect(thickBorder(field)).toBe('solid 1px');
+    expect(marker()).not.toBeNull();
+    expect(field.querySelector('.mark')!.getAttribute('aria-hidden')).toBe('true');
+    expect(width()).toBe(before);
+    const icon = marker()!.getBoundingClientRect();
+    const box = input.element().getBoundingClientRect();
+    const textStart = box.left + parseFloat(getComputedStyle(input.element()).paddingLeft);
+    expect(textStart).toBeGreaterThanOrEqual(icon.right);
   });
 });
 
@@ -187,6 +244,15 @@ describe('controls', () => {
     expect(onchange).toHaveBeenLastCalledWith('#ff8800', true);
   });
 
+  it('ColorPicker shows keyboard focus on the swatch', async () => {
+    const screen = await render(ColorPicker, { value: '#000000', label: 'Tint' });
+    const swatch = screen.container.querySelector<HTMLElement>('.swatch')!;
+    await userEvent.keyboard('{Tab}');
+    await expect.element(screen.getByLabelText('Tint picker')).toHaveFocus();
+    const { outlineStyle, outlineWidth } = getComputedStyle(swatch);
+    expect(`${outlineStyle} ${outlineWidth}`).toBe('solid 2px');
+  });
+
   it('Select picks an option', async () => {
     const onchange = vi.fn();
     const screen = await render(Select, {
@@ -216,6 +282,76 @@ describe('overlays', () => {
     });
     await screen.getByRole('button', { name: 'File' }).click();
     await page.getByRole('menuitem', { name: /Save/ }).click();
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
+  it('Menu announces the on or off state of toggle items', async () => {
+    const onSelect = vi.fn();
+    const screen = await render(MenuHarness, {
+      items: [
+        { kind: 'item', id: 'hidden', label: 'Hidden files', checked: true, onSelect },
+        { kind: 'item', id: 'wrap', label: 'Word wrap', checked: false, onSelect: vi.fn() },
+        { kind: 'item', id: 'save', label: 'Save', onSelect: vi.fn() },
+      ],
+    });
+    await screen.getByRole('button', { name: 'File' }).click();
+    const hidden = page.getByRole('menuitemcheckbox', { name: 'Hidden files' });
+    await expect.element(hidden).toHaveAttribute('aria-checked', 'true');
+    await expect
+      .element(page.getByRole('menuitemcheckbox', { name: 'Word wrap' }))
+      .toHaveAttribute('aria-checked', 'false');
+    await expect.element(page.getByRole('menuitem', { name: 'Save' })).toBeVisible();
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.element(hidden).toHaveFocus();
+    await userEvent.keyboard(' ');
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
+  it('Menu announces the choice of radio items', async () => {
+    const onSelect = vi.fn();
+    const screen = await render(MenuHarness, {
+      items: [
+        { kind: 'item', id: 'a', label: 'Account', checked: true, radio: true, onSelect: vi.fn() },
+        { kind: 'item', id: 'm', label: 'This machine', checked: false, radio: true, onSelect },
+      ],
+    });
+    await screen.getByRole('button', { name: 'File' }).click();
+    await expect
+      .element(page.getByRole('menuitemradio', { name: 'Account' }))
+      .toHaveAttribute('aria-checked', 'true');
+    const machine = page.getByRole('menuitemradio', { name: 'This machine' });
+    await expect.element(machine).toHaveAttribute('aria-checked', 'false');
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    await expect.element(machine).toHaveFocus();
+    await userEvent.keyboard(' ');
+    expect(onSelect).toHaveBeenCalledOnce();
+    await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('ContextMenu announces toggle and radio items, in submenus too', async () => {
+    const onSelect = vi.fn();
+    const screen = await render(ContextMenuHarness, {
+      items: [
+        { kind: 'item', id: 'wrap', label: 'Word wrap', checked: true, onSelect },
+        {
+          kind: 'submenu',
+          label: 'Sort',
+          items: [
+            { kind: 'item', id: 'name', label: 'By name', checked: true, radio: true, onSelect },
+            { kind: 'item', id: 'size', label: 'By size', checked: false, radio: true, onSelect },
+          ],
+        },
+      ],
+    });
+    await screen.getByText('Right-click here').click({ button: 'right' });
+    await expect
+      .element(page.getByRole('menuitemcheckbox', { name: 'Word wrap' }))
+      .toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('menuitem', { name: 'Sort' }).click();
+    await expect
+      .element(page.getByRole('menuitemradio', { name: 'By size' }))
+      .toHaveAttribute('aria-checked', 'false');
+    await page.getByRole('menuitemradio', { name: 'By name' }).click();
     expect(onSelect).toHaveBeenCalledOnce();
   });
 

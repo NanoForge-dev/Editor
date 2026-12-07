@@ -8,6 +8,8 @@ In a local editor, the **VCS** menu and two panels work with the project's Git r
 
 A project that is not a repository yet: _VCS › Initialize repository_.
 
+In a folder opened in restricted mode, Git only shows the repository: its changes, history, branches and stashes. Initializing, committing, staging, rolling back, branches, stashes and remotes need **Trust this folder** first, since the folder's own Git settings could run commands. Git LFS files may show as modified until then, because no filter runs. A folder whose repository is not inside it (a linked worktree, a submodule's folder, a `.git` file or link, a `core.worktree` setting, a repository that borrows objects from another with `clone --shared` or `--reference`) shows no Git until it is trusted. This check needs Git 2.31 or later: an older Git shows no Git in any folder until it is trusted.
+
 ## Commit
 
 The **Commit** panel on the left lists what changed since the last commit, as files with their folder beside the name:

@@ -24,7 +24,7 @@ const open = async (page: Page) => {
 };
 
 const openKeymap = async (page: Page) => {
-  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Keyboard shortcuts…' }).click();
   await expect(settings(page).getByRole('list', { name: 'Keyboard shortcuts' })).toBeVisible();
   await settings(page).getByRole('button', { name: 'Save changes to' }).click();

@@ -84,6 +84,7 @@
       id: scope,
       label: SCOPE_LABELS[scope],
       checked: scope === target,
+      radio: true,
       onSelect: () => draft.setScope(definition, scope),
     }));
 

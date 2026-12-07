@@ -87,10 +87,10 @@ test('every panel of a dock has its icon in the stripe, even in a narrow window'
 
 test('the screens do not cover the menus in a narrow window', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 600 });
-  const help = await page.getByRole('button', { name: 'Help', exact: true }).boundingBox();
+  const help = await page.getByRole('menuitem', { name: 'Help', exact: true }).boundingBox();
   const screens = await page.getByRole('tablist', { name: 'Main screens' }).boundingBox();
   expect(help!.x + help!.width).toBeLessThanOrEqual(screens!.x);
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Documentation' })).toBeVisible();
   await page.keyboard.press('Escape');
 });

@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { toDisposable } from '@nanoforge-dev/editor-kernel';
 
-import { RpcClient, RpcError, RpcRouter, defineContract } from '../src';
+import { RpcClient, RpcError, RpcRouter, defineContract, encode } from '../src';
 import { connect, flush } from './fixtures/harness';
 
 const Files = defineContract('fs', {
@@ -203,6 +203,81 @@ describe('RPC streams', () => {
     await vi.advanceTimersByTimeAsync(2100);
     expect(sockets[0]!.readyState).toBe(3);
     vi.useRealTimers();
+  });
+});
+
+describe('RPC stream events on the wire', () => {
+  const Frames = defineContract('frames', {
+    methods: {},
+    streams: { tick: { params: z.null(), event: z.unknown() } },
+  });
+
+  it('sends the encoded event as is and revives tags only where they are', async () => {
+    let emit: (event: unknown) => void = () => undefined;
+    const router = new RpcRouter<{ user: string }>();
+    router.implement(Frames, {
+      methods: {},
+      streams: { tick: (_params, _context, sink) => void (emit = (event) => sink.emit(event)) },
+    });
+    const { client, sockets } = connect(router);
+    const received: unknown[] = [];
+    client.subscribe(Frames, 'tick', null, (event) => received.push(event));
+    await flush();
+    const socket = sockets[0]!;
+    const wire: string[] = [];
+    const onmessage = socket.onmessage!;
+    socket.onmessage = (event) => (wire.push(String(event.data)), onmessage(event));
+
+    const events = [
+      { bytes: new Uint8Array([0, 1, 255]), when: new Date('2026-11-23T10:00:00Z') },
+      { $bin: 'x', other: 1 },
+      { text: 'not a tag: "$bin":"AA==" "$date":"x"' },
+      { entities: [{ id: 1, position: { x: 1.5, y: -2 } }], name: '\u2028 "quoted"' },
+    ];
+    for (const event of events) emit(event);
+    await flush();
+
+    const id = (JSON.parse(wire[0]!) as { id: number }).id;
+    expect(wire).toEqual(
+      events.map((event) => JSON.stringify({ t: 'event', id, data: JSON.parse(encode(event)) })),
+    );
+    expect(received).toEqual(events);
+    expect((received[0] as { bytes: unknown }).bytes).toBeInstanceOf(Uint8Array);
+    expect((received[0] as { when: unknown }).when).toBeInstanceOf(Date);
+  });
+
+  it('ignores a subscription whose id is not an integer', async () => {
+    const handler = vi.fn();
+    const router = new RpcRouter<{ user: string }>();
+    router.implement(Frames, { methods: {}, streams: { tick: handler } });
+    const sent: string[] = [];
+    const session = router.createSession({ user: 'alice' }, (message) => sent.push(message) > 0);
+    for (const id of ['1,"t":"end"', { n: 1 }, null, 1.5, Number.NaN, undefined]) {
+      await session.receive(
+        JSON.stringify({ t: 'sub', id, ns: 'frames', topic: 'tick', params: null }),
+      );
+      await session.receive(JSON.stringify({ t: 'unsub', id }));
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(session.subscriptionCount).toBe(0);
+    expect(sent).toEqual([]);
+    await session.receive(
+      JSON.stringify({ t: 'sub', id: 7, ns: 'frames', topic: 'tick', params: null }),
+    );
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it('refuses an event JSON cannot hold, as before', async () => {
+    let emit: (event: unknown) => void = () => undefined;
+    const router = new RpcRouter<{ user: string }>();
+    router.implement(Frames, {
+      methods: {},
+      streams: { tick: (_params, _context, sink) => void (emit = (event) => sink.emit(event)) },
+    });
+    const { client } = connect(router);
+    client.subscribe(Frames, 'tick', null, () => undefined);
+    await flush();
+    expect(() => emit(undefined)).toThrow();
   });
 });
 

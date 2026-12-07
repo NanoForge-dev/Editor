@@ -167,6 +167,37 @@ describe('discoverProject diagnostics', () => {
     expect(model.apps).toMatchObject([{ type: 'server', language: 'ts' }]);
   });
 
+  it('refuses config paths that leave the project, and keeps the ones inside it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'nf-escape-'));
+    temporary.push(root);
+    writeFileSync(join(root, 'package.json'), '{"name":"escape"}');
+    const discover = (config: string) => {
+      writeFileSync(join(root, 'nanoforge.config.ts'), `export default ${config};`);
+      return discoverProject({ id: 'escape', root, location: root, loader: staticConfigLoader });
+    };
+    for (const config of [
+      "{ type: 'client', out: { dir: '../../../../../../../../..' } }",
+      "{ type: 'client', out: { dir: 'dist/../..' } }",
+      "{ type: 'client', out: { dir: '/etc' } }",
+      "{ type: 'client', out: { dir: '..\\\\..' } }",
+      "{ type: 'client', dir: { assets: 'C:/Windows' } }",
+      "{ type: 'lib', dir: { components: '../other' } }",
+    ]) {
+      const model = await discover(config);
+      expect(model.apps, config).toEqual([]);
+      expect(model.diagnostics, config).toMatchObject([
+        {
+          path: 'nanoforge.config.ts',
+          severity: 'error',
+          message: expect.stringContaining('leaves'),
+        },
+      ]);
+    }
+    const model = await discover("{ type: 'client', out: { dir: './build/../out' } }");
+    expect(model.diagnostics).toEqual([]);
+    expect(model.apps).toMatchObject([{ outDir: 'out' }]);
+  });
+
   it('supports single app projects', async () => {
     const root = mkdtempSync(join(tmpdir(), 'nf-single-'));
     temporary.push(root);

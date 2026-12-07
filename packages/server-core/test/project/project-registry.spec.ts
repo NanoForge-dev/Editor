@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,7 +18,7 @@ import type { User } from '@nanoforge-dev/editor-protocol';
 import type { ApiClient, GatewayProject } from '../../src/api/api-client';
 import { loadEnv } from '../../src/env/load-env';
 import type { GitService } from '../../src/git/git-service';
-import { ProjectRegistry } from '../../src/project/project-registry';
+import { ProjectRegistry, gatewayProjectRoot } from '../../src/project/project-registry';
 import type { Session } from '../../src/session/session-store';
 
 const user: User = { id: 'user-1', name: 'Ada' };
@@ -213,5 +222,90 @@ describe('ProjectRegistry', () => {
     expect(
       entries.some((entry) => entry.message === 'Ignoring unreadable recent-projects.json'),
     ).toBe(true);
+  });
+});
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const clone = () => {
+  const root = mkdtempSync(join(tmpdir(), 'nf-gateway-'));
+  roots.push(root);
+  mkdirSync(join(root, '.git/hooks'), { recursive: true });
+  mkdirSync(join(root, 'game'));
+  symlinkSync('.git', join(root, 'sub'));
+  return root;
+};
+
+describe('gatewayProjectRoot', () => {
+  it('takes the clone, or the folder its dir names inside it', async () => {
+    const root = clone();
+    expect(await gatewayProjectRoot(root, null)).toBe(root);
+    expect(await gatewayProjectRoot(root, 'game')).toBe(join(root, 'game'));
+  });
+
+  it('never roots a project in the clone .git folder, nor outside the clone', async () => {
+    const root = clone();
+    for (const dir of ['.git', '.git/hooks', '.GIT', 'game/../.git', 'sub', '..', '/etc'])
+      await expect(gatewayProjectRoot(root, dir), dir).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      });
+  });
+});
+
+describe('ProjectRegistry.locate', () => {
+  let root: string;
+  let hosted: ProjectRegistry;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(import.meta.dirname, '../.tmp-registry-'));
+    cpSync(join(import.meta.dirname, '../fixtures/pong-network'), join(root, 'pong'), {
+      recursive: true,
+    });
+    const env = loadEnv(
+      {
+        NODE_ENV: 'test',
+        PUBLIC_MODE: 'ONLINE',
+        API_KEY: 'key',
+        SESSION_SECRET: 'x'.repeat(32),
+        FS_ROOT: root,
+        DATA_DIR: join(mkdtempSync(join(tmpdir(), 'nf-data-')), 'editor'),
+      },
+      root,
+    );
+    /** Hosted `locate` reaches neither git nor the API. */
+    const unused = new Proxy(
+      {},
+      {
+        get: (_target, key) => () => {
+          throw new Error(`unexpected call to ${String(key)}`);
+        },
+      },
+    );
+    hosted = new ProjectRegistry(
+      env,
+      unused as GitService,
+      unused as ApiClient,
+      new LoggerService().getLogger('projects'),
+    );
+  });
+
+  afterEach(() => {
+    hosted.dispose();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('refuses on a hosted editor before looking at the folder', async () => {
+    const refusal = (path: string) =>
+      hosted.locate(path).then(
+        () => 'located',
+        (error: { code: string; message: string }) => `${error.code}: ${error.message}`,
+      );
+    /** One answer for an existing, a missing and an outside folder: nothing about them leaks. */
+    const answers = await Promise.all(['pong', 'missing-folder', '../outside'].map(refusal));
+    expect(answers).toEqual(Array(3).fill(answers[0]));
+    expect(answers[0]).toMatch(/^FORBIDDEN: /);
   });
 });

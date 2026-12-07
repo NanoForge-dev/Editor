@@ -266,6 +266,48 @@ test('drags an entity in the 2D scene: its position is written to main.ts', asyn
   await page.getByRole('tab', { name: 'Project' }).click();
 });
 
+test('zooms and pans the 2D scene from the keyboard', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Scene', exact: true }).click();
+  const scene = page.getByRole('application', { name: '2D scene' });
+  await expect(scene).toBeVisible();
+  const zoom = page.getByRole('status').filter({ hasText: /^Zoom \d+%$/ });
+  const fit = page.getByRole('button', { name: 'Fit', exact: true });
+  const viewBox = async () => (await scene.getAttribute('viewBox'))!.split(' ').map(Number);
+  const fitted = await viewBox();
+
+  /** Keys typed in a text field elsewhere leave the view alone. */
+  await page.keyboard.press('ControlOrMeta+Shift+P');
+  const palette = page.getByRole('combobox', { name: 'Command palette' });
+  await expect(palette).toBeFocused();
+  await palette.pressSequentially('=-0');
+  await page.keyboard.press('Escape');
+  expect(await viewBox()).toEqual(fitted);
+
+  await scene.focus();
+  await page.keyboard.press('=');
+  await expect(zoom).toHaveText('Zoom 115%');
+  await page.keyboard.press('-');
+  await expect(zoom).toHaveText('Zoom 100%');
+  await page.keyboard.press('=');
+  await expect(zoom).toHaveText('Zoom 115%');
+  const zoomed = await viewBox();
+  await page.keyboard.press('ControlOrMeta+ArrowRight');
+  await page.keyboard.press('ControlOrMeta+ArrowDown');
+  await expect.poll(async () => (await viewBox())[0]).toBeGreaterThan(zoomed[0]!);
+  await expect.poll(async () => (await viewBox())[1]).toBeGreaterThan(zoomed[1]!);
+  await expect(fit).toBeEnabled();
+  await page.keyboard.press('0');
+  await expect(fit).toBeDisabled();
+  expect(await viewBox()).toEqual(fitted);
+
+  /** On AZERTY, the top-row 0 comes with Shift. */
+  await page.keyboard.press('=');
+  await expect(fit).toBeEnabled();
+  await scene.dispatchEvent('keydown', { key: '0', code: 'Digit0', shiftKey: true, bubbles: true });
+  await expect(fit).toBeDisabled();
+  await page.getByRole('tab', { name: 'Project' }).click();
+});
+
 test('opens a component in code at its declaration, shown in the Component panel', async ({
   page,
 }) => {
@@ -359,12 +401,16 @@ test('a layout warning of a component shows in Problems, at its declaration', as
       position.replace('constructor(x: number', 'constructor(/** @preset vector.x */ x: number'),
     ),
   );
+  const problems = page.getByRole('tree', { name: 'Problems' });
+  const warning = problems.getByRole('treeitem', {
+    name: /Position: The preset "vector" needs/,
+    level: 2,
+  });
   try {
     await showPanel(page, 'Problems');
-    const file = page
-      .getByRole('list', { name: 'Problems' })
-      .getByRole('listitem', { name: 'apps/client/src/components/components.ts' });
-    const warning = file.getByRole('button', { name: /Position: The preset "vector" needs/ });
+    await expect(problems.getByRole('treeitem', { name: /components\.ts/, level: 1 })).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(warning).toBeVisible({ timeout: 15_000 });
     await warning.click();
     await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(
@@ -373,9 +419,7 @@ test('a layout warning of a component shows in Problems, at its declaration', as
   } finally {
     writeFileSync(COMPONENTS, before);
   }
-  await expect(
-    page.getByRole('button', { name: /Position: The preset "vector" needs/ }),
-  ).toHaveCount(0, { timeout: 15_000 });
+  await expect(warning).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('runs an action another plugin adds to entities', async ({ page }) => {

@@ -37,6 +37,11 @@ test('follows the focused history, jumps to steps, searches and clears', async (
   await expect.poll(() => existsSync(join(PONG, 'history/format copy copy.ts'))).toBe(false);
   expect(existsSync(join(PONG, 'history/format copy.ts'))).toBe(true);
   await expect(steps.first()).toHaveAttribute('aria-current', 'step');
+  /** The faint time color is below 4.5:1 on the selection: the current time takes the row's. */
+  const color = (element: Element) => getComputedStyle(element).color;
+  expect(await steps.first().locator('time').evaluate(color)).toBe(
+    await steps.first().evaluate(color),
+  );
   await steps.last().click();
   await expect.poll(() => existsSync(join(PONG, 'history/format copy copy copy.ts'))).toBe(true);
 
@@ -53,7 +58,7 @@ test('follows the focused history, jumps to steps, searches and clears', async (
 
 test('expands grouped steps', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Help' }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Say hello twice' }).click();
   await panel(page).getByRole('switch', { name: 'All' }).click();
   const hello = section(page, 'Hello');

@@ -33,6 +33,11 @@ export interface WatcherOptions {
   /** Paths hidden from the editor (`.nfignore`), checked for each change. */
   isIgnored?: (path: string, directory: boolean) => boolean;
   batchMs?: number;
+  /**
+   * A folder that can't be watched (unreadable, or past the inotify limit: `ENOSPC`, `EMFILE`).
+   * The rest of the project is still watched.
+   */
+  onError?: (error: unknown) => void;
 }
 
 /**
@@ -103,6 +108,7 @@ export class ProjectWatcher {
       ignored: this._ignored,
       awaitWriteFinish: false,
       atomic: true,
+      ignorePermissionErrors: true,
     });
     this._watcher = watcher;
     this._ready = new Promise((resolve) => watcher.once('ready', () => resolve()));
@@ -113,7 +119,9 @@ export class ProjectWatcher {
       .on('addDir', push('created', 'directory'))
       .on('change', push('changed', 'file'))
       .on('unlink', push('deleted', 'file'))
-      .on('unlinkDir', push('deleted', 'directory'));
+      .on('unlinkDir', push('deleted', 'directory'))
+      /** Without a listener, an `error` event throws and ends the server. */
+      .on('error', (error) => this._options.onError?.(error));
   }
 
   private async _stop(): Promise<void> {

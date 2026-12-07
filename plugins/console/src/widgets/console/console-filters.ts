@@ -29,12 +29,18 @@ export const sourcesMenu = (
   toggle: (source: string) => void,
   showAll: () => void,
 ): MenuEntry[] => {
-  const known = [...new Set([...lines.map((line) => line.source), ...hidden])].sort();
+  /**
+   * One pass: a source belongs to the group of its first line; a hidden source with no line is
+   * left out.
+   */
+  const groupOfSource = new Map<string, GroupId>();
+  for (const line of lines)
+    if (!groupOfSource.has(line.source)) groupOfSource.set(line.source, line.group);
+  const known = [...groupOfSource.keys()].sort();
+  const hiddenSet = new Set(hidden);
   const entries: MenuEntry[] = [];
   for (const group of GROUPS) {
-    const sources = known.filter(
-      (source) => lines.find((line) => line.source === source)?.group === group.id,
-    );
+    const sources = known.filter((source) => groupOfSource.get(source) === group.id);
     if (!sources.length) continue;
     entries.push({
       kind: 'submenu',
@@ -43,7 +49,7 @@ export const sourcesMenu = (
         kind: 'item',
         id: source,
         label: sourceLabel(source),
-        checked: !hidden.includes(source),
+        checked: !hiddenSet.has(source),
         onSelect: () => toggle(source),
       })),
     });

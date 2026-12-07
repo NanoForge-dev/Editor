@@ -92,7 +92,7 @@ test('installs a suggested plugin for the project from the notification', async 
 
 test("runs a project plugin's server entry while the project is open", async ({ page }) => {
   const closeProject = async () => {
-    await page.getByRole('button', { name: 'File', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Close project' }).click();
     await page.waitForURL((url) => !url.pathname.startsWith('/project/'));
   };

@@ -79,8 +79,16 @@
       }
       case 'UNAUTHORIZED':
         return {
-          title: 'Your session expired',
-          hint: 'Sign in again on NanoForge, then come back to this page.',
+          /** "Expired" only for a user who was signed in: a visitor never was (as on /load). */
+          ...(editor.session.user
+            ? {
+                title: 'Your session expired',
+                hint: 'Sign in again on NanoForge, then come back to this page.',
+              }
+            : {
+                title: 'Sign in to open this project',
+                hint: 'Sign in on NanoForge, then come back to this page.',
+              }),
           detail,
           actions: [
             ...(editor.session.loginUrl

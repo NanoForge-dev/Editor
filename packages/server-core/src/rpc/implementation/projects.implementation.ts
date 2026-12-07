@@ -117,6 +117,10 @@ export const implementProjectsRpc = (
         const project = await projects.open(session, ref);
         return { id: project.id, name: project.name, trusted: project.trusted };
       },
+      locate: async ({ path }) => {
+        await projects.locate(path);
+        return null;
+      },
       isTrusted: ({ id }, { session }) => projects.get(session, id).trusted,
       trust: async ({ id }, { session }) => {
         await projects.trustProject(projects.get(session, id));
