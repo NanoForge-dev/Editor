@@ -29,6 +29,7 @@ import { followLayoutDiagnostics } from './layout/layout-diagnostics';
 import { LiveService, LiveServiceToken } from './live/live-service';
 import { MOVE_IN_GAME_KEY, moveInGame } from './live/move-in-game';
 import type { EntryModel, EntryOp } from './model/ecs-model.type';
+import { changeSceneView } from './scene/scene-cameras';
 import { ecsApps } from './service/ecs-data';
 import { EcsService, EcsServiceToken } from './service/ecs-service';
 import { setPanelServices } from './session/panel-services';
@@ -38,6 +39,7 @@ import Hierarchy from './widgets/hierarchy/Hierarchy.svelte';
 import Inspector from './widgets/inspector/Inspector.svelte';
 import GameMoveOverlay from './widgets/scene/GameMoveOverlay.svelte';
 import SceneView from './widgets/scene/SceneView.svelte';
+import { FIT, panBy, zoomCentered } from './widgets/scene/scene-camera';
 import Systems from './widgets/systems/Systems.svelte';
 
 type WidgetComponent = Component<{ instance: WidgetInstance }>;
@@ -166,5 +168,17 @@ export default definePlugin({
       },
       { title: 'Remove selected entity', category: 'ECS' },
     );
+
+    const sceneViews = {
+      'ecs.sceneZoomIn': ['Zoom in the scene', (view) => zoomCentered(view, 1)],
+      'ecs.sceneZoomOut': ['Zoom out the scene', (view) => zoomCentered(view, -1)],
+      'ecs.sceneFit': ['Fit the scene in view', () => ({ ...FIT })],
+      'ecs.scenePanLeft': ['Pan the scene left', (view) => panBy(view, -1, 0)],
+      'ecs.scenePanRight': ['Pan the scene right', (view) => panBy(view, 1, 0)],
+      'ecs.scenePanUp': ['Pan the scene up', (view) => panBy(view, 0, -1)],
+      'ecs.scenePanDown': ['Pan the scene down', (view) => panBy(view, 0, 1)],
+    } satisfies Record<string, [string, Parameters<typeof changeSceneView>[0]]>;
+    for (const [id, [title, next]] of Object.entries(sceneViews))
+      context.registerCommand(id, () => changeSceneView(next), { title, category: 'ECS' });
   },
 });

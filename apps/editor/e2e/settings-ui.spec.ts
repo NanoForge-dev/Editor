@@ -35,7 +35,7 @@ test('finds a setting, applies or cancels a change', async ({ page }) => {
   await expect(dialog(page).locator('[data-key]')).toHaveCount(1);
   const toggle = setting(page, MAXIMIZE).getByRole('switch', { name: 'Maximize on play' });
   await setting(page, MAXIMIZE).getByRole('button', { name: 'Scope of Maximize on play' }).click();
-  await page.getByRole('menuitem', { name: 'This machine' }).click();
+  await page.getByRole('menuitemradio', { name: 'This machine' }).click();
 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -51,7 +51,7 @@ test('finds a setting, applies or cancels a change', async ({ page }) => {
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
 
   await setting(page, MAXIMIZE).getByRole('button', { name: 'Scope of Maximize on play' }).click();
-  await page.getByRole('menuitem', { name: 'This machine' }).click();
+  await page.getByRole('menuitemradio', { name: 'This machine' }).click();
   await toggle.click();
   await dialog(page).getByRole('button', { name: 'Apply' }).click();
   await expect(dialog(page).getByRole('button', { name: 'Apply' })).toBeDisabled();
@@ -70,7 +70,7 @@ test('writes a setting to another scope, inspects and resets it', async ({ page 
   await dialog(page).getByRole('treeitem', { name: 'Game view' }).click();
   const row = setting(page, MAXIMIZE);
   await row.getByRole('button', { name: 'Scope of Maximize on play' }).click();
-  await page.getByRole('menuitem', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Project', exact: true }).click();
   await row.getByRole('switch', { name: 'Maximize on play' }).click();
   await dialog(page).getByRole('button', { name: 'Apply' }).click();
   await expect.poll(() => projectValue(MAXIMIZE)).toBe(true);
@@ -102,7 +102,7 @@ test('disables a plugin', async ({ page }) => {
   await plugins.getByRole('switch', { name: 'Disable Hello' }).click();
   await plugins.getByRole('button', { name: 'Apply and reload' }).click();
   await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Say hello twice' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
@@ -110,7 +110,7 @@ test('disables a plugin', async ({ page }) => {
   await dialog(page).getByRole('treeitem', { name: 'Plugins' }).click();
   await plugins.getByRole('switch', { name: 'Enable Hello' }).click();
   await plugins.getByRole('button', { name: 'Apply and reload' }).click();
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Say hello twice' })).toBeVisible();
   await page.keyboard.press('Escape');
   await openSettings(page);

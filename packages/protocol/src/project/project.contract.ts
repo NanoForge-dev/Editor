@@ -13,6 +13,11 @@ export const ProjectsContract = defineContract('projects', {
       input: ProjectRef,
       output: OpenedProject,
     },
+    /**
+     * Local editors: checks that a folder could be opened, without opening it or running its
+     * code. Throws as `open` does: FORBIDDEN (hosted editor, outside the root folder), NOT_FOUND.
+     */
+    locate: { input: z.object({ path: z.string() }), output: z.null() },
     recent: { input: z.null(), output: z.array(RecentProject) },
     forget: { input: z.object({ id: ProjectId }), output: z.null() },
     /**

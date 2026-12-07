@@ -1,8 +1,23 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { constants, existsSync, realpathSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -15,7 +30,7 @@ import { RpcError } from '@nanoforge-dev/editor-rpc';
 import { sha1 } from '../util/hash';
 import { KeyedMutex } from '../util/keyed-mutex';
 import { FileHashes, type FileVersion } from './file-hashes';
-import { PathJail } from './path-jail';
+import { type PathGuard, PathJail, gitReason, isGitPath } from './path-jail';
 
 export const EDITOR_DIR = '.nanoforge/editor';
 export const TRASH_DIR = `${EDITOR_DIR}/trash`;
@@ -54,35 +69,40 @@ const mapError = (error: unknown, path: string): never => {
   }
 };
 
-/**
- * A repository's own folder is never reached through the file API: writing hooks or config there
- * runs code on the next git command, and its config may hold credentials.
- */
-const isGitPath = (path: string) =>
-  path.split(/[\\/]/).some((part) => part.toLowerCase() === '.git');
-
-const gitReason = (path: string) =>
-  isGitPath(path) ? `${path} is inside a .git folder` : undefined;
-
 const assertAccessible = (path: string) => {
   const refused = gitReason(path);
   if (refused) throw new RpcError('FORBIDDEN', refused);
 };
 
+/**
+ * {@link PathGuard} refusing a path inside `nf_modules`, whatever its case (one folder on macOS and
+ * Windows, as `.git` is): installing is the only way to change it.
+ */
+const packagesReason: PathGuard = (path) =>
+  path.split(/[\\/]/, 1)[0]!.toLowerCase() === PACKAGES_DIR
+    ? `${path} is part of an installed package (nf_modules), which cannot be changed. ` +
+      'Copy it into your project to modify it.'
+    : undefined;
+
 const assertWritable = (path: string) => {
   assertAccessible(path);
-  if (path === PACKAGES_DIR || path.startsWith(`${PACKAGES_DIR}/`)) {
-    throw new RpcError(
-      'FORBIDDEN',
-      `${path} is part of an installed package (nf_modules), which cannot be changed. Copy it into your project to modify it.`,
-    );
-  }
+  const refused = packagesReason(path);
+  if (refused) throw new RpcError('FORBIDDEN', refused);
 };
+
+/**
+ * Every change of a project through the file API runs alone, checks then act, so another change
+ * can't move a link into a path between its check and its write. One lock per real root, shared by
+ * every instance on it (a project closed and opened again during a long copy gets a new one). It
+ * does not cover anything outside the file API (a game, git, the user's tools): see `copyTree`.
+ */
+const CHANGES = new KeyedMutex();
 
 /** File operations of one project, jailed to its root. */
 export class ProjectFileSystem {
   readonly jail: PathJail;
-  private readonly _writes = new KeyedMutex();
+  /** Key of the project in {@link CHANGES}: its real root, the same for every instance on it. */
+  private readonly _changesKey: string;
   private readonly _hashes: FileHashes;
   private _ignore: { mtime: number; rules: Ignore } | undefined;
 
@@ -90,9 +110,18 @@ export class ProjectFileSystem {
     readonly root: string,
     /** Hashes shared by the server's projects (kept between runs); its own otherwise. */
     hashes?: FileHashes,
+    /** Told of a subfolder a recursive listing skips because it can't be read. */
+    private readonly _onSkip?: (path: string, error: unknown) => void,
   ) {
     this._hashes = hashes ?? new FileHashes({ maxBytes: MAX_READ_BYTES });
     this.jail = new PathJail(root, gitReason);
+    this._changesKey = (() => {
+      try {
+        return realpathSync(root);
+      } catch {
+        return resolve(root);
+      }
+    })();
   }
 
   /** Whether `.nfignore` hides a path (directories are tested with and without a trailing /). */
@@ -133,7 +162,15 @@ export class ProjectFileSystem {
     }
   }
 
-  async list(path: string, recursive = false): Promise<FileEntry[]> {
+  /**
+   * Entries of a folder, sorted by name. `hash: false` skips the content hashes (sizes only);
+   * `leaveOut` folders (project-relative) are neither listed nor walked.
+   */
+  async list(
+    path: string,
+    recursive = false,
+    options: { hash?: boolean; leaveOut?: readonly string[] } = {},
+  ): Promise<FileEntry[]> {
     assertAccessible(path);
     const absolute = await this.jail.resolve(path);
     await this.refreshIgnore();
@@ -145,6 +182,12 @@ export class ProjectFileSystem {
       try {
         names = await readdir(dir, { withFileTypes: true });
       } catch (error) {
+        /** One unreadable subfolder (a root-owned `pgdata/`) must not hide the whole project. */
+        const code = errno(error);
+        if (dir !== absolute && (code === 'EACCES' || code === 'EPERM')) {
+          this._onSkip?.(rel, error);
+          return;
+        }
         return mapError(error, rel);
       }
       for (const entry of names.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -154,8 +197,9 @@ export class ProjectFileSystem {
         if (!info) continue;
         const kind = info.isDirectory() ? 'directory' : 'file';
         if (this.isIgnored(childRel, kind === 'directory')) continue;
+        if (options.leaveOut?.some((folder) => isUnder(childRel, folder))) continue;
         /** Pipes would block the read; the trash is never read, so its files cost nothing. */
-        if (info.isFile() && !inTrash(childRel))
+        if (options.hash !== false && info.isFile() && !inTrash(childRel))
           files.push({ index: entries.length, absolute: join(dir, entry.name), info });
         entries.push({ path: childRel, kind, size: info.size, mtime: info.mtimeMs });
         if (recursive && kind === 'directory' && !SKIPPED_IN_RECURSIVE_LIST.has(entry.name)) {
@@ -232,15 +276,19 @@ export class ProjectFileSystem {
    * Atomic write (temp file + rename). With `expectedHash`, fails with CONFLICT when the file
    * changed since it was read (`null` means "must not exist").
    */
-  async write(
+  write(
     path: string,
     content: Uint8Array | string,
     options: { expectedHash?: string | null; createParents?: boolean } = {},
   ): Promise<FileEntry & { hash: string }> {
-    if (path === '') throw new RpcError('BAD_REQUEST', 'Cannot write the project root');
-    assertWritable(path);
-    const absolute = await this.jail.resolve(path);
-    return this._writes.run(absolute, async () => {
+    return this._serial(async () => {
+      if (path === '') throw new RpcError('BAD_REQUEST', 'Cannot write the project root');
+      assertWritable(path);
+      /**
+       * A link is saved through to its target: the very path the jail checked, never looked up
+       * again (a dangling link is replaced, even if its target appears meanwhile).
+       */
+      const { target: absolute, real: target } = await this.jail.locate(path, packagesReason);
       if (options.expectedHash !== undefined) {
         const current = await readFile(absolute).then(
           (buffer) => sha1(buffer),
@@ -252,12 +300,15 @@ export class ProjectFileSystem {
       }
       if (options.createParents !== false) await mkdir(dirname(absolute), { recursive: true });
       const temp = join(
-        dirname(absolute),
-        `.${basename(absolute)}.nf-${randomBytes(4).toString('hex')}`,
+        dirname(target),
+        `.${basename(target)}.nf-${randomBytes(4).toString('hex')}`,
       );
+      /** The new file keeps the old one's permissions (a script stays executable), never setuid. */
+      const mode = (await stat(target).catch(() => undefined))?.mode;
       try {
         await writeFile(temp, content);
-        await rename(temp, absolute);
+        if (mode !== undefined) await chmod(temp, mode & 0o777);
+        await rename(temp, target);
       } catch (error) {
         await rm(temp, { force: true });
         return mapError(error, path);
@@ -269,92 +320,147 @@ export class ProjectFileSystem {
     });
   }
 
-  async mkdir(path: string): Promise<FileEntry> {
-    assertWritable(path);
-    const absolute = await this.jail.resolve(path);
-    await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
-    return (await this.stat(path))!;
+  mkdir(path: string): Promise<FileEntry> {
+    return this._serial(async () => {
+      assertWritable(path);
+      const absolute = await this.jail.resolve(path, packagesReason);
+      await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
+      return (await this.stat(path))!;
+    });
   }
 
-  async rename(from: string, to: string, overwrite = false): Promise<FileEntry> {
-    assertWritable(from);
-    assertWritable(to);
-    const source = await this.jail.resolve(from);
-    const target = await this.jail.resolve(to);
-    if (!existsSync(source)) throw notFound(from);
-    if (!overwrite && existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
-    await mkdir(dirname(target), { recursive: true });
-    await rename(source, target).catch((error: unknown) => mapError(error, from));
-    return (await this.stat(to))!;
+  rename(from: string, to: string, overwrite = false): Promise<FileEntry> {
+    return this._serial(async () => {
+      assertWritable(from);
+      assertWritable(to);
+      const source = await this.jail.resolve(from, packagesReason);
+      const target = await this.jail.resolve(to, packagesReason);
+      if (!existsSync(source)) throw notFound(from);
+      if (!overwrite && existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
+      await mkdir(dirname(target), { recursive: true });
+      await rename(source, target).catch((error: unknown) => mapError(error, from));
+      return (await this.stat(to))!;
+    });
   }
 
-  async copy(from: string, to: string, overwrite = false): Promise<FileEntry> {
-    assertAccessible(from);
-    assertWritable(to);
-    const source = await this.jail.resolve(from);
-    const target = await this.jail.resolve(to);
-    if (!existsSync(source)) throw notFound(from);
-    await cp(source, target, { recursive: true, force: overwrite, errorOnExist: !overwrite }).catch(
-      (error: unknown) => mapError(error, from),
-    );
-    return (await this.stat(to))!;
+  copy(from: string, to: string, overwrite = false): Promise<FileEntry> {
+    return this._serial(async () => {
+      assertAccessible(from);
+      assertWritable(to);
+      const named = await this.jail.locate(from);
+      const { target: destination, real: target } = await this.jail.locate(to, packagesReason);
+      if (!existsSync(named.real)) throw notFound(from);
+      if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink())
+        throw new RpcError('FORBIDDEN', `${to} is a link: copy somewhere else`);
+      /** A link the copy names is copied as a link (see `copyLink`), not what it leads to. */
+      const isLink = (await lstat(named.target)).isSymbolicLink();
+      const source = isLink ? named.target : named.real;
+      if (!isLink && (target === source || target.startsWith(`${source}${sep}`)))
+        throw new RpcError('BAD_REQUEST', `Cannot copy ${from} into itself`);
+      /** Folders made to hold `target`, one by one: a failed copy removes those still empty. */
+      const missing: string[] = [];
+      for (let folder = dirname(target); !(await lstat(folder).catch(() => undefined));) {
+        missing.unshift(folder);
+        folder = dirname(folder);
+      }
+      const madeFolders: string[] = [];
+      const created = !(await lstat(target).catch(() => undefined));
+      const walk: CopyWalk = {
+        overwrite,
+        checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
+        links: [],
+        failed: false,
+        limit: limiter(COPY_CONCURRENCY),
+      };
+      try {
+        for (const folder of missing) {
+          const made = await mkdir(folder).then(
+            () => true,
+            (error: unknown) => (errno(error) === 'EEXIST' ? false : Promise.reject(error)),
+          );
+          if (made) madeFolders.push(folder);
+          else if (!(await lstat(folder)).isDirectory())
+            throw new RpcError('FORBIDDEN', `${to}: a folder on its way is not a folder`);
+        }
+        /** The walk's paths are where entries really go (`target`), as the guards read them. */
+        const realRoot = await realpath(this.root);
+        await copyTree(source, target, relative(realRoot, target).split(sep).join('/'), walk);
+        await copyLinks(walk);
+      } catch (error) {
+        /** A copy to a new place is all or nothing. */
+        if (created) await removeMade(target);
+        for (const folder of madeFolders.reverse()) await removeEmptyFolder(folder);
+        return mapError(error, to);
+      }
+      return (await this.stat(to))!;
+    });
   }
 
   /**
    * Moves the entry into the project trash (recoverable), never deletes directly. Returns its
    * place in the trash, for `restore`.
    */
-  async delete(path: string): Promise<{ trashPath: string }> {
-    if (path === '' || inTrash(path)) {
-      throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
-    }
-    assertWritable(path);
-    const source = await this.jail.resolve(path);
-    if (!existsSync(source)) throw notFound(path);
-    const trash = await this.jail.resolve(TRASH_DIR);
-    await mkdir(trash, { recursive: true });
-    await this._ensureEditorGitignore();
-    const target = join(
-      trash,
-      `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(source)}`,
-    );
-    await rename(source, target).catch((error: unknown) => mapError(error, path));
-    return { trashPath: `${TRASH_DIR}/${basename(target)}` };
+  delete(path: string): Promise<{ trashPath: string }> {
+    return this._serial(async () => {
+      if (path === '' || inTrash(path)) {
+        throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
+      }
+      assertWritable(path);
+      const source = await this.jail.resolve(path, packagesReason);
+      if (!existsSync(source)) throw notFound(path);
+      const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
+      await mkdir(trash, { recursive: true });
+      await this._ensureEditorGitignore();
+      const target = join(
+        trash,
+        `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(source)}`,
+      );
+      await rename(source, target).catch((error: unknown) => mapError(error, path));
+      return { trashPath: `${TRASH_DIR}/${basename(target)}` };
+    });
   }
 
   /**
    * Empties the trash of entries deleted more than `TRASH_TTL_MS` ago (their undo can no longer
    * bring them back). Returns how many went.
    */
-  async purgeTrash(now = Date.now()): Promise<number> {
-    const trash = await this.jail.resolve(TRASH_DIR);
-    const names = await readdir(trash).catch(() => [] as string[]);
-    let purged = 0;
-    for (const name of names) {
-      const deletedAt = Number(/^(\d+)-/.exec(name)?.[1]);
-      if (!Number.isFinite(deletedAt) || now - deletedAt <= TRASH_TTL_MS) continue;
-      await rm(join(trash, name), { recursive: true, force: true });
-      purged++;
-    }
-    return purged;
+  purgeTrash(now = Date.now()): Promise<number> {
+    return this._serial(async () => {
+      const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
+      const names = await readdir(trash).catch(() => [] as string[]);
+      let purged = 0;
+      for (const name of names) {
+        const deletedAt = Number(/^(\d+)-/.exec(name)?.[1]);
+        if (!Number.isFinite(deletedAt) || now - deletedAt <= TRASH_TTL_MS) continue;
+        await rm(join(trash, name), { recursive: true, force: true });
+        purged++;
+      }
+      return purged;
+    });
   }
 
   /** Brings a deleted entry back from the trash (undo of `delete`). */
-  async restore(trashPath: string, to: string): Promise<FileEntry> {
-    if (
-      !trashPath.startsWith(`${TRASH_DIR}/`) ||
-      trashPath.slice(TRASH_DIR.length + 1).includes('/')
-    ) {
-      throw new RpcError('BAD_REQUEST', `Not in the trash: ${trashPath}`);
-    }
-    assertWritable(to);
-    const source = await this.jail.resolve(trashPath);
-    const target = await this.jail.resolve(to);
-    if (!existsSync(source)) throw notFound(trashPath);
-    if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
-    await mkdir(dirname(target), { recursive: true });
-    await rename(source, target).catch((error: unknown) => mapError(error, to));
-    return (await this.stat(to))!;
+  restore(trashPath: string, to: string): Promise<FileEntry> {
+    return this._serial(async () => {
+      /** One entry of the trash: a plain name, no separator of any platform, never `.` or `..`. */
+      const name = trashPath.slice(TRASH_DIR.length + 1);
+      if (!trashPath.startsWith(`${TRASH_DIR}/`) || !name || /[\\/]|^\.\.?$/.test(name)) {
+        throw new RpcError('BAD_REQUEST', `Not in the trash: ${trashPath}`);
+      }
+      assertWritable(to);
+      /** The trash may be a link: what leaves it must not come out of nf_modules. */
+      const source = await this.jail.resolve(trashPath, packagesReason);
+      const target = await this.jail.resolve(to, packagesReason);
+      if (!existsSync(source)) throw notFound(trashPath);
+      if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
+      await mkdir(dirname(target), { recursive: true });
+      await rename(source, target).catch((error: unknown) => mapError(error, to));
+      return (await this.stat(to))!;
+    });
+  }
+
+  private _serial<T>(task: () => Promise<T>): Promise<T> {
+    return CHANGES.run(this._changesKey, task);
   }
 
   private async _readOne(file: ReadRequest): Promise<ReadResult> {
@@ -376,12 +482,250 @@ export class ProjectFileSystem {
   }
 
   private async _ensureEditorGitignore(): Promise<void> {
-    const file = await this.jail.resolve(`${EDITOR_DIR}/.gitignore`);
-    if (!existsSync(file)) await writeFile(file, EDITOR_GITIGNORE);
+    const { real } = await this.jail.locate(`${EDITOR_DIR}/.gitignore`, packagesReason);
+    /**
+     * Created only where nothing is (`wx` never follows a link, even a dangling one, whose
+     * target the jail could not check): an existing file or link is left as it is.
+     */
+    await writeFile(real, EDITOR_GITIGNORE, { flag: 'wx' }).catch((error: unknown) => {
+      if (errno(error) !== 'EEXIST') throw error;
+    });
   }
 }
 
 /** Heavy folders a recursive listing does not descend into. */
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
-const inTrash = (path: string) => path === TRASH_DIR || path.startsWith(`${TRASH_DIR}/`);
+/** Each entry a copy makes, by its real project path: a copy into the root holds `nf_modules`. */
+const assertCopyTarget = (path: string) => {
+  const refused = path ? (gitReason(path) ?? packagesReason(path)) : undefined;
+  if (refused) throw new RpcError('FORBIDDEN', refused);
+};
+
+const inTheWay = (path: string) => new RpcError('CONFLICT', `Already exists: ${path}`);
+
+/** Project-relative path of `name` in the folder `path` (`''` is the project root). */
+const childPath = (path: string, name: string) => (path ? `${path}/${name}` : name);
+
+interface CopyWalk {
+  readonly overwrite: boolean;
+  /** Where a copied link really leads must still be inside the project (and not nf_modules). */
+  readonly checkLink: (real: string, path: string) => Promise<unknown>;
+  /** Links met by the walk: made once the whole tree is there, so any target they have exists. */
+  readonly links: { from: string; to: string; path: string }[];
+  /** Set once an entry failed: the entries not started yet are skipped. */
+  failed: boolean;
+  /** Runs one entry's file operations, {@link COPY_CONCURRENCY} at a time over the whole walk. */
+  readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
+}
+
+/** Entries a copy works on at once (one at a time made a 10k-file copy take about a second). */
+const COPY_CONCURRENCY = 16;
+
+/** Runs tasks at most `max` at a time. */
+const limiter = (max: number): CopyWalk['limit'] => {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async (task) => {
+    if (active >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    active++;
+    try {
+      return await task();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
+  };
+};
+
+/** Waits for every task, then throws the first failure (none still runs once it throws). */
+const settleAll = async (tasks: Promise<unknown>[]): Promise<void> => {
+  const failed = (await Promise.allSettled(tasks)).find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failed) throw failed.reason;
+};
+
+/**
+ * Copies `from` to `to` entry by entry, never through a link at the destination (Bun's `cp`
+ * writes through one, out of the project): a folder is made by a plain `mkdir` or must already
+ * be a real folder, a file goes to a temp name renamed over the old entry (a link already
+ * there is a conflict, never followed). Links are only collected (see {@link copyLink});
+ * pipes, sockets and `.git` are left out. `path` (project-relative) names the destination in
+ * errors.
+ */
+const copyTree = async (from: string, to: string, path: string, walk: CopyWalk): Promise<void> => {
+  const children = await walk
+    .limit(() => copyEntry(from, to, path, walk))
+    .catch((error: unknown) => {
+      walk.failed = true;
+      throw error;
+    });
+  await settleAll(
+    children.map((name) => copyTree(join(from, name), join(to, name), childPath(path, name), walk)),
+  );
+};
+
+/** One entry of {@link copyTree}: returns the names to copy inside it (a folder's). */
+const copyEntry = async (
+  from: string,
+  to: string,
+  path: string,
+  walk: CopyWalk,
+): Promise<string[]> => {
+  if (walk.failed) return [];
+  assertCopyTarget(path);
+  const info = await lstat(from);
+  if (info.isSymbolicLink()) {
+    walk.links.push({ from, to, path });
+    return [];
+  }
+  const existing = await lstat(to).catch(() => undefined);
+  if (info.isDirectory()) {
+    if (existing?.isSymbolicLink())
+      throw new RpcError('FORBIDDEN', `${path} is a link: copy somewhere else`);
+    if (!existing) {
+      await assertSameFolder(dirname(to), path);
+      await mkdir(to);
+    } else if (!existing.isDirectory()) throw inTheWay(path);
+    /** In name order, the same on every runtime: what is copied before a failure is predictable. */
+    return (await readdir(from)).filter((name) => !isGitPath(name)).sort();
+  }
+  if (!info.isFile()) return [];
+  /** A link already there is never replaced: it could change where other links lead. */
+  if (existing && (!walk.overwrite || existing.isDirectory() || existing.isSymbolicLink()))
+    throw inTheWay(path);
+  if (walk.failed) return [];
+  await replaceWith(to, path, (temp) => copyFile(from, temp, constants.COPYFILE_EXCL));
+  return [];
+};
+
+/**
+ * Copies the links a walk met, as links, once the real path each leads to from its new folder
+ * passes `checkLink`. A link may lead through another one (`.bin/x -> ../x/bin`, `x` a link):
+ * those that lead nowhere yet wait for the others, and are refused once a round makes none. A
+ * link the copy replaces can change where an earlier one leads, so every link made is checked
+ * again at the end. In path order, so what is refused does not depend on timing.
+ */
+const copyLinks = async (walk: CopyWalk): Promise<void> => {
+  const links = walk.links.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  let pending = links;
+  while (pending.length) {
+    const waiting: CopyWalk['links'] = [];
+    for (const link of pending) if (!(await copyLink(link, walk))) waiting.push(link);
+    if (waiting.length === pending.length)
+      throw new RpcError('FORBIDDEN', `${waiting[0]!.path} is a link that leads nowhere`);
+    pending = waiting;
+  }
+  /** Every link is checked, every refused one removed, then the first error is thrown. */
+  const errors: unknown[] = [];
+  for (const { to, path } of links) {
+    try {
+      const real = await realpath(to).catch(() => undefined);
+      const refused = real
+        ? await walk.checkLink(real, path).then(
+            () => undefined,
+            (error: unknown) => error,
+          )
+        : new RpcError('FORBIDDEN', `${path} is a link that leads nowhere`);
+      if (!refused) continue;
+      errors.push(refused);
+      await assertSameFolder(dirname(to), path);
+      if ((await lstat(to).catch(() => undefined))?.isSymbolicLink()) await rm(to);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw errors[0];
+};
+
+/** Thrown inside {@link copyLink} for a link that leads nowhere (yet). */
+const NOWHERE = new Error('leads nowhere');
+
+/**
+ * One link of {@link copyLinks}: false when it leads nowhere (yet). It is made at a temp name
+ * next to where it goes and checked there by `realpath`: the system follows it as it will follow
+ * the copy (a link's text is never joined to a path, where `..` would be collapsed as text: Bun's
+ * `realpath` does that, and `hop/..` is above where `hop` leads).
+ */
+const copyLink = async (
+  { from, to, path }: CopyWalk['links'][number],
+  walk: CopyWalk,
+): Promise<boolean> => {
+  assertCopyTarget(path);
+  const existing = await lstat(to).catch(() => undefined);
+  /** A link already there is never replaced: it could change where other links lead. */
+  if (existing && (!walk.overwrite || existing.isDirectory() || existing.isSymbolicLink()))
+    throw inTheWay(path);
+  const link = await readlink(from);
+  return replaceWith(to, path, async (temp) => {
+    await symlink(link, temp);
+    const real = await realpath(temp).catch(() => undefined);
+    if (!real) throw NOWHERE;
+    await walk.checkLink(real, path);
+  }).then(
+    () => true,
+    (error: unknown) => {
+      if (error === NOWHERE) return false;
+      throw error;
+    },
+  );
+};
+
+/**
+ * Refuses to write into `folder` unless it still really is that path. The walk only makes real
+ * folders, but something outside the file API (a game, git, the user's tools) can swap one for a
+ * link while it copies; the file API's lock can't stop that. shortcut: this narrows the window to
+ * the time between this check and the write, Node has no `openat` to close it.
+ */
+const assertSameFolder = async (folder: string, path: string): Promise<void> => {
+  if ((await realpath(folder).catch(() => undefined)) !== folder)
+    throw new RpcError('FORBIDDEN', `${path} was moved while it was copied`);
+};
+
+/**
+ * Removes what a failed copy made, only while its folder still really is that path (swapped for a
+ * link, the removal would reach outside). It is moved to a temp name in that folder first, so
+ * what is removed is what was checked; a link moved in is removed, never followed.
+ * shortcut: the folder can still be swapped between the realpath check and the rename (Node has
+ * no `openat`), upgrade if Node or Bun gets one.
+ */
+const removeMade = async (made: string): Promise<void> => {
+  const folder = dirname(made);
+  if ((await realpath(folder).catch(() => undefined)) !== folder) return;
+  const temp = join(folder, `.${basename(made)}.nf-${randomBytes(4).toString('hex')}`);
+  if (
+    await rename(made, temp).then(
+      () => true,
+      () => false,
+    )
+  )
+    await rm(temp, { recursive: true, force: true });
+};
+
+/** Removes a folder a failed copy made, if it is still empty and still really that folder. */
+const removeEmptyFolder = async (folder: string): Promise<void> => {
+  if ((await realpath(folder).catch(() => undefined)) === folder)
+    await rmdir(folder).catch(() => {});
+};
+
+/** Makes `to` through a temp name next to it, renamed over what was there (never followed). */
+const replaceWith = async (
+  to: string,
+  path: string,
+  make: (temp: string) => Promise<void>,
+): Promise<void> => {
+  await assertSameFolder(dirname(to), path);
+  const temp = join(dirname(to), `.${basename(to)}.nf-${randomBytes(4).toString('hex')}`);
+  try {
+    await make(temp);
+    await rename(temp, to);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+};
+
+const isUnder = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+const inTrash = (path: string) => isUnder(path, TRASH_DIR);

@@ -19,7 +19,7 @@ import type { ApiClient } from '../api/api-client';
 import type { EditorEnv } from '../env/editor-env.type';
 import { FileHashes } from '../fs/file-hashes';
 import { MAX_READ_BYTES, NFIGNORE_FILE, ProjectFileSystem } from '../fs/fs-service';
-import { PathJail } from '../fs/path-jail';
+import { PathJail, gitReason } from '../fs/path-jail';
 import { ProjectWatcher } from '../fs/watcher';
 import type { GitService } from '../git/git-service';
 import type { Session } from '../session/session-store';
@@ -32,6 +32,14 @@ import { TrustStore } from './trust-store';
 const MAX_RECENT = 20;
 const GATEWAY_ID = /^[\w-]{1,60}$/;
 const CONFIG_CHANGE = /(^|\/)(nanoforge\.config\.[mc]?[jt]s|package\.json)$/;
+
+/**
+ * Root of a gateway project: the `dir` its metadata names inside the clone (the clone itself
+ * without one). The metadata comes from the API, so it is jailed like any path, and never
+ * leads into `.git` (a project there could write the repository's config: code on the next pull).
+ */
+export const gatewayProjectRoot = (clone: string, dir: string | null | undefined) =>
+  dir ? new PathJail(clone, gitReason).resolve(dir) : Promise.resolve(clone);
 
 /** An opened project: its files, watcher and live model. */
 export class OpenProject implements Disposable {
@@ -56,11 +64,14 @@ export class OpenProject implements Disposable {
     private readonly _logger: Logger,
     hashes?: FileHashes,
   ) {
-    this.fs = new ProjectFileSystem(root, hashes);
+    this.fs = new ProjectFileSystem(root, hashes, (path, error) =>
+      this._logger.warn(`Skipped ${path}, which cannot be read, in ${location}`, error),
+    );
     this._model = new ObservableValue(initial);
     this.watcher = new ProjectWatcher(this.fs.jail, {
       ignoredPaths: () => this._model.get().apps.flatMap((app) => (app.outDir ? [app.outDir] : [])),
       isIgnored: (path, directory) => this.fs.isIgnored(path, directory),
+      onError: (error) => this._logger.warn(`Could not watch part of ${location}`, error),
     });
     void this.fs.refreshIgnore();
     void this.fs
@@ -238,7 +249,22 @@ export class ProjectRegistry implements Disposable {
     this._onDidClose.dispose();
   }
 
+  /**
+   * Checks that a local folder could be opened, without opening it or running its code: throws as
+   * `open` does (FORBIDDEN on a hosted editor or outside the root folder, NOT_FOUND).
+   */
+  async locate(path: string): Promise<void> {
+    await this._localFolder(path);
+  }
+
   private async _openLocal(path: string): Promise<OpenProject> {
+    const real = await this._localFolder(path);
+    const trusted = await this.trust.isTrusted(real);
+    return this._getOrCreate(shortHash(real), real, { path: real }, real, trusted);
+  }
+
+  /** The real path of a local project's folder, inside the root folder. */
+  private async _localFolder(path: string): Promise<string> {
     if (this._env.mode === 'ONLINE') {
       throw new RpcError('FORBIDDEN', 'Local projects cannot be opened on a hosted editor');
     }
@@ -249,9 +275,7 @@ export class ProjectRegistry implements Disposable {
     }
     const info = await stat(target).catch(() => undefined);
     if (!info?.isDirectory()) throw new RpcError('NOT_FOUND', `No project directory at ${path}`);
-    const real = await realpath(target);
-    const trusted = await this.trust.isTrusted(real);
-    return this._getOrCreate(shortHash(real), real, { path: real }, real, trusted);
+    return realpath(target);
   }
 
   private async _openGateway(session: Session, gatewayId: string): Promise<OpenProject> {
@@ -272,8 +296,10 @@ export class ProjectRegistry implements Disposable {
       } else if (!this._projects.has(id)) {
         await this._git.pull(root, url, gateway.token);
       }
-      const subdir = gateway.gatewayProjectRegistryMetadata.dir;
-      const projectRoot = subdir ? await new PathJail(root).resolve(subdir) : root;
+      const projectRoot = await gatewayProjectRoot(
+        root,
+        gateway.gatewayProjectRegistryMetadata.dir,
+      );
       return this._getOrCreate(id, projectRoot, { gatewayId }, gateway.name, false);
     });
   }

@@ -34,7 +34,8 @@ The previous editor ran all server logic through SvelteKit form actions and hook
 - Every RPC call and WebSocket upgrade is checked against the `Origin` header, so a web page on
   another origin cannot drive a local editor. OFFLINE editors bind to `127.0.0.1` by default.
 - Project paths are jailed to `FS_ROOT`, and file paths to the project root, including through
-  symlinks. Deletes go to `.nanoforge/editor/trash`.
+  symlinks. Deletes go to `.nanoforge/editor/trash`. Update 2026-11-23: config paths (`dir.*`, entry files, `out.dir`) must
+  stay inside the project, and `/runtime/` serves only trusted projects' files that lie inside it.
 - **Config loading**:
   - OFFLINE executes `nanoforge.config.*` with `unrun`, like the CLI does. Everything but Node
     built-ins is bundled (unrun imports from `<cwd>/node_modules/.unrun`), and

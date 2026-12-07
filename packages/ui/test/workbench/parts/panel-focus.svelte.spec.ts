@@ -45,4 +45,18 @@ describe('focusNextPart', () => {
     focusNextPart(root, -1);
     expect(document.activeElement).toBe(root.querySelector('[data-nf-part="bottom"]'));
   });
+
+  it('skips the inert parts behind a maximized panel', () => {
+    const root = document.createElement('div');
+    root.innerHTML = `
+      <div inert><div data-nf-part="left"><button>behind</button></div></div>
+      <div data-nf-part="maximized"><button>restore</button><input aria-label="filter" /></div>`;
+    document.body.append(root);
+    root.querySelector('input')!.focus();
+    focusNextPart(root, 1);
+    expect(active()).toBe('restore');
+    root.querySelector('input')!.focus();
+    focusNextPart(root, -1);
+    expect(active()).toBe('restore');
+  });
 });

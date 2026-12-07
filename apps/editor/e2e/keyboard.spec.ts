@@ -1,4 +1,4 @@
-import { expandFolders, openProject, resetLayout, saved } from './helpers';
+import { expandFolders, openProject, panelTab, resetLayout, saved } from './helpers';
 import { expect, test } from './test';
 
 test.beforeEach(async ({ page }) => {
@@ -91,4 +91,185 @@ test('opens the menu of a tree row from the keyboard', async ({ page }) => {
   );
   await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await page.keyboard.press('Escape');
+});
+
+test('moves the focus with F6 while a panel is maximized', async ({ page }) => {
+  await page
+    .getByRole('tablist', { name: 'Left top panels' })
+    .getByRole('tab', { name: 'Files' })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Maximize' }).click();
+  const maximized = page.locator('[data-nf-part="maximized"]');
+  const restore = maximized.getByRole('button', { name: 'Restore' });
+  await expect(restore).toBeVisible();
+  await maximized.getByRole('tree', { name: 'Project files' }).focus();
+  await page.keyboard.press('F6');
+  await expect(restore).toBeFocused();
+  await maximized.getByRole('tree', { name: 'Project files' }).focus();
+  await page.keyboard.press('Shift+F6');
+  await expect(restore).toBeFocused();
+  await restore.click();
+  await expect(maximized).toHaveCount(0);
+});
+
+test('keeps every panel tab a direct child of its tab list', async ({ page }) => {
+  await panelTab(page, 'Console').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Float' }).click();
+  await expect(page.getByRole('dialog', { name: /\(floating\)$|^Floating panel$/ })).toBeVisible();
+  const lists = await page.locator('[role="tablist"][data-nf-drop="stack"]').evaluateAll((lists) =>
+    lists.map((list) => ({
+      float: list.hasAttribute('data-float'),
+      tabs: list.querySelectorAll('[role="tab"]').length,
+      direct: [...list.children].filter((child) => child.getAttribute('role') === 'tab').length,
+      children: list.children.length,
+      stops: list.querySelectorAll('[role="tab"][tabindex="0"]').length,
+    })),
+  );
+  const used = lists.filter((list) => list.tabs > 0);
+  expect(used.some((list) => list.float)).toBe(true);
+  expect(used.some((list) => !list.float)).toBe(true);
+  for (const list of used) {
+    expect(list.direct).toBe(list.tabs);
+    expect(list.stops).toBe(1);
+    if (list.float) expect(list.children).toBe(list.tabs);
+  }
+
+  await page
+    .getByRole('tablist', { name: 'Left top panels' })
+    .getByRole('tab', { name: 'Files' })
+    .hover();
+  await expect(page.locator('.nf-tooltip', { hasText: 'Files' })).toBeVisible();
+});
+
+test('opens the menu of a stripe tab from the keyboard', async ({ page }) => {
+  const tab = page.getByRole('tablist', { name: 'Left top panels' }).getByRole('tab', {
+    name: 'Files',
+  });
+  await tab.focus();
+  /** Shift+F10 fires `contextmenu` at the focused element in a browser, not Playwright's keys. */
+  await page.evaluate(() =>
+    document.activeElement?.dispatchEvent(
+      new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: '' }),
+    ),
+  );
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toHaveCount(0);
+});
+
+test('shows no tooltip on a stripe tab when its menu closes', async ({ page }) => {
+  const tab = page.getByRole('tablist', { name: 'Left top panels' }).getByRole('tab', {
+    name: 'Files',
+  });
+  await tab.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toHaveCount(0);
+  await page.mouse.move(0, 400);
+  await expect(tab).toBeFocused();
+  /** The tooltip opens after 500 ms: wait past it. */
+  await page.waitForTimeout(800);
+  await expect(page.locator('.nf-tooltip', { hasText: 'Files' })).toHaveCount(0);
+});
+
+test('moves between the top menus with the arrow keys', async ({ page }) => {
+  const triggers = page.locator('[aria-label="Main menu"] [aria-haspopup="menu"]');
+  const trigger = (name: string) => triggers.filter({ hasText: new RegExp(`^${name}$`) });
+  const last = (await triggers.last().textContent())!.trim();
+  /** Only the named menu is open, and the focus is inside it, not left on the bar. */
+  const expectOpen = async (name: string) => {
+    await expect(trigger(name)).toHaveAttribute('aria-expanded', 'true');
+    const menu = page.getByRole('menu');
+    await expect(menu).toHaveCount(1);
+    await expect
+      .poll(() => menu.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+  };
+
+  await trigger('File').focus();
+  await page.keyboard.press('Enter');
+  await expectOpen('File');
+  await page.keyboard.press('ArrowRight');
+  await expectOpen('Edit');
+  await page.keyboard.press('ArrowLeft');
+  await expectOpen('File');
+  await page.keyboard.press('ArrowLeft');
+  await expectOpen(last);
+  await page.keyboard.press('ArrowRight');
+  await expectOpen('File');
+  await page.keyboard.press('ArrowRight');
+  await expectOpen('Edit');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(trigger('Edit')).toBeFocused();
+  /** Closed, the bar is one Tab stop and the arrows move between its menus. */
+  await page.keyboard.press('ArrowLeft');
+  await expect(trigger('File')).toBeFocused();
+  await expect(triggers.and(page.locator('[tabindex="0"]'))).toHaveCount(1);
+  await expect(page.getByRole('menubar', { name: 'Main menu' })).toBeVisible();
+});
+
+test('a click on another top menu opens it, and a second click closes it', async ({ page }) => {
+  const help = page.getByRole('menuitem', { name: 'Help', exact: true });
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await help.click();
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('menu')).toHaveCount(1);
+  await help.click();
+  await expect(help).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('a top menu opened with the mouse gives the focus back to its title', async ({ page }) => {
+  const help = page.getByRole('menuitem', { name: 'Help', exact: true });
+  await help.click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(help).toBeFocused();
+  await expect(help).toHaveAttribute('tabindex', '0');
+});
+
+test('a click opens a top menu after one opened by hover was closed with Escape', async ({
+  page,
+}) => {
+  const help = page.getByRole('menuitem', { name: 'Help', exact: true });
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await help.hover();
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await help.click();
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+});
+
+test('a command picked with the mouse gives the focus back to its menu title', async ({ page }) => {
+  const view = page.getByRole('menuitem', { name: 'View', exact: true });
+  const theme = () => page.evaluate(() => document.documentElement.dataset.nfTheme);
+  const toggleTheme = async () => {
+    await view.click();
+    /** A checkbox item once the menu items show their toggle state (Editor #311). */
+    await page
+      .getByRole('menuitem', { name: 'Toggle light/dark theme' })
+      .or(page.getByRole('menuitemcheckbox', { name: 'Dark theme' }))
+      .click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(view).toBeFocused();
+  };
+  const before = await theme();
+  await toggleTheme();
+  await toggleTheme();
+  expect(await theme()).toBe(before);
+});
+
+test('a click into a text field while a top menu is open keeps the focus there', async ({
+  page,
+}) => {
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  const search = page.getByRole('textbox', { name: 'Search console' });
+  await search.click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(search).toBeFocused();
 });
