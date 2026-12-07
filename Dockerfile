@@ -39,7 +39,7 @@ ENV FS_ROOT=${FS_ROOT}
 WORKDIR /app
 COPY --from=prod /app/apps/editor/dist /app/dist
 
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 
 # Runtime dependencies kept out of the server bundle (dist/package.json)
 RUN cd /app/dist && bun install --production --ignore-scripts
