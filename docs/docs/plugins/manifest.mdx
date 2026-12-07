@@ -115,6 +115,7 @@ The code gives the widget its view with the `WIDGET_VIEWS` extension point. See 
 | `submenu`, `title` | Instead of a command: opens the submenu with that id.                                                                                                           |
 | `group`            | Entries are separated by group (default `main`), then sorted by `order`.                                                                                        |
 | `when`             | Shown only while true.                                                                                                                                          |
+| `checked` | A [when clause](#when-clauses) that makes the entry a toggle: a check box item, checked while it is true. `config.<setting key>` reads a setting. |
 | `args`             | Arguments passed to the command.                                                                                                                                |
 
 ### `keybindings`
@@ -230,5 +231,7 @@ Operators: `!`, `&&`, `||`, `==`, `!=`, `=~` (regular expression), `in`, and par
 | `fileKind`, `fileExtname`, `fileReadOnly`, `fileSelectionCount` | in file context menus                                    |
 | `fileFolder`, `appType`                                         | in file templates                                        |
 | `ecsEntity`, `ecsComponent:<class>`                             | in entity actions of the Hierarchy                       |
+| `themeKind` | `light` or `dark`, the kind of the current theme |
+| `config.<setting key>` | the value of a setting, in a menu item's `checked` only (`config.@nanoforge/file-manager.showHidden`) |
 
 A plugin sets its own keys with `context.contextKeys.set(key, value)`.

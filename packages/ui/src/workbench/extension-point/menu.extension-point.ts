@@ -26,6 +26,11 @@ export const MenuItemSchema = z.object({
   group: z.string().default('main'),
   order: z.number().default(0),
   when: z.string().optional(),
+  /**
+   * A `when` clause that makes the item a toggle, checked while it holds. `config.<setting key>`
+   * reads a setting, e.g. `config.@nanoforge/file-manager.showHidden`.
+   */
+  checked: z.string().optional(),
   args: z.array(z.unknown()).default([]),
 });
 export type MenuItem = z.output<typeof MenuItemSchema>;
