@@ -69,6 +69,10 @@
     border-radius: var(--nf-radius-control);
     cursor: pointer;
   }
+  .swatch:has(input:focus-visible) {
+    outline: 2px solid var(--nf-color-focus);
+    outline-offset: 2px;
+  }
   .swatch input {
     position: absolute;
     inset: 0;

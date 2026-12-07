@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { openProject, resetLayout, saved, showPanel } from './helpers';
@@ -53,7 +53,7 @@ const openPlugins = async (page: Page, tab: 'Marketplace' | 'Installed') => {
 };
 
 const openPackages = async (page: Page) => {
-  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Packages…' }).click();
   return page.getByRole('dialog', { name: 'Packages' });
 };
@@ -134,7 +134,7 @@ test('installs a plugin from the marketplace, updates it and uninstalls it', asy
 test('installs a package with its dependency, updates it and uninstalls it', async ({ page }) => {
   await open(page);
   let dialog = await openPackages(page);
-  const details = dialog.getByLabel('Package details');
+  const details = dialog.getByRole('region', { name: 'Package details' });
   const results = dialog.getByRole('list', { name: 'Registry packages' });
   await dialog.getByRole('textbox', { name: 'Search packages' }).fill('shape components');
   await expect(results.getByRole('button')).toHaveCount(1);
@@ -200,4 +200,31 @@ test('installs a package with its dependency, updates it and uninstalls it', asy
   await expect(components.getByRole('button', { name: 'C Hull', exact: true })).toHaveCount(0);
   await resetLayout(page);
   await saved(page);
+});
+
+test('says a restricted folder must be trusted before its packages change', async ({ page }) => {
+  const folder = join(WORKSPACE, 'restricted-packages');
+  rmSync(folder, { recursive: true, force: true });
+  cpSync(PONG, folder, {
+    recursive: true,
+    filter: (source) => !source.includes(`${PONG}/.nanoforge`),
+  });
+  try {
+    await page.goto('/load?path=restricted-packages');
+    await page.getByRole('button', { name: 'Open in restricted mode', exact: true }).click();
+    await page.waitForURL(/\/project\//);
+    await resetLayout(page);
+    const dialog = await openPackages(page);
+    await dialog.getByRole('textbox', { name: 'Search packages' }).fill('render');
+    await dialog
+      .getByLabel('Package details')
+      .getByRole('button', { name: 'Install @acme/render' })
+      .click();
+    await expect(dialog.getByRole('alert')).toHaveText(
+      /^Installing packages needs a trusted folder: trust .+ first$/,
+    );
+    expect(existsSync(join(folder, 'nf_modules/@acme/render'))).toBe(false);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

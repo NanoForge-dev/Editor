@@ -53,8 +53,11 @@ const fakeServer = (initial: Record<string, string>) => {
         })),
         rest: [],
       }),
+    mkdir: ({ path }: { path: string }) =>
+      Promise.resolve({ path, kind: 'directory', size: 0, mtime: 1 } as FileEntry),
     delete: ({ path }: { path: string }) => {
-      files.delete(path);
+      for (const file of [...files.keys()])
+        if (file === path || file.startsWith(`${path}/`)) files.delete(file);
       return Promise.resolve({ trashPath: `.trash/${path}` });
     },
     write: ({ path, content }: { path: string; content: string }) => {
@@ -278,6 +281,41 @@ describe('ProjectFs races', () => {
     fs.dispose();
   });
 
+  it('checks a large change batch 16 stats at a time, and tells it in its order', async () => {
+    const server = fakeServer({});
+    const fs = await open(server, new MemoryContentCache());
+    const paths = Array.from({ length: 40 }, (_, index) => `f${index}.ts`);
+    const answers = paths.map(() => held<FileEntry | null>());
+    server.stats.push(...answers.map((answer) => answer.promise));
+    const changes: FileChange[] = [];
+    const subscription = fs.onDidChange((batch) => changes.push(...batch));
+    server.change(paths.map((path) => ({ type: 'created', path, kind: 'file' })));
+    await settle();
+    expect(server.stats).toHaveLength(40 - 16);
+    for (const [index, answer] of [...answers.entries()].reverse())
+      answer.release(fileEntry(paths[index]!, 'x'));
+    await settle();
+    expect(changes.map((change) => change.path)).toEqual(paths);
+    subscription.dispose();
+    fs.dispose();
+  });
+
+  it('keeps a file a batch made in a folder the same batch saw deleted', async () => {
+    const server = fakeServer({});
+    const folder: FileEntry = { path: 'dist', kind: 'directory', size: 0, mtime: 1 };
+    server.lists.push(Promise.resolve([folder]));
+    const fs = await open(server, new MemoryContentCache());
+    server.stats.push(Promise.resolve(null), Promise.resolve(fileEntry('dist/a.js', 'a')));
+    server.change([
+      { type: 'deleted', path: 'dist', kind: 'directory' },
+      { type: 'created', path: 'dist/a.js', kind: 'file' },
+    ]);
+    await settle();
+    expect(fs.entry('dist')).toBeUndefined();
+    expect(fs.entry('dist/a.js')?.hash).toBe(sha1('a'));
+    fs.dispose();
+  });
+
   it('tells an outside change back to what the editor saved', async () => {
     const server = fakeServer({ 'a.ts': 'old' });
     const fs = await open(server, new MemoryContentCache());
@@ -351,6 +389,72 @@ describe('ProjectFs races', () => {
     ]);
     await refreshed;
     expect(fs.entries.map((entry) => entry.path)).toEqual([]);
+    fs.dispose();
+  });
+
+  it('looks up at most 32 cached files at once, and gives them in their order', async () => {
+    const texts = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`f${i}.ts`, `${i}`]));
+    const server = fakeServer(texts);
+    const memory = new MemoryContentCache();
+    for (const text of Object.values(texts)) await memory.set(sha1(text), encoder.encode(text));
+    let inFlight = 0;
+    let peak = 0;
+    const contents: ContentCache = {
+      get: async (hash) => {
+        peak = Math.max(peak, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, Math.random() * 3));
+        inFlight--;
+        return memory.get(hash);
+      },
+      set: (hash, bytes) => memory.set(hash, bytes),
+    };
+    const fs = await open(server, contents);
+    const read = await fs.readMany(Object.keys(texts));
+    expect(peak).toBe(32);
+    expect([...read.keys()]).toEqual(Object.keys(texts));
+    fs.dispose();
+  });
+
+  it('lists the children of a folder as a scan of the whole tree would', async () => {
+    /** What `children` gave when it filtered the whole tree. */
+    const scan = (fs: ProjectFs, path: string) => {
+      const prefix = path ? `${path}/` : '';
+      return fs.entries
+        .filter(
+          (entry) =>
+            entry.path.startsWith(prefix) &&
+            !entry.path.slice(prefix.length).includes('/') &&
+            entry.path !== path,
+        )
+        .sort((a, b) =>
+          a.kind === b.kind ? a.path.localeCompare(b.path) : a.kind === 'directory' ? -1 : 1,
+        );
+    };
+    /** The listing has no folder entries: a folder's files are still its children. */
+    const server = fakeServer({ 'b.ts': 'b', 'a/y.ts': 'y', 'a/x.ts': 'x', 'a/k/z.ts': 'z' });
+    const fs = await open(server, new MemoryContentCache());
+    const check = () => {
+      for (const path of ['', 'a', 'a/k', 'missing'])
+        expect(fs.children(path)).toEqual(scan(fs, path));
+    };
+    check();
+    expect(fs.children('a').map((entry) => entry.path)).toEqual(['a/x.ts', 'a/y.ts']);
+    await fs.mkdir('a/k');
+    await fs.write('a/w.ts', 'w');
+    check();
+    await fs.delete('a/k');
+    check();
+    server.files.set('c.ts', 'c');
+    server.files.delete('a/x.ts');
+    server.change([
+      { type: 'created', path: 'c.ts', kind: 'file' },
+      { type: 'deleted', path: 'a/x.ts', kind: 'file' },
+    ]);
+    await settle();
+    check();
+    expect(fs.children('').map((entry) => entry.path)).toEqual(['b.ts', 'c.ts']);
+    await fs.refresh();
+    check();
     fs.dispose();
   });
 

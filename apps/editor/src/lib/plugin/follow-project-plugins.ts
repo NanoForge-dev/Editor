@@ -61,6 +61,8 @@ export const followProjectPlugins = (options: {
   const suggested = new Set<string>();
   const offered = new Set<string>();
   let listedFor: string | undefined;
+  /** Counts the follow calls: a listing of an earlier one is dropped. */
+  let follows = 0;
   let queue = Promise.resolve();
 
   const trusted = (project: string) =>
@@ -191,17 +193,23 @@ export const followProjectPlugins = (options: {
   function follow(project: string | undefined) {
     if (project === listedFor) return;
     listedFor = project;
+    /** Not the id: trusting a folder closes its project and opens it again under the same id. */
+    const followed = ++follows;
+    const stale = () => followed !== follows;
     queue = queue
       .then(async () => {
         const listings = await api.list(project ? { project } : null);
-        if (listedFor !== project) return;
+        if (stale()) return;
         await plugins.update(
           allowed(project, listings).flatMap((listing) => toDescriptor(listing, logger) ?? []),
         );
+        if (stale()) return;
         if (!options.online) await runServers(project ?? null);
-        if (project) await suggest(project);
+        if (project && !stale()) await suggest(project);
       })
-      .catch((error: unknown) => logger.error('Could not load the project plugins', error));
+      .catch((error: unknown) => {
+        if (!stale()) logger.error('Could not load the project plugins', error);
+      });
   }
 
   return toDisposable(options.projects.current.subscribe((project) => follow(project?.id)));

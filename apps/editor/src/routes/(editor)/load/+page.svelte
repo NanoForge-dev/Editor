@@ -18,7 +18,8 @@
    *
    * Opening a trusted local folder runs its code (`nanoforge.config.ts`, plugins, builds), and
    * any web page can link here: a folder that is not in the recent projects asks first, to trust
-   * it or to open it in restricted mode (its code off). A hosted editor opens projects by their id
+   * it or to open it in restricted mode (its code off). A folder that can't be opened (missing,
+   * outside the root folder) says so without asking. A hosted editor opens projects by their id
    * only, never by path.
    */
   const editor = getEditor();
@@ -118,9 +119,8 @@
     let disposed = false;
     const open = (trust = false) =>
       editor.projects
-        .open(ref)
-        .then(async (project) => {
-          if (trust && !project.trusted) await editor.projects.trust();
+        .open(ref, { trust })
+        .then((project) => {
           if (!disposed) void goto(`/project/${project.id}`, { replaceState: true });
         })
         .catch((reason: unknown) => {
@@ -134,32 +134,37 @@
         actions: [{ ...back, primary: true }],
       };
     } else {
-      void known(ref.path).then((trusted) => {
-        if (disposed) return;
-        if (trusted) return void open();
-        error = {
-          title: `Open ${ref.path}?`,
-          hint: 'Trusting a folder lets the editor run its code on this computer: its nanoforge.config.ts, its plugins, its builds and games. Trust it only if you trust where it comes from; otherwise open it in restricted mode, with its code off.',
-          actions: [
-            {
-              label: 'Trust and open',
-              primary: true,
-              run: () => {
-                error = undefined;
-                void open(true);
+      void Promise.all([editor.projects.locate(ref.path), known(ref.path)]).then(
+        ([, trusted]) => {
+          if (disposed) return;
+          if (trusted) return void open();
+          error = {
+            title: `Open ${ref.path}?`,
+            hint: 'Trusting a folder lets the editor run its code on this computer: its nanoforge.config.ts, its plugins, its builds and games. Trust it only if you trust where it comes from; otherwise open it in restricted mode, with its code off.',
+            actions: [
+              {
+                label: 'Trust and open',
+                primary: true,
+                run: () => {
+                  error = undefined;
+                  void open(true);
+                },
               },
-            },
-            {
-              label: 'Open in restricted mode',
-              run: () => {
-                error = undefined;
-                void open();
+              {
+                label: 'Open in restricted mode',
+                run: () => {
+                  error = undefined;
+                  void open();
+                },
               },
-            },
-            back,
-          ],
-        };
-      });
+              back,
+            ],
+          };
+        },
+        (reason: unknown) => {
+          if (!disposed) error = describe(reason, ref);
+        },
+      );
     }
     return () => {
       disposed = true;

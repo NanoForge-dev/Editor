@@ -48,11 +48,11 @@ export const focusAfterPanel = (instanceId: string): void => {
 /**
  * F6 / Shift+F6: focuses the first focusable element on screen of the next (or previous) visible
  * part, else that part itself. Hidden screens stay mounted, so elements of a hidden subtree are
- * skipped.
+ * skipped, and so are the inert parts behind a maximized panel (they cannot take the focus).
  */
 export const focusNextPart = (root: HTMLElement, direction: 1 | -1): void => {
-  const parts = [...root.querySelectorAll<HTMLElement>('[data-nf-part]')].filter((part) =>
-    part.checkVisibility(),
+  const parts = [...root.querySelectorAll<HTMLElement>('[data-nf-part]')].filter(
+    (part) => part.checkVisibility() && !part.closest('[inert]'),
   );
   if (!parts.length) return;
   const current = parts.findIndex((part) => part.contains(document.activeElement));

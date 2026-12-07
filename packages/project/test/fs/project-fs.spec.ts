@@ -1,4 +1,12 @@
-import { cpSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -154,5 +162,38 @@ describe('ProjectFs', () => {
     await project.fs.rename('apps/client/src/renamed.ts', path);
     writeFileSync(file, text);
     await project.fs.refresh();
+  });
+
+  it('opens the project again after the idle sweep closed it while the tab was away', async () => {
+    const project = service.current.get()!;
+    /** The sweep closes a project no socket holds: the tab's socket is gone meanwhile. */
+    editor.projects.sweep(() => false, -1);
+    expect(editor.projects.openIds).toEqual([]);
+    (rpc as unknown as { _socket: { close(): void } })._socket.close();
+    await waitFor(() => editor.projects.openIds.includes(project.id), 3000);
+    expect(editor.projects.openIds).toEqual([project.id]);
+
+    const changes: FileChange[] = [];
+    const subscription = project.fs.onDidChange((batch) => changes.push(...batch));
+    /** Server watcher initial scan. */
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFileSync(join(workspace, 'pong/apps/client/src/after-sweep.ts'), '// outside\n');
+    await waitFor(() => changes.length > 0);
+    subscription.dispose();
+    expect(changes).toEqual([
+      { type: 'created', path: 'apps/client/src/after-sweep.ts', kind: 'file' },
+    ]);
+    await expect(
+      project.fs.write('apps/client/src/after-sweep.ts', '// saved\n'),
+    ).resolves.toMatchObject({ path: 'apps/client/src/after-sweep.ts' });
+    rmSync(join(workspace, 'pong/apps/client/src/after-sweep.ts'));
+
+    /** The model follows the project again too. */
+    const manifest = join(workspace, 'pong/package.json');
+    const original = readFileSync(manifest, 'utf8');
+    writeFileSync(manifest, original.replace('"pong-network"', '"pong-after-sweep"'));
+    await waitFor(() => project.model.get().name === 'pong-after-sweep');
+    writeFileSync(manifest, original);
+    expect(project.model.get().name).toBe('pong-after-sweep');
   });
 });

@@ -64,6 +64,10 @@ interface Verification {
   /** The token a refresh replaced: requests sent before the new cookie arrived still carry it. */
   replaced?: string;
   pending?: Promise<void>;
+  /** The tokens the check is for: only a request presenting them may take its answer. */
+  key?: string;
+  /** A sign-out, a drop or another check replaced this one while it ran: its answer was dropped. */
+  superseded?: boolean;
   /** The API refused these tokens: until then, the same cookies are refused without asking. */
   rejectedUntil?: number;
 }
@@ -112,7 +116,9 @@ export class SessionStore {
       this._sessions.set(session.id, session);
     }
     session.lastSeen = Date.now();
-    if (session.mode === 'ONLINE') await this._authenticate(session, cookies);
+    /** A request whose check was replaced while it ran gets a signed-out session of its own. */
+    if (session.mode === 'ONLINE' && !(await this._authenticate(session, cookies)))
+      return { session: this._new(), setCookies };
     return { session, setCookies };
   }
 
@@ -132,28 +138,39 @@ export class SessionStore {
     this._onDidDrop.dispose();
   }
 
-  private async _authenticate(session: Session, cookies: Record<string, string>): Promise<void> {
+  /**
+   * Checks the tokens a request presents. False when a sign-out, a drop or another check
+   * replaced the check it waited on: the session then belongs to someone else's request, and
+   * this one must not touch it nor be answered with it.
+   */
+  private async _authenticate(session: Session, cookies: Record<string, string>): Promise<boolean> {
     const accessToken = cookies[ACCESS_TOKEN_COOKIE];
     const refreshToken = cookies[REFRESH_TOKEN_COOKIE];
     if (!accessToken && !refreshToken) {
       session.tokens = null;
       this._setUser(session, null);
       this._verifications.delete(session.id);
-      return;
+      return true;
     }
+    const key = JSON.stringify([accessToken ?? '', refreshToken ?? '']);
     const known = this._verifications.get(session.id);
-    if (known?.pending) return known.pending;
+    if (known?.pending) {
+      /** Other tokens wait for that check, then get their own: two at once would race on the session. */
+      await known.pending;
+      if (known.superseded) return false;
+      if (known.key !== key) return this._authenticate(session, cookies);
+      return true;
+    }
     if (known?.rejectedUntil !== undefined) {
-      if (known.token === `${accessToken}\0${refreshToken}` && Date.now() < known.rejectedUntil)
-        return;
+      if (known.token === key && Date.now() < known.rejectedUntil) return true;
       this._verifications.delete(session.id);
     }
     if (known && (accessToken === known.token || (accessToken && accessToken === known.replaced)))
-      return;
+      return true;
     const presented = { accessToken: accessToken ?? '', refreshToken: refreshToken ?? '' };
     /** Checked on a copy: the session keeps its verified tokens until the API accepts these. */
     const candidate: Session = { ...session, tokens: presented };
-    const verification: Verification = { token: presented.accessToken };
+    const verification: Verification = { token: presented.accessToken, key };
     const signOut = () => {
       session.tokens = null;
       this._setUser(session, null);
@@ -161,13 +178,19 @@ export class SessionStore {
     const reject = () => {
       signOut();
       this._verifications.set(session.id, {
-        token: `${accessToken}\0${refreshToken}`,
+        token: key,
         rejectedUntil: Date.now() + REJECTED_TTL_MS,
       });
+    };
+    /** A sign-out or a drop while this check ran replaced it: its answer no longer applies. */
+    const current = () => {
+      if (this._verifications.get(session.id) !== verification) verification.superseded = true;
+      return !verification.superseded;
     };
     verification.pending = this._options.verify(candidate).then(
       (user) => {
         delete verification.pending;
+        if (!current()) return;
         if (!user || !candidate.tokens) return reject();
         session.tokens = candidate.tokens;
         this._setUser(session, user);
@@ -176,9 +199,9 @@ export class SessionStore {
       },
       (error: unknown) => {
         delete verification.pending;
+        if (!current()) return;
         if (error instanceof RpcError && error.code !== 'UNAVAILABLE') return reject();
-        if (this._verifications.get(session.id) === verification)
-          this._verifications.delete(session.id);
+        this._verifications.delete(session.id);
         const verified =
           session.tokens?.accessToken === presented.accessToken &&
           session.tokens.refreshToken === presented.refreshToken;
@@ -186,7 +209,8 @@ export class SessionStore {
       },
     );
     this._verifications.set(session.id, verification);
-    return verification.pending;
+    await verification.pending;
+    return !verification.superseded;
   }
 
   /**

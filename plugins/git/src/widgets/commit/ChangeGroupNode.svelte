@@ -21,6 +21,8 @@
     ondiff: (row: FileRow) => void;
     /** Id of a row or of the group node (`group:<id>`), for the list's active descendant. */
     idOf: (stop: string) => string;
+    /** The stop at the keyboard's cursor, outlined while the tree has the focus. */
+    cursor: string | undefined;
   }
 
   const {
@@ -35,6 +37,7 @@
     oncheck,
     ondiff,
     idOf,
+    cursor,
   }: Props = $props();
   const { actions: act } = getSession();
   const count = $derived(group.rows.filter((row) => checked.has(row.file.path)).length);
@@ -43,11 +46,12 @@
 {#snippet fileRow(row: FileRow, checkable: boolean)}
   <li
     id={idOf(row.file.path)}
-    role="option"
+    role="treeitem"
     aria-label={row.file.path}
     aria-describedby={`${idOf(row.file.path)}-status`}
     aria-selected={selected.includes(row.file.path)}
     class:selected={selected.includes(row.file.path)}
+    class:cursor={cursor === row.file.path}
     data-path={row.file.path}
     title={`${row.title}: ${row.file.path}`}
     onclick={(event) => onselect(event, row.file.path)}
@@ -81,6 +85,7 @@
       <Button
         size="sm"
         variant="ghost"
+        aria-label={`Mark resolved: ${row.file.path}`}
         onclick={(event) => {
           event.stopPropagation();
           void act.markResolved(row.file.path);
@@ -90,15 +95,18 @@
   </li>
 {/snippet}
 
-<section aria-label={group.title}>
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+<div
+  id={idOf(`group:${group.id}`)}
+  role="treeitem"
+  aria-selected={active}
+  aria-expanded={!folded}
+  aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? 'file' : 'files'}${group.checkable ? `, ${count} included` : ''}`}
+>
   <div
-    id={idOf(`group:${group.id}`)}
     class="group"
     class:selected={active}
-    role="button"
-    aria-expanded={!folded}
-    aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? 'file' : 'files'}${group.checkable ? `, ${count} included` : ''}`}
+    class:cursor={cursor === `group:${group.id}`}
+    role="presentation"
     onclick={onselectgroup}
   >
     <button
@@ -106,8 +114,6 @@
       class="chevron"
       tabindex="-1"
       aria-hidden="true"
-      aria-expanded={!folded}
-      aria-label={`${folded ? 'Expand' : 'Collapse'} ${group.title}`}
       onclick={(event) => {
         event.stopPropagation();
         onfold(!folded);
@@ -119,7 +125,6 @@
       <input
         type="checkbox"
         tabindex="-1"
-        aria-hidden="true"
         aria-label={`Include all: ${group.title}`}
         checked={group.rows.length > 0 && count === group.rows.length}
         indeterminate={count > 0 && count < group.rows.length}
@@ -136,7 +141,7 @@
     <span class="count">{group.rows.length} {group.rows.length === 1 ? 'file' : 'files'}</span>
   </div>
   {#if !folded}
-    <ul role="listbox" aria-multiselectable="true" aria-label={`${group.title}: files`}>
+    <ul role="group" aria-label={`${group.title}: files`}>
       {#each group.rows.slice(0, MAX_ROWS) as row (row.file.path)}
         {@render fileRow(row, group.checkable)}
       {/each}
@@ -148,7 +153,7 @@
       </p>
     {/if}
   {/if}
-</section>
+</div>
 
 <style>
   input[type='checkbox'] {
@@ -196,6 +201,11 @@
     cursor: default;
     user-select: none;
     white-space: nowrap;
+  }
+  :global(.scroll:focus) li.cursor,
+  :global(.scroll:focus) .group.cursor {
+    outline: 1px solid var(--nf-color-focus);
+    outline-offset: -1px;
   }
   .name {
     min-width: 0;
