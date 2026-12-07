@@ -30,6 +30,14 @@ const HOSTED_CONFIG = [
   ['credential.helper', ''],
 ] as const;
 
+/**
+ * A hosted editor's git also writes a committed link (`link -> /`) as a plain file, in what it
+ * clones, pulls or checks out from now on. A clone made before keeps the links it has: the file
+ * API still checks where every path leads. An untrusted local folder keeps its links (the user's
+ * own checkout).
+ */
+const SERVER_CONFIG = [...HOSTED_CONFIG, ['core.symlinks', 'false']] as const;
+
 /** Git CLI wrapper; operations on the same repository are serialized. */
 export class GitService {
   private readonly _mutex = new KeyedMutex();
@@ -427,7 +435,9 @@ export class GitService {
         GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C',
         ...(batchSsh && { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
-        ...(hosted ? withGitConfig(extraEnv, HOSTED_CONFIG) : extraEnv),
+        ...(hosted
+          ? withGitConfig(extraEnv, this._env.mode === 'ONLINE' ? SERVER_CONFIG : HOSTED_CONFIG)
+          : extraEnv),
       },
       ...(network && { signal: AbortSignal.timeout(this._networkTimeoutMs) }),
     }).done;

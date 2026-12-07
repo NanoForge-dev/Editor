@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 
 import type { AppModel, ProjectModel } from '@nanoforge-dev/editor-protocol';
 import { joinPath } from '@nanoforge-dev/editor-protocol';
@@ -202,17 +202,35 @@ export const resolveLibraries = (
   return diagnostics;
 };
 
+/**
+ * A config path of the app at `root` as a normalized project path, or nothing when it leaves the
+ * project: an untrusted folder's config chooses it, and the build output is served (`/runtime/`).
+ */
+const inProject = (root: string, path: string): string | undefined => {
+  const slashed = path.replaceAll('\\', '/');
+  if (slashed.startsWith('/') || /^[a-z]:/i.test(slashed)) return undefined;
+  const joined = posix.normalize(joinPath(root, slashed));
+  if (joined === '..' || joined.startsWith('../')) return undefined;
+  return joined === '.' ? '' : joined;
+};
+
 const toApp = async (
   projectRoot: string,
   appRoot: string,
   config: ResolvedConfig,
   uses: Map<string, LibraryUses>,
+  diagnostics: Diagnostic[],
 ): Promise<AppModel | undefined> => {
   if (config.type === 'workspace') return undefined;
   const root = toPosix(relative(projectRoot, appRoot));
   const pkg = await readJson<PackageJson>(join(appRoot, 'package.json'));
   const name = pkg?.name ?? (basename(appRoot) || 'app');
-  const at = (path: string) => joinPath(root, path);
+  const escaping: string[] = [];
+  const at = (path: string) => {
+    const inside = inProject(root, path);
+    if (inside === undefined) escaping.push(path);
+    return inside ?? '';
+  };
   const configFile = toPosix(relative(projectRoot, findConfigFile(appRoot) ?? appRoot));
   uses.set(root, {
     configFile,
@@ -225,41 +243,50 @@ const toApp = async (
     }),
   });
 
-  if (config.type === 'lib') {
-    return {
-      id: root,
-      name,
-      type: 'lib',
-      root,
-      language: 'ts',
-      dirs: {
-        assets: at(config.dir.assets),
-        components: at(config.dir.components),
-        systems: at(config.dir.systems),
-        scenes: at(config.dir.scenes),
-      },
-      ...(await engineLibsOf(appRoot, projectRoot, pkg)),
-      libraries: [],
-    };
+  const app: AppModel =
+    config.type === 'lib'
+      ? {
+          id: root,
+          name,
+          type: 'lib',
+          root,
+          language: 'ts',
+          dirs: {
+            assets: at(config.dir.assets),
+            components: at(config.dir.components),
+            systems: at(config.dir.systems),
+            scenes: at(config.dir.scenes),
+          },
+          ...(await engineLibsOf(appRoot, projectRoot, pkg)),
+          libraries: [],
+        }
+      : {
+          id: root,
+          name,
+          type: config.type,
+          root,
+          language: config.language,
+          dirs: {
+            assets: at(config.dir.assets),
+            components: at(config.dir.components),
+            systems: at(config.dir.systems),
+            scenes: at(config.dir.scenes),
+          },
+          entryFile: at(config.entryFile),
+          editorEntryFile: at(config.editor.entryFile),
+          outDir: at(config.out.dir),
+          ...(await engineLibsOf(appRoot, projectRoot, pkg)),
+          libraries: [],
+        };
+  if (escaping.length) {
+    diagnostics.push({
+      path: configFile,
+      message: `${escaping.join(', ')} leaves the project: config paths stay inside it`,
+      severity: 'error',
+    });
+    return undefined;
   }
-  return {
-    id: root,
-    name,
-    type: config.type,
-    root,
-    language: config.language,
-    dirs: {
-      assets: at(config.dir.assets),
-      components: at(config.dir.components),
-      systems: at(config.dir.systems),
-      scenes: at(config.dir.scenes),
-    },
-    entryFile: at(config.entryFile),
-    editorEntryFile: at(config.editor.entryFile),
-    outDir: at(config.out.dir),
-    ...(await engineLibsOf(appRoot, projectRoot, pkg)),
-    libraries: [],
-  };
+  return app;
 };
 
 /**
@@ -308,7 +335,7 @@ export const discoverProject = async (input: DiscoveryInput): Promise<ProjectMod
   const rootConfig = await load(root);
   if (!rootConfig) return model();
   if (rootConfig.type !== 'workspace') {
-    const app = await toApp(root, root, rootConfig, uses);
+    const app = await toApp(root, root, rootConfig, uses, diagnostics);
     if (app) apps.push(app);
     return model();
   }
@@ -327,7 +354,7 @@ export const discoverProject = async (input: DiscoveryInput): Promise<ProjectMod
       });
       continue;
     }
-    const app = await toApp(root, appRoot, config, uses);
+    const app = await toApp(root, appRoot, config, uses, diagnostics);
     if (app) apps.push(app);
   }
   diagnostics.push(...resolveLibraries(apps, uses));
