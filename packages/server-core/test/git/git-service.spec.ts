@@ -306,6 +306,8 @@ describe('an untrusted folder', () => {
     raw(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'inner');
     raw(root, 'commit', '-q', '-m', 'submodule');
     const sub = join(root, 'inner');
+    raw(sub, 'config', 'user.name', 'Test');
+    raw(sub, 'config', 'user.email', 'test@example.com');
     const marks = join(workspace, 'untrusted-submodule-marks');
     mkdirSync(marks);
     write(sub, '.gitattributes', '*.txt filter=evil\n');
