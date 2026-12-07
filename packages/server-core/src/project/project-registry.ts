@@ -249,7 +249,22 @@ export class ProjectRegistry implements Disposable {
     this._onDidClose.dispose();
   }
 
+  /**
+   * Checks that a local folder could be opened, without opening it or running its code: throws as
+   * `open` does (FORBIDDEN on a hosted editor or outside the root folder, NOT_FOUND).
+   */
+  async locate(path: string): Promise<void> {
+    await this._localFolder(path);
+  }
+
   private async _openLocal(path: string): Promise<OpenProject> {
+    const real = await this._localFolder(path);
+    const trusted = await this.trust.isTrusted(real);
+    return this._getOrCreate(shortHash(real), real, { path: real }, real, trusted);
+  }
+
+  /** The real path of a local project's folder, inside the root folder. */
+  private async _localFolder(path: string): Promise<string> {
     if (this._env.mode === 'ONLINE') {
       throw new RpcError('FORBIDDEN', 'Local projects cannot be opened on a hosted editor');
     }
@@ -260,9 +275,7 @@ export class ProjectRegistry implements Disposable {
     }
     const info = await stat(target).catch(() => undefined);
     if (!info?.isDirectory()) throw new RpcError('NOT_FOUND', `No project directory at ${path}`);
-    const real = await realpath(target);
-    const trusted = await this.trust.isTrusted(real);
-    return this._getOrCreate(shortHash(real), real, { path: real }, real, trusted);
+    return realpath(target);
   }
 
   private async _openGateway(session: Session, gatewayId: string): Promise<OpenProject> {

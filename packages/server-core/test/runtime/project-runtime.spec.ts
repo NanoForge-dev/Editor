@@ -23,6 +23,7 @@ import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { loadEnv } from '../../src/env/load-env';
 import { parseBuildOutput } from '../../src/runtime/build-orchestrator';
 import { parseDotenv, splitGameEnv } from '../../src/runtime/game-env';
+import { ProjectRuntime } from '../../src/runtime/project-runtime';
 import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer } from '../../src/server/editor-server.type';
 import { TEST_ORIGIN, createLoopbackClient, openTrustedProject } from '../../src/testing';
@@ -265,6 +266,24 @@ describe('runtime', () => {
     await server.stopServer('apps/server');
     expect(Date.now() - started).toBeLessThan(3000);
     expect(events.at(-1)).toMatchObject({ type: 'server', state: 'exited' });
+  });
+
+  it('forgets a game server that fails to start', async () => {
+    await runtime().build({ project, apps: ['apps/server'] });
+    const dataDir = join(workspace, 'data-folder-is-a-file');
+    writeFileSync(dataDir, '');
+    const failing = new ProjectRuntime(
+      editor.projects.get({ mode: 'OFFLINE' } as never, project),
+      editor.cli,
+      { ...editor.env, dataDir },
+      editor.logs.getLogger('test'),
+    );
+    try {
+      await expect(failing.startServer('apps/server')).rejects.toThrow(/ENOTDIR|EEXIST/);
+      expect(failing.servers()).toEqual([]);
+    } finally {
+      failing.dispose();
+    }
   });
 });
 

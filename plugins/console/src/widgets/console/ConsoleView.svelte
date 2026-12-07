@@ -93,33 +93,49 @@
       unsubscribe();
     };
   });
-  const lines = $derived.by(() => {
+  /**
+   * Every revision derives new values from the store's own array: no copy of the whole buffer.
+   * A `$derived` returning `store.lines` itself would never update (same array), so each reads
+   * `revision`.
+   */
+  const lineCount = $derived.by(() => {
     void revision;
-    return [...store.lines];
+    return store.lines.length;
   });
 
   const needle = $derived(query.trim().toLowerCase());
-  const visible = $derived(
-    lines.filter(
+  const hiddenSet = $derived(new Set(hidden));
+  const visible = $derived.by(() => {
+    void revision;
+    return store.lines.filter(
       (line) =>
         groups[line.group] &&
         levels[line.level] &&
-        !hidden.includes(line.source) &&
+        !hiddenSet.has(line.source) &&
         (!needle ||
           line.text.toLowerCase().includes(needle) ||
           line.source.toLowerCase().includes(needle)),
-    ),
-  );
+    );
+  });
 
   /** Lines per group, and the warnings and errors a hidden group holds. */
-  const stats = $derived(consoleStats(lines));
+  const stats = $derived.by(() => {
+    void revision;
+    return consoleStats(store.lines);
+  });
 
   const toggleSource = (source: string) => {
     hidden = hidden.includes(source)
       ? hidden.filter((other) => other !== source)
       : [...hidden, source];
   };
-  const menu = $derived(sourcesMenu(lines, hidden, toggleSource, () => (hidden = [])));
+  /** Built only while the menu is open: closed, a log frame doesn't pay for it. */
+  let sourcesOpen = $state(false);
+  const menu = $derived.by(() => {
+    if (!sourcesOpen) return [];
+    void revision;
+    return sourcesMenu(store.lines, hidden, toggleSource, () => (hidden = []));
+  });
 
   const exists = (path: string) =>
     services.tryGet(ProjectServiceToken)?.current.get()?.fs.entry(path)?.kind === 'file';
@@ -200,7 +216,7 @@
 <div class="console">
   <div class="toolbar">
     <GroupChips bind:groups {stats} />
-    <Menu items={menu}>
+    <Menu items={menu} bind:open={sourcesOpen}>
       {#snippet trigger({ props })}
         <IconButton {...props} icon="list-filter" label="Sources" pressed={hidden.length > 0} />
       {/snippet}
@@ -231,8 +247,8 @@
         <div class="empty">
           <EmptyState
             icon="square-terminal"
-            title={lines.length ? 'No lines match the filters' : 'Nothing logged yet'}
-            description={lines.length
+            title={lineCount ? 'No lines match the filters' : 'Nothing logged yet'}
+            description={lineCount
               ? 'Show more groups, sources or levels, or change the search.'
               : 'Game, build and task output appears here.'}
           />

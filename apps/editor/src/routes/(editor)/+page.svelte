@@ -93,10 +93,11 @@
       error = reason instanceof Error ? reason.message : String(reason);
     }
   };
+  /** The dialog stays open until the project is made: a failure shows in it, entries kept. */
   const create = () =>
     run('Creating project (nf new)', async () => {
-      creating = false;
       const { id } = await projectsApi.create(draft);
+      creating = false;
       return id;
     });
 
@@ -148,16 +149,24 @@
           />
           <Button type="submit" disabled={!path.trim() || !!busy}>Open</Button>
         </form>
-        <Button variant="primary" icon="plus" disabled={!!busy} onclick={() => (creating = true)}
-          >New project</Button
+        <Button
+          variant="primary"
+          icon="plus"
+          disabled={!!busy}
+          onclick={() => {
+            error = undefined;
+            creating = true;
+          }}>New project</Button
         >
       {/if}
     </section>
 
     <Welcome disabled={!!busy} onstart={tutorial} />
 
-    {#if busy}<p class="status" role="status">{busy}…</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if !creating}
+      {#if busy}<p class="status" role="status">{busy}…</p>{/if}
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {/if}
 
     {#if gateways.length}
       <section aria-labelledby="gateways-title">
@@ -214,6 +223,8 @@
 
 <Dialog
   bind:open={creating}
+  beforeclose={() => !busy}
+  onclose={() => (error = undefined)}
   title="New project"
   description="Creates a NanoForge game workspace with nf new."
 >
@@ -221,7 +232,7 @@
     class="create"
     onsubmit={(event) => {
       event.preventDefault();
-      if (draft.name && !nameError) void create();
+      if (draft.name && !nameError && !busy) void create();
     }}
   >
     <label>
@@ -265,8 +276,16 @@
       <span>Multiplayer (adds a server app)</span>
     </div>
     <Checkbox label="Install dependencies" bind:checked={draft.install} />
+    {#if busy}<p class="status" role="status">{busy}…</p>{/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="buttons">
-      <Button onclick={() => (creating = false)}>Cancel</Button>
+      <Button
+        onclick={() => {
+          if (busy) return;
+          creating = false;
+          error = undefined;
+        }}>Cancel</Button
+      >
       <Button variant="primary" type="submit" disabled={!draft.name || !!nameError}
         >Create project</Button
       >

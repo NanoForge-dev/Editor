@@ -35,7 +35,7 @@ The NanoForge editor, rewritten from scratch. The full plan, with status per pha
   - The shell cwd resets after each command: `cd` inside each command.
 - **Ports.**
   - 5174 is the user's own dev server: don't touch it. Use `EDITOR_API_PORT` for another dev server.
-  - The e2e tests use port 4790.
+  - The e2e tests use port 4790, and `e2e/online-signed-out.spec.ts` starts a hosted editor of its own on 4791: it fails at once when something already answers there.
 
 ## Commands
 
@@ -80,7 +80,7 @@ pnpm e2e:last-failure   # error-context.md of the last failed test, its last fra
 - E2E specs import `test` and `expect` from `./test` (`e2e/test.ts`), not from `@playwright/test`: its fixture fails a test when a page throws an uncaught error (known noise goes in its `IGNORED` list), and another stops the game a test leaves playing.
 - **Never sleep to wait for a save:** `await saved(page)` (`e2e/helpers.ts`) waits for `data-nf-saved` on the page, set while no layout, panel state, settings write or account push is pending (`SettingsService.pending`; a debounce holds a pending save with `settings.hold()`).
 - `/kit` (dev server only, 404 in a build) shows every kit component in both themes, and the floating layers' order over a dialog.
-- E2E specs open projects with `openProject(page, path)` (`e2e/helpers.ts`): `/load?path=` asks before opening a folder that is not an exact recent path (a relative path always asks), and the helper answers **Trust and open**. Server and runtime unit tests open projects with `openTrustedProject` (`@nanoforge-dev/editor-server-core/testing`): a fresh data folder trusts nothing.
+- E2E specs open projects with `openProject(page, path)` (`e2e/helpers.ts`): `/load?path=` asks before opening a folder that is not an exact recent path (a relative path always asks), and the helper answers **Trust and open**. A folder that can't be opened (missing, outside the root folder) gets its error without the prompt (`projects.locate`): go to `/load?path=` directly for it, not through `openProject`. Server and runtime unit tests open projects with `openTrustedProject` (`@nanoforge-dev/editor-server-core/testing`): a fresh data folder trusts nothing.
 - The editor server answers only to loopback host names and `ALLOWED_HOSTS` (DNS rebinding guard): a dev server reached by another name needs it.
 - `EDITOR_TOKEN` (off by default; `random` makes one per start): a local editor then answers only to a browser that opened the link it prints (`?token=`, which sets an HttpOnly cookie). Dev server and e2e run without it.
 - The editor's page has a Content Security Policy (`packages/server-core/src/http/shell-csp.ts`; inline scripts by hash, read from `index.html`). A local editor allows `'unsafe-eval'` (the engine's ECS is Emscripten WebAssembly, whose bindings compile strings); a hosted one does not. The e2e fixture fails a test on any CSP violation: a new kind of resource (another origin, a worker type) needs the policy changed with it.
@@ -219,7 +219,7 @@ Everything in our registry has a `nanoforge.manifest.json` and a name `@scope/na
   - Lint wants `SvelteSet`/`SvelteMap` for mutable collections. For a throwaway copy, disable `svelte/prefer-svelte-reactivity` on that line.
 - **Docks (IntelliJ tool windows):** six slots (`bottom` is the bottom row's left part, `bottomRight` its right part). Their panels are icons in the left and right stripes (`ToolStripe.svelte`), and a docked stack shows only the active panel's header. Clicking the icon of a shown panel **hides its slot**: in e2e, use `showPanel`/`panelTab` (`e2e/helpers.ts`), never a bare click on a panel's tab. Floats keep a tab strip. A dock's icon shows before its plugin activates: built-in widget icons live in the kit (`icons.ts`).
 - **Kit z-order:** dock 10 < float 100 < tour 1500 < dialog 2000 < menu 2500 < toast 3000. Menus, selects and tooltips must open above dialogs.
-- **Menus:** checked menu entries are plain `menuitem`s with a check icon (no `menuitemcheckbox` role).
+- **Menus:** an entry with `checked` set (true or false) is a toggle: a `menuitemcheckbox` with `aria-checked` and a check icon when on (`MenuEntries.svelte`, also used by `context-menu.svelte`). With `radio: true` it is one choice of several (`menuitemradio`: setting scopes, game resolutions). In e2e, find them by those roles, not `menuitem`. A manifest menu item's `checked` clause can read a setting with `config.<setting key>`, so its state shows before the plugin activates; the command still needs an `onCommand:` activation to work then.
 - **Actions and shortcuts:**
   - An _action_ is a command with its arguments (`actionId`). The palette and the keymap page list `listActions`: titled commands, plus menu entries that give arguments.
   - A command that needs arguments sets `palette: false` (in `commands.register` or in the manifest), or it shows in the palette and does nothing.
