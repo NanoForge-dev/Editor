@@ -64,6 +64,11 @@ export class ProjectService implements Disposable {
     if (this._current.get() === current) this.close();
   }
 
+  /** Throws, as `open` would, when a local folder can't be opened: nothing opens, no code runs. */
+  async locate(path: string): Promise<void> {
+    await this._rpc.api(ProjectsContract).locate({ path });
+  }
+
   recent(): Promise<RecentProject[]> {
     return this._rpc.api(ProjectsContract).recent(null);
   }

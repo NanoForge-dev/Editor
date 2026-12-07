@@ -8,14 +8,23 @@ test('the trust prompt takes focus and reads its warning', async ({ page }) => {
   await expect(title).toHaveAccessibleDescription(/lets the editor run its code/);
 });
 
-test('an error that replaces the loading view takes focus', async ({ page }) => {
-  await page.goto('/load?path=missing-folder');
+test('an error that replaces the trust prompt takes focus', async ({ page }) => {
+  await page.route('**/rpc/projects.open', (route) => route.abort());
+  await page.goto('/load?path=pong');
   await page.getByRole('button', { name: 'Open in restricted mode', exact: true }).click();
+  const title = page.getByRole('heading', { name: 'pong could not be opened' });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveAccessibleDescription(/Try again/);
+});
+
+test('a missing folder says so without asking to trust it', async ({ page }) => {
+  await page.goto('/load?path=missing-folder');
   const title = page.getByRole('heading', { name: 'No project folder at missing-folder' });
   await expect(title).toBeFocused();
   await expect(title).toHaveAccessibleDescription(
     /Check the path.*No project directory at missing-folder/,
   );
+  await expect(page.getByRole('button', { name: 'Trust and open' })).toHaveCount(0);
 });
 
 test('the error of a project page takes focus', async ({ page }) => {
