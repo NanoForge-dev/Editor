@@ -134,7 +134,7 @@ test('installs a plugin from the marketplace, updates it and uninstalls it', asy
 test('installs a package with its dependency, updates it and uninstalls it', async ({ page }) => {
   await open(page);
   let dialog = await openPackages(page);
-  const details = dialog.getByLabel('Package details');
+  const details = dialog.getByRole('region', { name: 'Package details' });
   const results = dialog.getByRole('list', { name: 'Registry packages' });
   await dialog.getByRole('textbox', { name: 'Search packages' }).fill('shape components');
   await expect(results.getByRole('button')).toHaveCount(1);
