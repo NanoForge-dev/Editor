@@ -130,7 +130,7 @@ test('shows and hides panels from the tool window stripes, and docks one bottom 
 
   await page.getByRole('button', { name: 'Hide Files' }).click();
   await expect(tree).toHaveCount(0);
-  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'View', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Panels' }).click();
   await page.getByRole('menuitem', { name: 'Files', exact: true }).click();
   await expect(tree).toBeVisible();
@@ -155,7 +155,7 @@ test('runs a local plugin built against the shared runtime', async ({ page }) =>
   const logs: string[] = [];
   page.on('console', (message) => logs.push(message.text()));
   await openPong(page);
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Say hello twice' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect
@@ -212,7 +212,7 @@ test('a simple layout shows the main panels only, all panels come back from the 
 }) => {
   await openPong(page);
   const layouts = async (entry: string) => {
-    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'View', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Layouts' }).click();
     await page.getByRole('menuitem', { name: entry }).click();
   };
@@ -241,4 +241,21 @@ test('says what each screen is for', async ({ page }) => {
   await expect(
     screens.getByRole('tab', { name: 'Project', exact: true }),
   ).toHaveAccessibleDescription(/apps and shared libraries/);
+});
+
+test('opens the menu of a floating tab and docks it back by dragging', async ({ page }) => {
+  await openPong(page);
+  await panelTab(page, 'Console').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Float' }).click();
+  const float = page.getByRole('dialog', { name: /\(floating\)$|^Floating panel$/ });
+  const tab = float.getByRole('tab', { name: 'Console' });
+  await tab.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Maximize' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await drag(page, tab, stackOf(page, 'Files'));
+  await expect(float).toHaveCount(0);
+  await expect(stackOf(page, 'Files')).toHaveAttribute('data-contains', /console\.console/);
+  await resetLayout(page);
+  await saved(page);
 });

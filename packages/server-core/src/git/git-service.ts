@@ -58,6 +58,14 @@ const DRIVER_COMMAND =
 /** Restricted mode also never reaches a remote: no lazy fetch of a missing object, no transport. */
 const RESTRICTED_CONFIG = [...HOSTED_CONFIG, ['protocol.allow', 'never']] as const;
 
+/**
+ * A hosted editor's git also writes a committed link (`link -> /`) as a plain file, in what it
+ * clones, pulls or checks out from now on. A clone made before keeps the links it has: the file
+ * API still checks where every path leads. An untrusted local folder keeps its links (the user's
+ * own checkout).
+ */
+const SERVER_CONFIG = [...HOSTED_CONFIG, ['core.symlinks', 'false']] as const;
+
 /** Git CLI wrapper; operations on the same repository are serialized. */
 export class GitService {
   private readonly _mutex = new KeyedMutex();
@@ -454,7 +462,7 @@ export class GitService {
           ...RESTRICTED_CONFIG,
           ...(await this._restrictedDrivers(cwd)).map((key) => [key, ''] as const),
         ]
-      : HOSTED_CONFIG;
+      : SERVER_CONFIG;
     const batchSsh =
       network &&
       !process.env.GIT_SSH_COMMAND &&

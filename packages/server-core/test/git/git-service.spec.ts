@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -347,6 +348,27 @@ describe('an untrusted folder', () => {
     ).toEqual(refused.map(() => 'FORBIDDEN'));
     expect(raw(root, 'stash', 'list')).toContain('stash@{0}');
     expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('two\n');
+  });
+});
+
+describe('links in a repository', () => {
+  it('are checked out as plain files by a hosted editor, in a clone and a pull', async () => {
+    const hosted = new GitService(
+      loadEnv(
+        { NODE_ENV: 'test', PUBLIC_MODE: 'ONLINE', API_KEY: 'k', FS_ROOT: workspace },
+        workspace,
+      ),
+    );
+    const source = await repository('linked-source');
+    symlinkSync('/etc', join(source, 'host'));
+    await git.commit(source, 'a link', { all: true });
+    const target = join(workspace, 'linked-clone');
+    await hosted.clone(source, target);
+    symlinkSync('/', join(source, 'root'));
+    await git.commit(source, 'another link', { all: true });
+    await hosted.pull(target, source);
+    for (const name of ['host', 'root'])
+      expect(lstatSync(join(target, name)).isSymbolicLink(), name).toBe(false);
   });
 });
 

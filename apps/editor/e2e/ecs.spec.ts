@@ -401,12 +401,16 @@ test('a layout warning of a component shows in Problems, at its declaration', as
       position.replace('constructor(x: number', 'constructor(/** @preset vector.x */ x: number'),
     ),
   );
+  const problems = page.getByRole('tree', { name: 'Problems' });
+  const warning = problems.getByRole('treeitem', {
+    name: /Position: The preset "vector" needs/,
+    level: 2,
+  });
   try {
     await showPanel(page, 'Problems');
-    const file = page
-      .getByRole('list', { name: 'Problems' })
-      .getByRole('listitem', { name: 'apps/client/src/components/components.ts' });
-    const warning = file.getByRole('button', { name: /Position: The preset "vector" needs/ });
+    await expect(problems.getByRole('treeitem', { name: /components\.ts/, level: 1 })).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(warning).toBeVisible({ timeout: 15_000 });
     await warning.click();
     await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(
@@ -415,9 +419,7 @@ test('a layout warning of a component shows in Problems, at its declaration', as
   } finally {
     writeFileSync(COMPONENTS, before);
   }
-  await expect(
-    page.getByRole('button', { name: /Position: The preset "vector" needs/ }),
-  ).toHaveCount(0, { timeout: 15_000 });
+  await expect(warning).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('runs an action another plugin adds to entities', async ({ page }) => {

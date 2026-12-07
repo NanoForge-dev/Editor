@@ -1,9 +1,19 @@
-import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  ProjectsContract,
   RuntimeContract,
   type RuntimeEvent,
   runtimeOutputPath,
@@ -273,6 +283,48 @@ describe('runtime', () => {
       expect(failing.servers()).toEqual([]);
     } finally {
       failing.dispose();
+    }
+  });
+});
+
+describe('runtime of a folder that is not trusted', () => {
+  /** A pong copy with a built client output, opened without trust. */
+  const untrusted = async (name: string) => {
+    const root = join(workspace, name);
+    cpSync(join(import.meta.dirname, '../fixtures/pong-network'), root, { recursive: true });
+    mkdirSync(join(root, 'apps/client/dist'));
+    writeFileSync(join(root, 'apps/client/dist/main.js'), 'export const main = async () => {};\n');
+    const opened = await client.api(ProjectsContract).open({ path: name });
+    expect(opened.trusted).toBe(false);
+    return opened.id;
+  };
+  const get = async (path: string) =>
+    (await editor.fetch(new Request(`${TEST_ORIGIN}${path}`)))!.status;
+
+  it('serves no build output and gives no manifest', async () => {
+    const id = await untrusted('untrusted');
+    expect(await get(`${runtimeOutputPath(id, 'apps/client')}main.js`)).toBe(404);
+    await expect(
+      client.api(RuntimeContract).manifest({ project: id, app: 'apps/client' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+});
+
+describe('runtime output that leaves the project', () => {
+  it('serves nothing through an output folder linked outside of the project', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'nf-outside-'));
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    const root = join(workspace, 'linked');
+    cpSync(join(import.meta.dirname, '../fixtures/pong-network'), root, { recursive: true });
+    symlinkSync(outside, join(root, 'apps/client/dist'));
+    try {
+      const id = await openTrustedProject(client, 'linked');
+      const response = (await editor.fetch(
+        new Request(`${TEST_ORIGIN}${runtimeOutputPath(id, 'apps/client')}secret.txt`),
+      ))!;
+      expect(response.status).toBe(404);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 });

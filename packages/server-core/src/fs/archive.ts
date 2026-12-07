@@ -13,9 +13,6 @@ const LEFT_OUT = [TRASH_DIR, PACKAGES_DIR];
 /** From this size on, a file is compressed in a worker (as fflate's `zip()` does). */
 const ASYNC_FROM_BYTES = 160_000;
 
-const leftOut = (path: string) =>
-  LEFT_OUT.some((folder) => path === folder || path.startsWith(`${folder}/`));
-
 /**
  * Zips a folder of the project as a stream: one file read at a time, as the reader asks for
  * more (the next once the last is zipped), so a large folder is never held in memory. A file
@@ -28,8 +25,9 @@ export const archiveFolder = async (
   maxBytes = MAX_ARCHIVE_BYTES,
 ): Promise<ReadableStream<Uint8Array>> => {
   const prefix = path ? `${path}/` : '';
-  const files = (await fs.list(path, true)).filter(
-    (entry) => entry.kind === 'file' && !leftOut(entry.path),
+  /** Sizes only: the zip never uses the hashes, and its first byte would wait for them. */
+  const files = (await fs.list(path, true, { hash: false, leaveOut: LEFT_OUT })).filter(
+    (entry) => entry.kind === 'file',
   );
   const total = files.reduce((sum, entry) => sum + entry.size, 0);
   if (total > maxBytes)
