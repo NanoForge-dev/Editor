@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type LogEntry, LoggerService, type PluginManifest } from '@nanoforge-dev/editor-kernel';
 import { RpcRouter } from '@nanoforge-dev/editor-rpc';
@@ -268,7 +268,10 @@ describe('ServerPluginHost', () => {
     const failing = host.activate(
       plugin('dev', '@acme/a', 'dev', { activate: 'throw new Error("boom")' }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(
+      () => expect(events.filter((event) => event === 'project on')).toHaveLength(2),
+      { timeout: 5_000 },
+    );
     const closing = host.syncProject([]);
     release();
     await Promise.all([failing, closing]);
