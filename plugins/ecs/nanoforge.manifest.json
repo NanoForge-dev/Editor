@@ -27,6 +27,13 @@
     "onWidget:ecs.systems",
     "onCommand:ecs.addEntity",
     "onCommand:ecs.removeEntity",
+    "onCommand:ecs.sceneZoomIn",
+    "onCommand:ecs.sceneZoomOut",
+    "onCommand:ecs.sceneFit",
+    "onCommand:ecs.scenePanLeft",
+    "onCommand:ecs.scenePanRight",
+    "onCommand:ecs.scenePanUp",
+    "onCommand:ecs.scenePanDown",
     "onWidget:code-editor.script",
     "onWidget:viewport.scene"
   ],
@@ -93,6 +100,93 @@
         "id": "ecs.removeEntity",
         "title": "Remove selected entity",
         "category": "ECS"
+      },
+      {
+        "id": "ecs.sceneZoomIn",
+        "title": "Zoom in the scene",
+        "category": "ECS"
+      },
+      {
+        "id": "ecs.sceneZoomOut",
+        "title": "Zoom out the scene",
+        "category": "ECS"
+      },
+      {
+        "id": "ecs.sceneFit",
+        "title": "Fit the scene in view",
+        "category": "ECS"
+      },
+      {
+        "id": "ecs.scenePanLeft",
+        "title": "Pan the scene left",
+        "category": "ECS"
+      },
+      {
+        "id": "ecs.scenePanRight",
+        "title": "Pan the scene right",
+        "category": "ECS"
+      },
+      {
+        "id": "ecs.scenePanUp",
+        "title": "Pan the scene up",
+        "category": "ECS"
+      },
+      {
+        "id": "ecs.scenePanDown",
+        "title": "Pan the scene down",
+        "category": "ECS"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "=",
+        "command": "ecs.sceneZoomIn",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Plus",
+        "command": "ecs.sceneZoomIn",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Shift+Plus",
+        "command": "ecs.sceneZoomIn",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "-",
+        "command": "ecs.sceneZoomOut",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "0",
+        "command": "ecs.sceneFit",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Shift+0",
+        "command": "ecs.sceneFit",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Mod+ArrowLeft",
+        "command": "ecs.scenePanLeft",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Mod+ArrowRight",
+        "command": "ecs.scenePanRight",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Mod+ArrowUp",
+        "command": "ecs.scenePanUp",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
+      },
+      {
+        "key": "Mod+ArrowDown",
+        "command": "ecs.scenePanDown",
+        "when": "focusedWidget == 'viewport.scene' && !textInputFocus"
       }
     ],
     "settings": [

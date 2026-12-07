@@ -13,6 +13,7 @@ import {
   type PluginHost,
   type StaticContributionHandler,
   derived,
+  observe,
 } from '@nanoforge-dev/editor-kernel';
 import { CoreSettings, type SettingsService } from '@nanoforge-dev/editor-settings';
 
@@ -162,8 +163,17 @@ export const setupShell = (options: ShellOptions): Shell => {
   contribute(MENU_ITEMS, [
     { menu: 'edit', command: 'history.undo', group: 'history', order: 0, args: [] },
     { menu: 'edit', command: 'history.redo', group: 'history', order: 1, args: [] },
-    { menu: 'view', command: 'appearance.toggleTheme', group: 'z-appearance', order: 0, args: [] },
+    {
+      menu: 'view',
+      command: 'appearance.toggleTheme',
+      title: 'Dark theme',
+      checked: "themeKind == 'dark'",
+      group: 'z-appearance',
+      order: 0,
+      args: [],
+    },
   ]);
+  store.add(observe(themes.current, (theme) => contextKeys.set('themeKind', theme.kind)));
 
   store.add(
     commands.register({

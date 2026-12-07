@@ -10,7 +10,7 @@ Requirements session: 2026-09-27. Built-in plugin in `plugins/history-panel`, th
 
 ## Entries
 
-- **Label**, **time** (relative, e.g. "2 min ago") and **origin**: _you_, a plugin (e.g. codegen), or later a collaborator. Changes of other origins cannot be undone and are shown muted.
+- **Label**, **time** (relative, e.g. "2 min ago") and **origin**: _you_, a plugin (e.g. codegen), or a collaborator (ADR 0008: their operations, not their typing, with their name). Changes of other origins cannot be undone and are shown muted.
 - **Grouped steps**: a transaction (one drag, one codegen operation) is one entry that expands to its steps.
 - **Diff preview**: entries that edit a document show the changed lines, before and after, on hover or focus.
 - The current position is marked. Undone steps (redo) stay listed below it, dimmed.

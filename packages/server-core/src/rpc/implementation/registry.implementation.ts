@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { lstat, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Disposable } from '@nanoforge-dev/editor-kernel';
@@ -7,7 +7,9 @@ import { type InstalledPackage, RegistryContract } from '@nanoforge-dev/editor-p
 import { RpcError, type RpcRouter } from '@nanoforge-dev/editor-rpc';
 import {
   DirectoryRegistry,
+  LOCK_FILE,
   type OutdatedPackage,
+  PACKAGES_FILE,
   ProjectPackages,
   type Registry,
   RegistryClient,
@@ -57,22 +59,54 @@ export const implementRegistryRpc = (
   const localOnly = () => {
     if (env.mode !== 'OFFLINE') throw new RpcError('FORBIDDEN', 'Installing is for local editors');
   };
-  const pluginFolder = (
+  /** Refuses a symbolic link (or junction) on the way from a project's root to `parts`. */
+  const refuseLinks = async (root: string, parts: readonly string[]) => {
+    for (let depth = 1; depth <= parts.length; depth++) {
+      const path = join(root, ...parts.slice(0, depth));
+      if ((await lstat(path).catch(() => undefined))?.isSymbolicLink())
+        throw new RpcError('BAD_REQUEST', `${path} is a symbolic link: refusing to change it`);
+    }
+  };
+  /** Where a plugin goes; for a project, only when it is trusted and the way holds no link. */
+  const pluginFolder = async (
     session: RequestContext['session'],
     target: { name: string; scope: 'user' | 'project'; project?: string | undefined },
+    what: string,
   ) => {
     localOnly();
     if (target.scope === 'user') return join(deps.plugins.installedDir, ...target.name.split('/'));
     if (!target.project) throw new RpcError('BAD_REQUEST', 'A project is needed for this scope');
-    return join(
-      projects.get(session, target.project).root,
-      PROJECT_PLUGINS_DIR,
-      ...target.name.split('/'),
-    );
+    const open = projects.get(session, target.project);
+    projects.assertTrusted(open, what);
+    const parts = [...PROJECT_PLUGINS_DIR.split('/'), ...target.name.split('/')];
+    await refuseLinks(open.root, parts);
+    return join(open.root, ...parts);
   };
-  const packagesOf = (session: RequestContext['session'], project: string) => {
+  /**
+   * Refuses a link as `nf_modules`, an entry in it or an entry of a scope, as the registry lib
+   * does since NanoForge-dev/Editor#248: every change of the packages can reach any of them.
+   */
+  const refuseModuleLinks = async (root: string) => {
+    const list = (path: string) => readdir(path).catch((): string[] => []);
+    await refuseLinks(root, ['nf_modules']);
+    for (const scope of await list(join(root, 'nf_modules'))) {
+      await refuseLinks(root, ['nf_modules', scope]);
+      for (const entry of await list(join(root, 'nf_modules', scope)))
+        await refuseLinks(root, ['nf_modules', scope, entry]);
+    }
+  };
+  /** A project's packages; `what` (a change) needs a trusted project, with no link in its way. */
+  const packagesOf = async (session: RequestContext['session'], project: string, what?: string) => {
     localOnly();
-    return new ProjectPackages(projects.get(session, project).root, registry);
+    const open = projects.get(session, project);
+    if (what) {
+      projects.assertTrusted(open, what);
+      await refuseModuleLinks(open.root);
+      /** Registry 3.0.1 reads these through a link and writes tsconfig.json through one. */
+      for (const file of ['tsconfig.json', PACKAGES_FILE, LOCK_FILE])
+        await refuseLinks(open.root, [file]);
+    }
+    return new ProjectPackages(open.root, registry);
   };
   /** The project's packages; without the registry, without what is newer. */
   const listPackages = async (packages: ProjectPackages): Promise<InstalledPackage[]> => {
@@ -96,7 +130,7 @@ export const implementRegistryRpc = (
         }),
       installPlugin: (input, { session }) =>
         withRegistry(async () => {
-          const target = pluginFolder(session, input);
+          const target = await pluginFolder(session, input, 'Installing plugins in the project');
           const item = await registry.get(input.name);
           if (item.type !== 'plugin')
             throw new RegistryError('INVALID', `${input.name} is a package, not a plugin`);
@@ -127,7 +161,7 @@ export const implementRegistryRpc = (
           return { version: version.version };
         }),
       uninstallPlugin: async (input, { session }) => {
-        const target = pluginFolder(session, input);
+        const target = await pluginFolder(session, input, "Removing the project's plugins");
         if (!existsSync(join(target, 'nanoforge.manifest.json')))
           throw new RpcError('NOT_FOUND', `${input.name} is not installed there`);
         await rm(target, { recursive: true, force: true });
@@ -135,28 +169,28 @@ export const implementRegistryRpc = (
         return null;
       },
       packages: ({ project }, { session }) =>
-        withRegistry(() => listPackages(packagesOf(session, project))),
+        withRegistry(async () => listPackages(await packagesOf(session, project))),
       installPackage: ({ project, name, range }, { session }) =>
         withRegistry(async () => {
-          const packages = packagesOf(session, project);
+          const packages = await packagesOf(session, project, 'Installing packages');
           await packages.install(name, range);
           return listPackages(packages);
         }),
       uninstallPackage: ({ project, name }, { session }) =>
         withRegistry(async () => {
-          const packages = packagesOf(session, project);
+          const packages = await packagesOf(session, project, 'Removing packages');
           await packages.uninstall(name);
           return listPackages(packages);
         }),
       updatePackage: ({ project, name, latest }, { session }) =>
         withRegistry(async () => {
-          const packages = packagesOf(session, project);
+          const packages = await packagesOf(session, project, 'Updating packages');
           await packages.update(name, latest);
           return listPackages(packages);
         }),
       restorePackages: ({ project }, { session }) =>
         withRegistry(async () => {
-          const packages = packagesOf(session, project);
+          const packages = await packagesOf(session, project, 'Restoring packages');
           await packages.restore();
           return listPackages(packages);
         }),

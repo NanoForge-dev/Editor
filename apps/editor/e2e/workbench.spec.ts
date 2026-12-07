@@ -78,22 +78,22 @@ test('moves, resizes and floats docks, undoes, and restores the layout after rel
 
   await panelTab(page, 'Console').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Float' }).click();
-  await expect(page.getByRole('dialog', { name: 'Floating panel' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Console (floating)' })).toBeVisible();
 
   await page.locator('[data-nf-part="screen"]').click();
   await page.keyboard.press('Control+z');
-  await expect(page.getByRole('dialog', { name: 'Floating panel' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: /\(floating\)$/ })).toHaveCount(0);
   await expect(page.locator('[data-slot="bottom"][data-nf-drop="stack"]').first()).toHaveAttribute(
     'data-contains',
     /console\.console/,
   );
 
   await drag(page, panelTab(page, 'Console'), { x: 700, y: 300 });
-  await expect(page.getByRole('dialog', { name: 'Floating panel' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Console (floating)' })).toBeVisible();
   await saved(page);
   await page.reload();
   await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Floating panel' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Console (floating)' })).toBeVisible();
   await expect(page.locator('[data-slot="bottom"][data-nf-drop="stack"]').first()).toHaveAttribute(
     'data-contains',
     /history/,
@@ -101,6 +101,16 @@ test('moves, resizes and floats docks, undoes, and restores the layout after rel
   expect(Math.round((await page.locator('[data-nf-part="left"]').boundingBox())!.width)).toBe(
     Math.round(before + 80),
   );
+  /** A float is named after its active tab, and follows a tab switch. */
+  await drag(
+    page,
+    panelTab(page, 'History'),
+    page.getByRole('dialog', { name: 'Console (floating)' }).getByRole('tab', { name: 'Console' }),
+  );
+  const history = page.getByRole('dialog', { name: 'History (floating)' });
+  await expect(history).toBeVisible();
+  await history.getByRole('tab', { name: 'Console' }).click();
+  await expect(page.getByRole('dialog', { name: 'Console (floating)' })).toBeVisible();
 });
 
 test('shows and hides panels from the tool window stripes, and docks one bottom right', async ({
@@ -177,7 +187,8 @@ test('opens a project from a link (nf editor <folder>)', async ({ page }) => {
   await page.waitForURL(/\/project\//);
   await expect(page.getByRole('tab', { name: 'Files' })).toBeVisible();
 
-  await openProject(page, 'missing-folder');
+  /** A missing folder gets no trust prompt. */
+  await page.goto('/load?path=missing-folder');
   await expect(page.getByText('No project folder at missing-folder')).toBeVisible();
   await page.getByRole('button', { name: 'Back to projects' }).click();
   await expect(page.getByLabel('Project folder')).toBeVisible();
