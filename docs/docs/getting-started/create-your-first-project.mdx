@@ -16,9 +16,12 @@ You can use the editor in two ways:
 
    ![The project creation form of the Project Dashboard](../images/create-project.png)
 
-3. Open the project and click **Open Editor**. The first time, a page asks for the programming language and whether the game is single-player or multiplayer.
+3. Open the project and click **Open Editor**. Its repository is empty, so the editor shows **Set up** with your project's name. Choose how to start:
+   - **Blank project**: the language, **Multiplayer (adds a server app)** and **Strict TypeScript**.
+   - **Template**: a ready-made project, by name. This tab shows only when templates are available.
+4. Click **Create project**. The editor makes the files and pushes them to your repository as its first commit, then opens the project.
 
-   ![The first-time setup page: programming language, and single-player or multiplayer](../images/init-project.png)
+   If the push fails, the setup page shows why, and its button becomes **Push to GitHub**: it only pushes the commit again. The editor never overwrites what your repository already holds: if it got commits meanwhile (pushed from your computer, for example), the editor opens them instead. When those commits are on another branch than your repository's default one, the setup page asks you to set the default branch on GitHub first.
 
 You can also go to [editor.nanoforge.eu](https://editor.nanoforge.eu), click **Sign in on NanoForge**, and pick a project under **Your projects**.
 
@@ -37,6 +40,19 @@ nf editor my-game        # starts the editor and opens the project in your brows
 
 See [`nf editor`](/docs/cli/commands/editor) for its options. `nf editor` without a path starts the editor and prints its URL (`--open` opens it in your browser): its home page is where you type a folder and click **Open**, pick one under **Recent**, or click **New project** to create one from the editor.
 
+**New project** asks for a name, a package manager and whether to install the dependencies, then how to start:
+
+- **Blank**: the language, **Multiplayer (adds a server app)** and **Strict TypeScript**.
+- **Template**: one of NanoForge's templates, or **Custom template**: a GitHub repository, `org/repo` (its `default` template) or `org/repo/template`. A template project is in strict TypeScript.
+
+<Warning>
+  A template's code runs on your computer when the project is made. A project made from a custom
+  template opens in restricted mode, without its dependencies: trust it once you have read it, then
+  install them from the **Project** screen.
+</Warning>
+
+Templates need a NanoForge CLI that has `nf new --template`: update it if the editor asks you to.
+
 What you change in the editor is on your disk at once, and what you change on disk shows in the editor.
 
 ### Trust the folder
@@ -46,7 +62,7 @@ The first time you open a folder, the editor asks whether you trust it. A truste
 - **Trust and open**: everything works.
 - **Open in restricted mode**: you can read and edit the project, but none of its code runs. Turn it on later with **Trust this folder**, in the notification or in the command palette. Installing, updating or restoring packages, and the project's own plugins, also need a trusted folder.
 
-Projects you create with **New project** are trusted.
+Projects you create with **New project** are trusted, except those made from a custom template.
 
 ### On a shared computer
 
