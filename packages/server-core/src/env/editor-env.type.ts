@@ -28,4 +28,6 @@ export interface EditorEnv {
   readonly launchToken: string | undefined;
   /** Files the tutorial writes over a new project (`tutorial/` next to the server). */
   readonly tutorialDir: string | undefined;
+  /** The GitHub repository (`org/repo`) of the project templates. */
+  readonly templatesRepo: string;
 }

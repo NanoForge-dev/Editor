@@ -6,6 +6,7 @@ import { type Disposable, observe } from '@nanoforge-dev/editor-kernel';
 import { ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import { RpcError, type RpcRouter } from '@nanoforge-dev/editor-rpc';
 
+import { newProject } from '../../project/new-project';
 import type { RequestContext } from '../../session/auth';
 import type { CoreRpcDependencies } from '../core-rpc.type';
 import { packageManagerOf } from '../package-manager-of';
@@ -19,7 +20,7 @@ export const implementProjectsRpc = (
   router: RpcRouter<RequestContext>,
   deps: CoreRpcDependencies,
 ): Disposable => {
-  const { env, projects } = deps;
+  const { env, projects, templates, setup } = deps;
 
   /** Tutorial projects being made, by folder name: a second call waits for the first. */
   const tutorials = new Map<string, Promise<void>>();
@@ -39,8 +40,9 @@ export const implementProjectsRpc = (
     }
     if (!env.tutorialDir || !existsSync(env.tutorialDir))
       throw new RpcError('INTERNAL', 'This editor was built without the tutorial files');
-    await newProject({
+    await newProject(deps.cli, env.fsRoot, {
       name,
+      path: name,
       language: 'ts',
       server: false,
       install: false,
@@ -67,48 +69,6 @@ export const implementProjectsRpc = (
           'The tutorial project was made, but installing its dependencies failed: open it and use Install dependencies on the Project screen',
         );
     }
-  };
-
-  /** `nf new` in the root folder, given every option: the server has no terminal to answer. */
-  const newProject = async (options: {
-    name: string;
-    language: 'ts' | 'js';
-    server: boolean;
-    install: boolean;
-    packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun';
-    /** Strict TypeScript (default): the tutorial's beginners get the lenient one. */
-    strict?: boolean;
-  }) => {
-    const run = deps.cli.run(
-      [
-        'new',
-        '--name',
-        options.name,
-        '--path',
-        options.name,
-        '--language',
-        options.language,
-        '--package-manager',
-        options.packageManager,
-        options.strict === false ? '--no-strict' : '--strict',
-        options.server ? '--server' : '--no-server',
-        '--no-git',
-        '--no-docker',
-        options.install ? '--no-skip-install' : '--skip-install',
-      ],
-      { cwd: env.fsRoot },
-    );
-    const result = await run.done;
-    if (result.exitCode === 0) return;
-    const output = (result.stderr || result.stdout).slice(-2000);
-    const reason = output
-      // eslint-disable-next-line no-control-regex
-      .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .at(-1);
-    throw new RpcError('INTERNAL', `nf new failed${reason ? `: ${reason}` : ''}`, { output });
   };
 
   return router.implement(ProjectsContract, {
@@ -143,14 +103,42 @@ export const implementProjectsRpc = (
         const result = await deps.cli.exec(manager, ['install'], { cwd: root }).done;
         return { manager, ok: result.exitCode === 0 };
       },
-      create: async ({ name, language, server, install, packageManager }, { session }) => {
+      create: async ({ template, ...options }, { session }) => {
         if (env.mode !== 'OFFLINE')
           throw new RpcError('FORBIDDEN', 'Create projects from the NanoForge website');
+        const { name } = options;
         if (existsSync(join(env.fsRoot, name)))
           throw new RpcError('CONFLICT', `A folder named ${name} already exists`);
-        await newProject({ name, language, server, install, packageManager });
-        await projects.trust.trust(await realpath(join(env.fsRoot, name)));
+        /** A name is a template of `TEMPLATES_REPO`; a ref with a slash is a custom one. */
+        const custom = template?.includes('/');
+        await newProject(deps.cli, env.fsRoot, {
+          ...options,
+          path: name,
+          ...(template && {
+            language: 'ts',
+            strict: true,
+            template: custom ? template : `${env.templatesRepo}/${template}`,
+          }),
+          /** Installing runs the dependencies' scripts: after the folder is trusted. */
+          ...(custom && { install: false }),
+        });
+        /**
+         * A custom template's code is the user's choice to trust: it opens in restricted mode,
+         * even where a trusted folder of that name was before.
+         */
+        const real = await realpath(join(env.fsRoot, name));
+        if (custom) await projects.untrust(real);
+        else await projects.trust.trust(real);
         const project = await projects.open(session, { path: name });
+        return { id: project.id, name: project.name, trusted: project.trusted };
+      },
+      templates: () => templates.list(),
+      setupState: ({ id }, { session }) => setup.state(projects.get(session, id)),
+      initialize: async ({ id, ...choice }, { session }) => {
+        if (env.mode !== 'ONLINE')
+          throw new RpcError('FORBIDDEN', 'Projects are set up in hosted editors');
+        const project = projects.get(session, id);
+        await setup.initialize(session, project, choice);
         return { id: project.id, name: project.name, trusted: project.trusted };
       },
       createTutorial: async ({ name, install }, { session }) => {

@@ -9,6 +9,8 @@ export interface MockApiOptions {
   /** Access token considered valid; others get 401. */
   validAccessToken?: string;
   refreshToken?: string;
+  /** The git token `/editor/projects/:id` hands out, asked at each call (`PROJECT.token` by default). */
+  gitToken?: () => string;
 }
 
 /** The project of the mock's user. */
@@ -86,7 +88,7 @@ export const createMockApi = (options: MockApiOptions = {}) => {
       return json(200, { id: 'user-1', username: 'ada', email: 'ada@nanoforge.test' });
     if (url.pathname === '/projects' && method === 'GET') return json(200, [PROJECT]);
     if (url.pathname === `/editor/projects/${PROJECT.id}` && method === 'GET')
-      return json(200, PROJECT);
+      return json(200, { ...PROJECT, token: options.gitToken?.() ?? PROJECT.token });
     return json(404, { message: 'not found' });
   };
 

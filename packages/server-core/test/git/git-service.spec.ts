@@ -18,6 +18,7 @@ import { loadEnv } from '../../src/env/load-env';
 import { GitService } from '../../src/git/git-service';
 import { authEnv, withoutCredentials } from '../../src/git/git-token';
 import { parseStatus } from '../../src/git/parse-status';
+import { gitCalls, writeFakeGit } from '../mocks/setup-tools';
 
 let workspace: string;
 let git: GitService;
@@ -87,6 +88,53 @@ describe('git environment', () => {
     const target = join(workspace, 'token-clone');
     await git.clone(source, target, 'secret-token');
     expect(readFileSync(join(target, '.git/config'), 'utf8')).not.toContain('secret-token');
+  });
+});
+
+describe('the first commit of a hosted project', () => {
+  it('commits on main with the given author, then pushes it with a token never saved', async () => {
+    const url = 'https://git.test/ada/first.git';
+    const remote = join(workspace, 'first-remote.git');
+    raw(workspace, 'init', '--quiet', '--bare', '-b', 'trunk', remote);
+    const tools = mkdtempSync(join(tmpdir(), 'nf-git-tools-'));
+    const hosted = new GitService(
+      loadEnv(
+        {
+          NODE_ENV: 'test',
+          PUBLIC_MODE: 'ONLINE',
+          API_KEY: 'k',
+          FS_ROOT: workspace,
+          GIT_PATH: writeFakeGit(tools, url, remote),
+        },
+        workspace,
+      ),
+    );
+    const clone = join(workspace, 'first-clone');
+    await hosted.clone(url, clone, 'old-token');
+    expect(await hosted.hasCommits(clone)).toBe(false);
+    expect(await hosted.hasUpstream(clone)).toBe(false);
+
+    write(clone, 'package.json', '{}\n');
+    await hosted.firstCommit(clone, 'chore: first', { name: 'Ada', email: 'ada@test' });
+    expect(raw(clone, 'log', '--format=%an <%ae>|%cn <%ce>|%s', 'main')).toBe(
+      'Ada <ada@test>|Ada <ada@test>|chore: first\n',
+    );
+    expect(await hosted.hasCommits(clone)).toBe(true);
+    expect(await hosted.hasUpstream(clone)).toBe(false);
+    await expect(
+      hosted.firstCommit(clone, 'again', { name: 'Ada', email: 'ada@test' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    await hosted.push(clone, { url, token: 'fresh-token' });
+    const push = gitCalls(tools).find((call) => call.args.startsWith('push'))!;
+    expect(push.args).toBe('push --quiet -u origin main');
+    expect(push.env).toContain(
+      `GIT_CONFIG_VALUE_0=Authorization: Basic ${Buffer.from('oauth2:fresh-token').toString('base64')}`,
+    );
+    expect(await hosted.hasUpstream(clone)).toBe(true);
+    expect(raw(remote, 'log', '--format=%s', 'main')).toBe('chore: first\n');
+    expect(readFileSync(join(clone, '.git/config'), 'utf8')).not.toMatch(/token|Authorization/);
+    rmSync(tools, { recursive: true, force: true });
   });
 });
 

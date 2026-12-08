@@ -24,6 +24,8 @@ config:
     value: projects
   - name: archive_root
     value: archives
+  - name: templates_repo
+    value: 'NanoForge-dev/templates'
 env:
   - name: API_KEY
     valueFrom:

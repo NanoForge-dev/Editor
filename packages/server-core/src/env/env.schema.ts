@@ -80,6 +80,14 @@ export const EnvSchema = z
     /** Files of the tutorial's project (_Help › Tutorial_), when not next to the editor build. */
     TUTORIAL_DIR: optionalString,
     /**
+     * The GitHub repository (`org/repo`) of the project templates offered by New project and a
+     * hosted project's setup page, read from its root nanoforge.manifest.json.
+     */
+    TEMPLATES_REPO: z
+      .string()
+      .regex(/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/, 'a GitHub repository: org/repo')
+      .default('NanoForge-dev/templates'),
+    /**
      * A local editor answers only to a browser that opened its link with this token once (other
      * users of a shared machine can reach its loopback port). `random`: a new token at each
      * start, printed with the link; any other value has at least 16 characters. Unset: no token

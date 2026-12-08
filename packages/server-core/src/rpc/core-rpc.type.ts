@@ -4,6 +4,8 @@ import type { GitService } from '../git/git-service';
 import type { LocatedPlugin, PluginSources } from '../plugin/plugin-sources';
 import type { CliService } from '../process/cli-service';
 import type { ProjectRegistry } from '../project/project-registry';
+import type { ProjectSetup } from '../project/project-setup';
+import type { TemplateCatalog } from '../project/template-catalog';
 import type { RuntimeManager } from '../runtime/project-runtime';
 import type { SessionStore } from '../session/session-store';
 import type {
@@ -29,4 +31,8 @@ export interface CoreRpcDependencies {
   readonly projectLocalSettings: ProjectLocalSettingsStore;
   readonly runtime: RuntimeManager;
   readonly git: GitService;
+  /** The templates offered by New project and a hosted project's setup page. */
+  readonly templates: TemplateCatalog;
+  /** Sets up hosted projects whose repository was never pushed. */
+  readonly setup: ProjectSetup;
 }

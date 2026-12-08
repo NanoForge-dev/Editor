@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -28,6 +29,11 @@ let dataDir: string;
 let entries: LogEntry[];
 const registries: ProjectRegistry[] = [];
 const git = { clone: 0, pull: 0 };
+/**
+ * What the stand-in's clone holds (commits, and whether it pushed them: `upstream`), and whether
+ * its remote has commits.
+ */
+const repository = { commits: true, upstream: true, remote: true };
 
 beforeEach(() => {
   workspace = mkdtempSync(join(import.meta.dirname, '../.tmp-project-registry-'));
@@ -36,6 +42,7 @@ beforeEach(() => {
   writeFileSync(join(workspace, 'pong/package.json'), JSON.stringify({ name: 'pong' }));
   entries = [];
   git.clone = git.pull = 0;
+  Object.assign(repository, { commits: true, upstream: true, remote: true });
 });
 
 afterEach(() => {
@@ -60,11 +67,15 @@ const fakeGit = {
   clone: async (_url: string, path: string) => {
     git.clone++;
     mkdirSync(join(path, '.git'), { recursive: true });
-    writeFileSync(join(path, 'package.json'), JSON.stringify({ name: 'remote' }));
+    if (repository.commits)
+      writeFileSync(join(path, 'package.json'), JSON.stringify({ name: 'remote' }));
   },
   pull: async () => {
     git.pull++;
   },
+  hasCommits: async () => repository.commits,
+  hasUpstream: async () => repository.commits && repository.upstream,
+  remoteHasCommits: async () => repository.remote,
 } as unknown as GitService;
 
 const gateway: GatewayProject = {
@@ -186,6 +197,57 @@ describe('ProjectRegistry', () => {
     registry.close(project.id);
     await registry.open(owner, { gatewayId: 'pong' });
     expect(git).toMatchObject({ clone: 1, pull: 1 });
+  });
+
+  it('follows a never-pushed clone to its remote when it opens again', async () => {
+    Object.assign(repository, { commits: false, remote: false });
+    const registry = create('ONLINE');
+    const owner = session('ONLINE');
+    const reopen = async () => {
+      registry.close('gw-pong');
+      return registry.open(owner, { gatewayId: 'pong' });
+    };
+    const project = await registry.open(owner, { gatewayId: 'pong' });
+    await reopen();
+    expect(git).toMatchObject({ clone: 2, pull: 0 });
+
+    writeFileSync(join(project.root, 'notes.txt'), 'written before projects were set up');
+    await reopen();
+    expect(git).toMatchObject({ clone: 2, pull: 0 });
+    repository.remote = true;
+    await reopen();
+    expect(git).toMatchObject({ clone: 2, pull: 1 });
+    expect(readFileSync(join(project.root, 'notes.txt'), 'utf8')).toContain('written');
+
+    Object.assign(repository, { commits: true, upstream: false, remote: false });
+    await reopen();
+    expect(git).toMatchObject({ clone: 2, pull: 1 });
+    repository.remote = true;
+    await reopen();
+    expect(git).toMatchObject({ clone: 3, pull: 1 });
+    expect(existsSync(join(project.root, 'notes.txt'))).toBe(false);
+    const [kept, ...others] = readdirSync(join(workspace, '.nf-kept'));
+    expect(others).toEqual([]);
+    expect(kept).toMatch(/^gw-pong-\d+$/);
+    expect(readFileSync(join(workspace, '.nf-kept', kept!, 'notes.txt'), 'utf8')).toContain(
+      'written',
+    );
+
+    repository.upstream = true;
+    await reopen();
+    expect(git).toMatchObject({ clone: 3, pull: 2 });
+  });
+
+  it('opens an empty repository whose project folder does not exist yet', async () => {
+    repository.commits = false;
+    gateway.gatewayProjectRegistryMetadata = { dir: 'game' };
+    try {
+      const project = await create('ONLINE').open(session('ONLINE'), { gatewayId: 'pong' });
+      expect(project.root).toBe(join(workspace, 'gw-pong', 'game'));
+      expect(project.model.get().apps).toEqual([]);
+    } finally {
+      gateway.gatewayProjectRegistryMetadata = { dir: null };
+    }
   });
 
   it('gives a gateway project only to the sessions that opened it', async () => {
