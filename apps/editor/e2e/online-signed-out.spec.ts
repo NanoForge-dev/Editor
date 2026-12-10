@@ -88,6 +88,23 @@ test('a hosted editor asks a signed-out visitor to sign in', async ({ page }) =>
   expect(refused, 'calls refused for want of a user').toEqual([]);
 });
 
+test('a hosted editor breaks none of its Content Security Policy', async ({ page }) => {
+  /** The event, not the console: Firefox words its message without "Content Security Policy". */
+  await page.addInitScript(() => {
+    const seen: string[] = ((window as unknown as { cspViolations: string[] }).cspViolations = []);
+    document.addEventListener('securitypolicyviolation', (event) =>
+      seen.push(`${event.effectiveDirective} ${event.blockedURI}`),
+    );
+  });
+  await page.goto(URL);
+  await expect(page.getByRole('heading', { name: 'Sign in to open your projects' })).toBeVisible({
+    timeout: 15_000,
+  });
+  expect(
+    await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
+  ).toEqual([]);
+});
+
 test('a signed-out visitor opening a project is asked to sign in', async ({ page }) => {
   await page.goto(`${URL}/project/any`);
   await expect(page.getByRole('heading', { name: 'Sign in to open this project' })).toBeVisible({
