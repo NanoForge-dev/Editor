@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import {
@@ -31,6 +31,8 @@ import { TrustStore } from './trust-store';
 
 const MAX_RECENT = 20;
 const GATEWAY_ID = /^[\w-]{1,60}$/;
+/** Where a never-pushed clone goes when its repository got commits: outside every project. */
+export const KEPT_DIR = '.nf-kept';
 const CONFIG_CHANGE = /(^|\/)(nanoforge\.config\.[mc]?[jt]s|package\.json)$/;
 
 /**
@@ -182,6 +184,15 @@ export class ProjectRegistry implements Disposable {
     this.close(project.id);
   }
 
+  /**
+   * Stops trusting a local folder (a new project made where a trusted one was). A project open
+   * there closes: it opens again in restricted mode.
+   */
+  async untrust(realPath: string): Promise<void> {
+    await this.trust.untrust(realPath);
+    this.close(shortHash(realPath));
+  }
+
   async open(session: Session, ref: ProjectRef): Promise<OpenProject> {
     const project =
       'path' in ref
@@ -290,11 +301,11 @@ export class ProjectRegistry implements Disposable {
     return this._opening.run(id, async () => {
       const root = join(this._env.fsRoot, id);
       const url = gateway.gatewayProjectRegistryUrl;
+      if (this._git.isRepository(root) && !this._projects.has(id))
+        await this._sync(root, url, gateway.token);
       if (!this._git.isRepository(root)) {
         await mkdir(dirname(root), { recursive: true });
         await this._git.clone(url, root, gateway.token);
-      } else if (!this._projects.has(id)) {
-        await this._git.pull(root, url, gateway.token);
       }
       const projectRoot = await gatewayProjectRoot(
         root,
@@ -302,6 +313,37 @@ export class ProjectRegistry implements Disposable {
       );
       return this._getOrCreate(id, projectRoot, { gatewayId }, gateway.name, false);
     });
+  }
+
+  /**
+   * Brings a clone up to its remote before it opens. A clone never pushed (no upstream) waits for
+   * its setup while the remote is empty. Once the remote has commits, one holding nothing is
+   * removed to be cloned again, and one with files but no commit (written before hosted projects
+   * could be set up) gets the remote's commits pulled under them (git refuses to overwrite one).
+   * One whose first commit was never pushed is moved aside, never deleted: that commit may hold
+   * such files too.
+   */
+  private async _sync(root: string, url: string, token: string): Promise<void> {
+    if (await this._git.hasUpstream(root)) {
+      await this._git.pull(root, url, token);
+      return;
+    }
+    const commits = await this._git.hasCommits(root);
+    if (!commits && (await readdir(root)).every((name) => name === '.git')) {
+      await rm(root, { recursive: true, force: true });
+      return;
+    }
+    if (!(await this._git.remoteHasCommits(root, { url, token }))) return;
+    if (!commits) {
+      await this._git.pull(root, url, token);
+      return;
+    }
+    const kept = join(this._env.fsRoot, KEPT_DIR, `${basename(root)}-${Date.now()}`);
+    await mkdir(dirname(kept), { recursive: true });
+    await rename(root, kept);
+    this._logger.warn(
+      `${basename(root)} was never pushed and its repository has commits now: moved to ${kept}`,
+    );
   }
 
   private _getOrCreate(

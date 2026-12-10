@@ -41,6 +41,14 @@ export class TrustStore {
     });
   }
 
+  /** Forgets a folder: a new project made where a trusted one was is not trusted with it. */
+  untrust(realPath: string): Promise<void> {
+    return this._lock.run('trust', async () => {
+      const folders = await this._load();
+      if (folders.delete(realPath)) await this._write(folders);
+    });
+  }
+
   private get _file(): string {
     return join(this._dataDir, 'trusted-folders.json');
   }

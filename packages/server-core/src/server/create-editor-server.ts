@@ -22,6 +22,8 @@ import { PluginSources } from '../plugin/plugin-sources';
 import { ServerPluginHost, type ServerPluginServices } from '../plugin/server-plugins';
 import { CliService } from '../process/cli-service';
 import { ProjectRegistry } from '../project/project-registry';
+import { ProjectSetup } from '../project/project-setup';
+import { TemplateCatalog } from '../project/template-catalog';
 import { implementCoreRpc } from '../rpc/implement-core-rpc';
 import type { BuildOutput } from '../runtime/build-output';
 import { RuntimeManager } from '../runtime/project-runtime';
@@ -75,6 +77,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       ? new ApiAccountBackend(api)
       : new FileAccountBackend(env);
   const runtime = store.add(new RuntimeManager(cli, env, logs.getLogger('runtime')));
+  const templates = new TemplateCatalog(env, cli, logs.getLogger('templates'), options.fetch);
   const router = new RpcRouter<RequestContext>({
     authorize,
     onError: (error, call) => logger.error(`RPC ${call.namespace}.${call.name} failed`, error),
@@ -95,6 +98,8 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       projectLocalSettings: new ProjectLocalSettingsStore(env),
       runtime,
       git,
+      templates,
+      setup: new ProjectSetup(env, git, cli, api, templates, projects, logs.getLogger('setup')),
     }),
   );
   const services: ServerPluginServices = { projects, cli, git, api };

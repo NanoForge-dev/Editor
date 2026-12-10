@@ -150,9 +150,7 @@ export class GitService {
     return this._mutex.run(path, async () => {
       const list = async (args: string[]) =>
         new Set((await this._git(path, args)).split('\0').filter(Boolean));
-      const hasHead =
-        (await this._exec(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).exitCode === 0;
-      const committed = hasHead
+      const committed = (await this._hasCommits(path))
         ? await list(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...paths])
         : new Set<string>();
       const indexed = await list(['ls-files', '-z', '--', ...paths]);
@@ -225,20 +223,78 @@ export class GitService {
     });
   }
 
-  /** Pushes the current branch; its first push sets `origin` as its upstream. */
-  push(path: string): Promise<void> {
+  /**
+   * Pushes the current branch; its first push sets `origin` as its upstream. `auth`: the first
+   * push of a hosted project to `url`, with its token sent as `clone` sends it, never saved.
+   */
+  push(path: string, auth?: { url: string; token: string }): Promise<void> {
     return this._mutex.run(path, async () => {
       const branch = (await this._git(path, ['symbolic-ref', '--short', 'HEAD'])).trim();
-      const upstream = await this._git(path, [
-        'for-each-ref',
-        '--format=%(upstream:short)',
-        `refs/heads/${branch}`,
-      ]);
+      const upstream = auth
+        ? ''
+        : await this._git(path, [
+            'for-each-ref',
+            '--format=%(upstream:short)',
+            `refs/heads/${branch}`,
+          ]);
       await this._git(
         path,
         upstream.trim() ? ['push', '--quiet'] : ['push', '--quiet', '-u', 'origin', branch],
         true,
+        auth && authEnv(auth.url, auth.token),
       );
+    });
+  }
+
+  /**
+   * Whether the remote at `url` has any branch, asked with its token (sent as `clone` sends it).
+   * A hosted project's setup pushes only to a repository with none.
+   */
+  remoteHasCommits(path: string, auth: { url: string; token: string }): Promise<boolean> {
+    return this._mutex.run(path, async () => {
+      const heads = await this._git(
+        path,
+        ['ls-remote', '--heads', '--', auth.url],
+        true,
+        authEnv(auth.url, auth.token),
+      );
+      return heads.trim() !== '';
+    });
+  }
+
+  /** Whether the repository has a commit (false on an unborn branch: a clone of an empty one). */
+  hasCommits(path: string): Promise<boolean> {
+    return this._mutex.run(path, async () => this._hasCommits(path));
+  }
+
+  /**
+   * Whether the current branch has reached its remote: its upstream's branch was fetched or
+   * pushed. A clone of an empty repository names an upstream that does not exist yet.
+   */
+  hasUpstream(path: string): Promise<boolean> {
+    return this._mutex.run(path, () => this._hasUpstream(path));
+  }
+
+  /**
+   * The first commit of a repository with none, of every file, on `main`, by `author` (a hosted
+   * editor has no git identity of its own). CONFLICT when it already has a commit.
+   */
+  firstCommit(
+    path: string,
+    message: string,
+    author: { name: string; email: string },
+  ): Promise<void> {
+    return this._mutex.run(path, async () => {
+      if (await this._hasCommits(path))
+        throw new RpcError('CONFLICT', 'This repository already has a commit');
+      await this._git(path, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+      await this._git(path, ['add', '-A']);
+      await this._git(path, ['commit', '-q', '-m', message], false, {
+        GIT_AUTHOR_NAME: author.name,
+        GIT_AUTHOR_EMAIL: author.email,
+        GIT_COMMITTER_NAME: author.name,
+        GIT_COMMITTER_EMAIL: author.email,
+      });
     });
   }
 
@@ -427,6 +483,14 @@ export class GitService {
     const index = hashes.findIndex((candidate) => candidate && candidate.startsWith(hash));
     if (index < 0) throw new RpcError('NOT_FOUND', 'This stash no longer exists.');
     return `stash@{${index}}`;
+  }
+
+  private async _hasCommits(path: string): Promise<boolean> {
+    return (await this._exec(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).exitCode === 0;
+  }
+
+  private async _hasUpstream(path: string): Promise<boolean> {
+    return (await this._exec(path, ['rev-parse', '--verify', '--quiet', '@{u}'])).exitCode === 0;
   }
 
   private _run(path: string, args: string[]): Promise<void> {

@@ -40,6 +40,7 @@ export const loadEnv = (
     devPlugins: env.DEV_PLUGINS.map(absolute),
     bundledPluginsDir: env.BUNDLED_PLUGINS_DIR && absolute(env.BUNDLED_PLUGINS_DIR),
     tutorialDir: env.TUTORIAL_DIR && absolute(env.TUTORIAL_DIR),
+    templatesRepo: env.TEMPLATES_REPO,
     launchToken:
       env.PUBLIC_MODE !== 'OFFLINE' || !env.EDITOR_TOKEN
         ? undefined

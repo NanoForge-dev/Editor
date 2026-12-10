@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import { onDestroy, untrack } from 'svelte';
   import { CoreServices, type Disposable, errorCodeOf } from '@nanoforge-dev/editor-kernel';
+  import { ProjectsContract } from '@nanoforge-dev/editor-protocol';
   import {
     LayoutControllerToken,
     Workbench,
@@ -18,6 +19,7 @@
     type ErrorDescription,
     errorMessage,
   } from '$lib/editor/error-description';
+  import ProjectSetup from '$lib/project/ProjectSetup.svelte';
 
   const editor = getEditor();
   /**
@@ -27,6 +29,8 @@
   onDestroy(() => editor.projects.close());
   let workbench = $state<WorkbenchContext & Disposable>();
   let error = $state<ErrorDescription>();
+  /** A hosted project whose repository was never pushed: its setup page. */
+  let setup = $state<{ name: string; pushOnly: boolean }>();
 
   let stage = $state({
     step: 'Opening project',
@@ -142,20 +146,30 @@
     let provided: Disposable[] = [];
 
     const start = async () => {
-      await editor.projects.load(id, (current) => {
-        stage =
-          current === 'model'
-            ? {
-                step: 'Reading the project',
-                description: 'Loading the nanoforge.config files and finding the apps.',
-                progress: 0.25,
-              }
-            : {
-                step: 'Loading files',
-                description: 'Listing the project files and updating the local cache.',
-                progress: 0.55,
-              };
-      });
+      /** Asked with the load, not before it: a local editor asks nothing. */
+      const [state, project] = await Promise.all([
+        editor.session.mode === 'ONLINE'
+          ? editor.rpc.api(ProjectsContract).setupState({ id })
+          : undefined,
+        editor.projects.load(id, (current) => {
+          stage =
+            current === 'model'
+              ? {
+                  step: 'Reading the project',
+                  description: 'Loading the nanoforge.config files and finding the apps.',
+                  progress: 0.25,
+                }
+              : {
+                  step: 'Loading files',
+                  description: 'Listing the project files and updating the local cache.',
+                  progress: 0.55,
+                };
+        }),
+      ]);
+      if (state?.needed) {
+        if (!disposed) setup = { name: project.model.get().location, pushOnly: state.pushOnly };
+        return;
+      }
       stage = {
         step: 'Restoring your layout',
         description: "Reading this project's editor settings and panel layout.",
@@ -199,6 +213,7 @@
       for (const registration of provided) registration.dispose();
       created?.dispose();
       workbench = undefined;
+      setup = undefined;
     };
   });
 </script>
@@ -218,6 +233,17 @@
   </Workbench>
 {:else if error}
   <Loading {error} />
+{:else if setup}
+  <ProjectSetup
+    id={page.params.id!}
+    name={setup.name}
+    pushOnly={setup.pushOnly}
+    ondone={() => {
+      /** Loaded again: the copy loaded with the setup page has none of the new files. */
+      editor.projects.close();
+      attempt++;
+    }}
+  />
 {:else}
   <Loading step={stage.step} description={stage.description} progress={stage.progress} />
 {/if}

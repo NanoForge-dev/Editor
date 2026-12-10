@@ -1,20 +1,13 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { ProjectsContract, type RecentProject } from '@nanoforge-dev/editor-protocol';
-  import {
-    Button,
-    Checkbox,
-    Dialog,
-    Icon,
-    IconButton,
-    Input,
-    Select,
-    Switch,
-  } from '@nanoforge-dev/editor-ui';
+  import type { MethodInput } from '@nanoforge-dev/editor-rpc';
+  import { Button, Icon, IconButton, Input } from '@nanoforge-dev/editor-ui';
 
   import { ProjectCachesToken } from '@nanoforge-dev/editor-project';
 
   import { getEditor } from '$lib/editor/editor-context';
+  import NewProjectDialog from '$lib/project/NewProjectDialog.svelte';
   import Welcome from '$lib/tutorial/Welcome.svelte';
   import { TUTORIAL_TOUR_ID } from '$lib/tutorial/tutorial-tour.const';
 
@@ -30,18 +23,6 @@
   let busy = $state<string>();
 
   let creating = $state(false);
-  let draft = $state({
-    name: '',
-    language: 'ts' as 'ts' | 'js',
-    server: true,
-    install: true,
-    packageManager: 'npm' as 'npm' | 'pnpm' | 'yarn' | 'bun',
-  });
-  const nameError = $derived(
-    draft.name && !/^[a-z0-9][a-z0-9-]*$/.test(draft.name)
-      ? 'Use lowercase letters, digits and dashes'
-      : undefined,
-  );
 
   $effect(() => {
     if (!session.user) {
@@ -94,9 +75,9 @@
     }
   };
   /** The dialog stays open until the project is made: a failure shows in it, entries kept. */
-  const create = () =>
+  const create = (input: MethodInput<typeof ProjectsContract, 'create'>) =>
     run('Creating project (nf new)', async () => {
-      const { id } = await projectsApi.create(draft);
+      const { id } = await projectsApi.create(input);
       creating = false;
       return id;
     });
@@ -221,77 +202,13 @@
   {/if}
 </main>
 
-<Dialog
+<NewProjectDialog
   bind:open={creating}
-  beforeclose={() => !busy}
+  {busy}
+  {error}
+  oncreate={(input) => void create(input)}
   onclose={() => (error = undefined)}
-  title="New project"
-  description="Creates a NanoForge game workspace with nf new."
->
-  <form
-    class="create"
-    onsubmit={(event) => {
-      event.preventDefault();
-      if (draft.name && !nameError && !busy) void create();
-    }}
-  >
-    <label>
-      <span>Name</span>
-      <Input
-        bind:value={draft.name}
-        placeholder="my-game"
-        invalid={!!nameError}
-        aria-describedby={nameError ? 'new-project-name-error' : undefined}
-      />
-    </label>
-    {#if nameError}<p class="error" id="new-project-name-error" role="alert">{nameError}</p>{/if}
-    <label>
-      <span>Language</span>
-      <Select
-        label="Language"
-        value={draft.language}
-        items={[
-          { value: 'ts', label: 'TypeScript' },
-          { value: 'js', label: 'JavaScript' },
-        ]}
-        onchange={(value) => (draft.language = value)}
-      />
-    </label>
-    <label>
-      <span>Package manager</span>
-      <Select
-        label="Package manager"
-        value={draft.packageManager}
-        items={[
-          { value: 'npm', label: 'npm' },
-          { value: 'pnpm', label: 'pnpm' },
-          { value: 'yarn', label: 'yarn' },
-          { value: 'bun', label: 'bun' },
-        ]}
-        onchange={(value) => (draft.packageManager = value)}
-      />
-    </label>
-    <div class="inline">
-      <Switch label="Multiplayer (adds a server app)" bind:checked={draft.server} />
-      <span>Multiplayer (adds a server app)</span>
-    </div>
-    <Checkbox label="Install dependencies" bind:checked={draft.install} />
-    {#if busy}<p class="status" role="status">{busy}…</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <div class="buttons">
-      <Button
-        onclick={() => {
-          if (busy) return;
-          creating = false;
-          error = undefined;
-        }}>Cancel</Button
-      >
-      <Button variant="primary" type="submit" disabled={!draft.name || !!nameError}
-        >Create project</Button
-      >
-    </div>
-  </form>
-</Dialog>
+/>
 
 <style>
   .picker {
@@ -410,25 +327,6 @@
   .error {
     margin: var(--nf-space-2) 0 0;
     color: var(--nf-color-danger);
-  }
-  .create {
-    display: grid;
-    gap: var(--nf-space-3);
-  }
-  .create label {
-    display: grid;
-    gap: var(--nf-space-1);
-    color: var(--nf-color-text-muted);
-  }
-  .inline {
-    display: flex;
-    align-items: center;
-    gap: var(--nf-space-2);
-  }
-  .buttons {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--nf-space-2);
   }
   @media (max-width: 560px) {
     .row {
