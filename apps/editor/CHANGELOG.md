@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+# [1.2.0](https://github.com/NanoForge-dev/Editor/compare/1.1.1...1.2.0) - (2026-12-10)
+
+## Bug Fixes
+
+- **editor:** Stop zod's eval probe breaking the hosted page's content security policy (#409) ([8750c34](https://github.com/NanoForge-dev/Editor/commit/8750c3434aee54f74572023aefd5f9afc1563d45)) by @Exeloo
+
+## Features
+
+- **editor:** Set up an empty project with nf new questions or a template (#408) ([a7ce3b4](https://github.com/NanoForge-dev/Editor/commit/a7ce3b4d6aa37821ff222f24e2c6a9d598e4a192)) by @Exeloo
+
 # [1.1.1](https://github.com/NanoForge-dev/Editor/compare/1.1.0...1.1.1) - (2026-12-07)
 
 ## Bug Fixes
