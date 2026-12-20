@@ -138,7 +138,11 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   wrote, so the watcher event of its own write is not a disk change. On a mismatch, it applies the
   disk change first (below), then writes. As built (#230), the store records the save, with the hash
   to be written, before the file is written: a server that stops in between finds its own text on
-  disk, not a change. A save tries 3 times at most when the disk keeps changing.
+  disk, not a change. The mark goes when the write fails. After a stop, if the file is neither the
+  old text nor the saved one, the server takes the save as done when the file is closer to the
+  saved text, and keeps that text with the unsaved ones: a wrong guess loses nothing, but can show
+  some text twice. When the store fails (a full `DATA_DIR`), the file is still written, and a stop
+  before the store catches up can also show the saved text twice. A save tries 3 times at most when the disk keeps changing.
 
 ### Conflicts and file lifecycle
 
