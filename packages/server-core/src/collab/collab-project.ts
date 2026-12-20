@@ -15,7 +15,7 @@ import { TRASH_DIR, TRASH_TTL_MS } from '../fs/fs-service';
 import type { OpenProject } from '../project/project-registry';
 import type { Session } from '../session/session-store';
 import { authorOf } from './author';
-import type { DocStore } from './doc-store';
+import { type DocStore, UnreadableDocError } from './doc-store';
 import { PresenceChannel } from './presence-channel';
 import { type DiskText, MAX_DOC_BYTES, SharedDoc } from './shared-doc';
 
@@ -101,7 +101,7 @@ export class CollabProject implements Disposable {
       if (from === to) return entry;
       this._stored(() =>
         this._store.move({ place: 'docs', path: from }, { place: 'docs', path: to }, () =>
-          this._keepUnsaved(to),
+          this._stored(() => this._keepUnsaved(to)),
         ),
       );
       this._close(to, () => ({ type: 'deleted', author }));
@@ -134,7 +134,7 @@ export class CollabProject implements Disposable {
         this._store.move(
           { place: 'trash', path: trashName(trashPath) },
           { place: 'docs', path: to },
-          () => this._keepUnsaved(to),
+          () => this._stored(() => this._keepUnsaved(to)),
         ),
       );
       this._close(to, () => ({ type: 'deleted', author: null }));
@@ -343,9 +343,10 @@ export class CollabProject implements Disposable {
     try {
       return SharedDoc.load(this._store, path, disk);
     } catch (error) {
+      if (!(error instanceof UnreadableDocError)) throw error;
       /** Lost state: a new generation, never a merge with what clients still have. */
       this._logger.error(`The stored doc of ${path} was lost, starting a new one`, error);
-      this._store.remove(path);
+      this._store.setAside(path);
       return SharedDoc.load(this._store, path, disk);
     }
   }
@@ -368,9 +369,14 @@ export class CollabProject implements Disposable {
 
   private _keepUnsaved(path: string): void {
     for (const each of this._store.list(path)) {
-      const stored = this._store.read(each);
-      const text = stored && SharedDoc.unsavedText(stored);
-      if (text !== undefined) this._store.keepUnsaved(each, text);
+      try {
+        const stored = this._store.read(each);
+        const text = stored && SharedDoc.unsavedText(each, stored);
+        if (text !== undefined) this._store.keepUnsaved(each, text);
+      } catch (error) {
+        if (!(error instanceof UnreadableDocError)) throw error;
+        this._logger.error(`The unsaved text of ${each} was lost`, error);
+      }
     }
   }
 

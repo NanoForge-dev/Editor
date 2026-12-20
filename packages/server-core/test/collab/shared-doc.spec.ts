@@ -1,4 +1,12 @@
-import { appendFileSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +14,7 @@ import * as Y from 'yjs';
 
 import { COLLAB_TEXT } from '@nanoforge-dev/editor-protocol';
 
-import { DocStore } from '../../src/collab/doc-store';
+import { DocStore, UnreadableDocError } from '../../src/collab/doc-store';
 import { MAX_DOC_BYTES, SharedDoc } from '../../src/collab/shared-doc';
 import { sha1 } from '../../src/util/hash';
 
@@ -146,6 +154,34 @@ describe('SharedDoc', () => {
 });
 
 describe('DocStore', () => {
+  it('tells a doc that cannot be read from a disk that fails', () => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(2, 'unsaved\n')));
+    const write = vi.spyOn(store, 'write').mockImplementationOnce(() => {
+      throw new Error('ENOSPC');
+    });
+    let failure: unknown;
+    try {
+      load('a\nb\n');
+    } catch (error) {
+      failure = error;
+    }
+    write.mockRestore();
+    expect(failure).toMatchObject({ message: 'ENOSPC' });
+    expect(failure).not.toBeInstanceOf(UnreadableDocError);
+    expect(load('a\nb\n').text).toContain('unsaved');
+
+    const file = join(root, 'docs/f-a.ts');
+    for (const broken of ['', 'not a doc', readFileSync(file).subarray(0, 90)]) {
+      writeFileSync(file, broken);
+      expect(() => load('a\n')).toThrow(UnreadableDocError);
+    }
+    store.setAside('a.ts');
+    expect(store.list('')).toEqual([]);
+    expect(readdirSync(join(root, 'docs'))).toEqual(['b-a.ts']);
+  });
+
   it('moves the docs of a folder, and lists them', () => {
     for (const path of ['src/a.ts', 'src/deep/b.ts', 'src.ts', 'src/d-c/f-d.ts']) load('x', path);
     expect(store.list('src').sort()).toEqual(['src/a.ts', 'src/d-c/f-d.ts', 'src/deep/b.ts']);

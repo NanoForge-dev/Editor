@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
@@ -210,6 +211,26 @@ describe('shared docs of a local editor', () => {
     await until(() => again.error);
     expect(again.error).toMatchObject({ code: 'CONFLICT' });
     expect((await tab(client, await open(client))).text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('starts a new generation over a stored doc it cannot read, and keeps that file', async () => {
+    const { a, b } = await two();
+    a.insert(0, 'unsaved\n');
+    await until(() => b.text.includes('unsaved'));
+    const { generation } = a;
+    stop();
+    const [project] = readdirSync(join(dataDir, 'collab'));
+    const docs = join(dataDir, 'collab', project!, 'docs');
+    writeFileSync(join(docs, 'f-main.ts'), 'broken');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    start();
+    const client = connect();
+    const again = await tab(client, await open(client));
+    expect(again.generation).not.toBe(generation);
+    expect(again.text).toBe('one\ntwo\nthree\n');
+    expect(readFileSync(join(docs, 'b-main.ts'), 'utf8')).toBe('broken');
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('removes a session that sends what does not decode, and only it', async () => {

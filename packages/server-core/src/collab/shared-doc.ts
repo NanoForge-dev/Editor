@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { COLLAB_TEXT } from '@nanoforge-dev/editor-protocol';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
-import type { DocStore, StoredDoc } from './doc-store';
+import { type DocStore, type StoredDoc, UnreadableDocError } from './doc-store';
 import { textHunks } from './text-hunks';
 
 /** Largest stored doc: its text, plus what Yjs remembers of its edits. */
@@ -42,11 +42,14 @@ export class SharedDoc {
   /** An update could not be stored: the next one writes the whole doc. */
   private _behind = false;
 
-  /** The doc of a file: the stored one, brought up to the file's text, else a new one. */
+  /**
+   * The doc of a file: the stored one, brought up to the file's text, else a new one. Throws
+   * `UnreadableDocError` when the stored one is lost.
+   */
   static load(store: DocStore, path: string, disk: DiskText): SharedDoc {
     const stored = store.read(path);
     if (stored) {
-      const doc = new SharedDoc(store, path, stored);
+      const doc = readable(path, () => new SharedDoc(store, path, stored));
       if (stored.hash !== disk.hash) doc.merge(disk);
       else if (!stored.whole) doc._write();
       return doc;
@@ -64,9 +67,11 @@ export class SharedDoc {
   }
 
   /** The unsaved text of a stored doc, undefined when its file has it all. */
-  static unsavedText({ base, updates }: StoredDoc): string | undefined {
-    const text = textOf(docOf(base, ...updates)).toString();
-    return text === textOf(docOf(base)).toString() ? undefined : text;
+  static unsavedText(path: string, { base, updates }: StoredDoc): string | undefined {
+    return readable(path, () => {
+      const text = textOf(docOf(base, ...updates)).toString();
+      return text === textOf(docOf(base)).toString() ? undefined : text;
+    });
   }
 
   private constructor(
@@ -202,6 +207,15 @@ export class SharedDoc {
     this._grown = false;
   }
 }
+
+/** Reads the Yjs updates of a stored doc: what they throw means it is lost. */
+const readable = <T>(path: string, read: () => T): T => {
+  try {
+    return read();
+  } catch (error) {
+    throw new UnreadableDocError(path, error);
+  }
+};
 
 /** Runs a Yjs decoder on a client's bytes: what it throws is the client's mistake. */
 const decoded = <T>(run: () => T): T => {

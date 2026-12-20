@@ -25,6 +25,14 @@ export interface StoredDoc {
 /** Where a stored doc is: at a file's path, or with an entry of the project's trash. */
 export type DocPlace = 'docs' | 'trash';
 
+/** The state of a doc is there but means nothing: it is lost. A disk that fails is another error. */
+export class UnreadableDocError extends Error {
+  constructor(path: string, cause?: unknown) {
+    super(`The stored doc of ${path} is not readable`, { cause });
+    this.name = 'UnreadableDocError';
+  }
+}
+
 const UNSAVED_ID = /^(\d+)-[0-9a-f]{8}$/;
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -79,9 +87,13 @@ export class DocStore {
     }
     const { list, whole } = records(file);
     const [header, base, ...updates] = list;
-    if (!header || !base) throw new Error(`The stored doc of ${path} is not readable`);
-    const { generation, hash } = JSON.parse(new TextDecoder().decode(header)) as StoredDoc;
-    return { generation, hash, base, updates, whole };
+    if (!header || !base) throw new UnreadableDocError(path);
+    try {
+      const { generation, hash } = JSON.parse(new TextDecoder().decode(header)) as StoredDoc;
+      return { generation, hash, base, updates, whole };
+    } catch (error) {
+      throw new UnreadableDocError(path, error);
+    }
   }
 
   /** Replaces what is stored (temp file, then rename). Returns its size. */
@@ -94,6 +106,11 @@ export class DocStore {
     writeFileSync(temp, content);
     renameSync(temp, file);
     return content.length;
+  }
+
+  /** Moves a doc that can't be read out of the way (`b-<file>`), for someone to look at. */
+  setAside(path: string): void {
+    renameSync(this._node('docs', path, 'f-'), this._node('docs', path, 'b-'));
   }
 
   /** Adds one update. Returns how much the file grew. */
@@ -188,8 +205,11 @@ export class DocStore {
     return join(this._root, 'unsaved', `${id}.json`);
   }
 
-  /** The doc of a file (`f-`), its temp file (`t-`), or the folder holding a folder's docs (`d-`). */
-  private _node(place: DocPlace, path: string, kind: 'f-' | 't-' | 'd-'): string {
+  /**
+   * The doc of a file (`f-`), its temp file (`t-`), an unreadable one (`b-`), or the folder holding
+   * a folder's docs (`d-`).
+   */
+  private _node(place: DocPlace, path: string, kind: 'f-' | 't-' | 'b-' | 'd-'): string {
     const segments = path.split('/');
     const name = segments.pop()!;
     return join(this._root, place, ...segments.map((folder) => `d-${folder}`), `${kind}${name}`);
