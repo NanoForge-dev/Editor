@@ -81,9 +81,13 @@ export class SessionStore {
   private readonly _sessions = new Map<string, Session>();
   private readonly _verifications = new Map<string, Verification>();
   private readonly _onDidDrop = new Emitter<Session>();
+  private readonly _onDidRevoke = new Emitter<Session>();
 
   /** A session was pruned or evicted: what it held can be released. */
   readonly onDidDrop: Event<Session> = this._onDidDrop.event;
+
+  /** A session lost its projects (another user, a sign-out): what it follows there must stop. */
+  readonly onDidRevoke: Event<Session> = this._onDidRevoke.event;
 
   constructor(
     private readonly _env: EditorEnv,
@@ -136,6 +140,7 @@ export class SessionStore {
 
   dispose(): void {
     this._onDidDrop.dispose();
+    this._onDidRevoke.dispose();
   }
 
   /**
@@ -218,8 +223,10 @@ export class SessionStore {
    * none, after a sign-out) gets none of them, even on the same browser.
    */
   private _setUser(session: Session, user: User | null): void {
-    if (user?.id !== session.user?.id) session.projects.clear();
+    const revoked = user?.id !== session.user?.id && session.projects.size > 0;
+    if (revoked) session.projects.clear();
     session.user = user;
+    if (revoked) this._onDidRevoke.fire(session);
   }
 
   private _new(): Session {

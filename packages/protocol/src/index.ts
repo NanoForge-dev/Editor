@@ -5,6 +5,7 @@ export * from './project';
 export * from './session';
 export * from './settings';
 export * from './code';
+export * from './collab';
 export * from './runtime';
 export * from './git';
 export * from './registry';

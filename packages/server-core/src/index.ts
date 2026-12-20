@@ -1,4 +1,5 @@
 export * from './api';
+export * from './collab';
 export * from './env';
 export * from './fs';
 export * from './git';

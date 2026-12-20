@@ -1,0 +1,100 @@
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  modifyAwarenessUpdate,
+  removeAwarenessStates,
+} from 'y-protocols/awareness';
+import * as Y from 'yjs';
+
+import { RpcError, type StreamSink } from '@nanoforge-dev/editor-rpc';
+
+import type { Session } from '../session/session-store';
+import { authorOf } from './author';
+
+export type PresenceSink = StreamSink<{ update: Uint8Array }, { update: Uint8Array }>;
+
+interface PresenceMember {
+  readonly session: Session;
+  readonly sink: PresenceSink;
+  /** The entry of this member only: its own Yjs client. */
+  readonly awareness: Awareness;
+  client?: number;
+}
+
+interface AwarenessChange {
+  readonly added: number[];
+  readonly updated: number[];
+  readonly removed: number[];
+}
+
+/** Presence of a project: relays each member's Yjs awareness entry to the others. */
+export class PresenceChannel {
+  private readonly _members = new Set<PresenceMember>();
+
+  /** Adds a member and sends it the others' entries. Returns how it leaves. */
+  join(session: Session, sink: PresenceSink): () => void {
+    const awareness = new Awareness(new Y.Doc());
+    /** The server has no presence of its own. */
+    awareness.setLocalState(null);
+    const member: PresenceMember = { session, sink, awareness };
+    const relay = ({ added, updated, removed }: AwarenessChange) => {
+      const clients = [...added, ...updated, ...removed];
+      this._claim(member, clients);
+      this._send(member, clients);
+    };
+    awareness.on('update', relay);
+    for (const other of this._members)
+      if (other.client !== undefined && other.awareness.states.has(other.client))
+        sink.emit({ update: encodeAwarenessUpdate(other.awareness, [other.client]) });
+    this._members.add(member);
+    sink.onMessage(({ update }) => this._receive(member, update));
+    return () => {
+      if (!this._members.delete(member)) return;
+      if (member.client !== undefined) removeAwarenessStates(awareness, [member.client], 'left');
+      awareness.off('update', relay);
+      awareness.destroy();
+    };
+  }
+
+  /** Ends the subscriptions of a session, or of everyone. */
+  end(error: RpcError, session?: Session): void {
+    for (const member of [...this._members])
+      if (!session || member.session === session) member.sink.error(error);
+  }
+
+  private _receive(member: PresenceMember, update: Uint8Array): void {
+    const user = authorOf(member.session);
+    let stamped: Uint8Array;
+    try {
+      stamped = modifyAwarenessUpdate(update, (state: unknown) =>
+        state === null ? null : { ...(state as object), user },
+      );
+    } catch {
+      throw new RpcError('BAD_REQUEST', 'Not a Yjs awareness update');
+    }
+    applyAwarenessUpdate(member.awareness, stamped, 'client');
+  }
+
+  /** A member speaks for one Yjs client, which no other session can take. */
+  private _claim(member: PresenceMember, clients: readonly number[]): void {
+    const client = member.client ?? clients[0]!;
+    if (clients.some((id) => id !== client))
+      throw new RpcError('FORBIDDEN', 'A connection speaks for one Yjs client');
+    if (member.client === client) return;
+    for (const other of this._members) {
+      if (other === member || other.client !== client) continue;
+      if (other.session !== member.session)
+        throw new RpcError('FORBIDDEN', 'Another session uses this Yjs client id');
+      /** The same tab on a new connection: its entry stays, the old connection goes. */
+      delete other.client;
+      other.sink.end();
+    }
+    member.client = client;
+  }
+
+  private _send(from: PresenceMember, clients: number[]): void {
+    const update = encodeAwarenessUpdate(from.awareness, clients);
+    for (const member of this._members) if (member !== from) member.sink.emit({ update });
+  }
+}

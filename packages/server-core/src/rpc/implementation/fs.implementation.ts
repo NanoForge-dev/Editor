@@ -11,7 +11,7 @@ export const implementFsRpc = (
   router: RpcRouter<RequestContext>,
   deps: CoreRpcDependencies,
 ): Disposable => {
-  const { env, projects } = deps;
+  const { env, projects, collab } = deps;
   return router.implement(FsContract, {
     methods: {
       stat: ({ project, path }, { session }) => projects.get(session, project).fs.stat(path),
@@ -27,12 +27,12 @@ export const implementFsRpc = (
         }),
       mkdir: ({ project, path }, { session }) => projects.get(session, project).fs.mkdir(path),
       rename: ({ project, from, to, overwrite }, { session }) =>
-        projects.get(session, project).fs.rename(from, to, overwrite),
+        collab.of(session, project).rename(session, from, to, overwrite),
       copy: ({ project, from, to, overwrite }, { session }) =>
         projects.get(session, project).fs.copy(from, to, overwrite),
-      delete: ({ project, path }, { session }) => projects.get(session, project).fs.delete(path),
+      delete: ({ project, path }, { session }) => collab.of(session, project).delete(session, path),
       restore: ({ project, trashPath, path }, { session }) =>
-        projects.get(session, project).fs.restore(trashPath, path),
+        collab.of(session, project).restore(trashPath, path),
       reveal: async ({ project, path }, { session }) => {
         if (env.mode !== 'OFFLINE') {
           throw new RpcError('FORBIDDEN', 'Revealing files needs a local editor');

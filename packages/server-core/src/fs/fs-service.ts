@@ -132,6 +132,12 @@ export class ProjectFileSystem {
     return directory !== true && rules.ignores(path);
   }
 
+  /** Refuses a path `write` would refuse: outside the project, in `.git` or in `nf_modules`. */
+  async assertWritable(path: string): Promise<void> {
+    assertWritable(path);
+    await this.jail.resolve(path, packagesReason);
+  }
+
   /** Reloads `.nfignore` when it changed (called before listings and by the watcher). */
   async refreshIgnore(): Promise<void> {
     const file = join(this.root, NFIGNORE_FILE);

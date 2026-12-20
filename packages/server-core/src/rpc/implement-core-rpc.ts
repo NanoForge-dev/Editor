@@ -4,6 +4,7 @@ import type { RpcRouter } from '@nanoforge-dev/editor-rpc';
 import type { RequestContext } from '../session/auth';
 import type { CoreRpcDependencies } from './core-rpc.type';
 import { implementCodeRpc } from './implementation/code.implementation';
+import { implementCollabRpc } from './implementation/collab.implementation';
 import { implementFsRpc } from './implementation/fs.implementation';
 import { implementGitRpc } from './implementation/git.implementation';
 import { implementPluginsRpc } from './implementation/plugins.implementation';
@@ -22,6 +23,7 @@ export const implementCoreRpc = (
     implementSessionRpc,
     implementProjectsRpc,
     implementFsRpc,
+    implementCollabRpc,
     implementPluginsRpc,
     implementSettingsRpc,
     implementCodeRpc,

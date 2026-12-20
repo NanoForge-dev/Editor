@@ -69,11 +69,15 @@ class LoopbackSocket implements SocketLike {
 /**
  * An RpcClient whose HTTP calls and WebSocket go straight to `editor` (cookies included).
  * `cookies`: sent with every request too, e.g. the NanoForge website's tokens of a signed-in user
- * (`accessToken=…; refreshToken=…`) for a hosted editor.
+ * (`accessToken=…; refreshToken=…`) for a hosted editor; a function when they change.
  */
-export const createLoopbackClient = (editor: EditorServer, cookies = ''): RpcClient => {
+export const createLoopbackClient = (
+  editor: EditorServer,
+  cookies: string | (() => string) = '',
+): RpcClient => {
   let session = '';
-  const cookie = () => [session, cookies].filter(Boolean).join('; ');
+  const cookie = () =>
+    [session, typeof cookies === 'string' ? cookies : cookies()].filter(Boolean).join('; ');
   return new RpcClient({
     baseUrl: TEST_ORIGIN,
     reconnectDelays: [10],

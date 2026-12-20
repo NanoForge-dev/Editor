@@ -12,6 +12,7 @@ import {
 } from '@nanoforge-dev/editor-rpc';
 
 import { ApiClient } from '../api/api-client';
+import { CollabService } from '../collab/collab-service';
 import { archiveFolder } from '../fs/archive';
 import { PathJail } from '../fs/path-jail';
 import { GitService } from '../git/git-service';
@@ -78,6 +79,14 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       : new FileAccountBackend(env);
   const runtime = store.add(new RuntimeManager(cli, env, logs.getLogger('runtime')));
   const templates = new TemplateCatalog(env, cli, logs.getLogger('templates'), options.fetch);
+  const collab = store.add(
+    new CollabService({
+      dataDir: env.dataDir,
+      projects,
+      sessions,
+      logger: logs.getLogger('collab'),
+    }),
+  );
   const router = new RpcRouter<RequestContext>({
     authorize,
     onError: (error, call) => logger.error(`RPC ${call.namespace}.${call.name} failed`, error),
@@ -98,6 +107,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       projectLocalSettings: new ProjectLocalSettingsStore(env),
       runtime,
       git,
+      collab,
       templates,
       setup: new ProjectSetup(env, git, cli, api, templates, projects, logs.getLogger('setup')),
     }),
