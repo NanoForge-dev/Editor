@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CollabContract, CollabDocumentEvent, CollabDocumentMessage } from '../../src';
+import { CollabContract, CollabDocumentEvent, CollabDocumentMessage, CollabFiles } from '../../src';
 
 describe('collab messages', () => {
   it('names the generation in every message, and never an author', () => {
@@ -34,5 +34,13 @@ describe('collab messages', () => {
     const { params } = CollabContract.streams.document;
     expect(params.safeParse({ project: 'gw-project-1', path: 'src/main.ts' }).success).toBe(true);
     expect(params.safeParse({ project: 'gw-project-1', path: '../main.ts' }).success).toBe(false);
+  });
+
+  it('lists files of the project only', () => {
+    expect(CollabFiles.parse({ open: ['src/main.ts'], unsaved: [] })).toEqual({
+      open: ['src/main.ts'],
+      unsaved: [],
+    });
+    expect(CollabFiles.safeParse({ open: ['../main.ts'], unsaved: [] }).success).toBe(false);
   });
 });

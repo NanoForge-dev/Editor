@@ -5,7 +5,12 @@ import { defineContract } from '@nanoforge-dev/editor-rpc';
 import { Bytes, FileEntry } from '../fs/fs.schema';
 import { ProjectPath } from '../path/project-path';
 import { ProjectId } from '../project/project.schema';
-import { CollabDocumentEvent, CollabDocumentMessage, UnsavedText } from './collab.schema';
+import {
+  CollabDocumentEvent,
+  CollabDocumentMessage,
+  CollabFiles,
+  UnsavedText,
+} from './collab.schema';
 
 /**
  * Real-time collaboration (ADR 0008): the shared Yjs docs of a project's text files, held by the
@@ -15,8 +20,8 @@ import { CollabDocumentEvent, CollabDocumentMessage, UnsavedText } from './colla
  * stream with an error. The client subscribes again and syncs. UNAVAILABLE comes without a refusal:
  * the server had to load the doc or the project again.
  *
- * A hosted editor (`mode: 'ONLINE'`) refuses both streams with FORBIDDEN for now: a client there
- * does not subscribe, and opens files as it did before.
+ * A hosted editor (`mode: 'ONLINE'`) refuses the three streams with FORBIDDEN for now: a client
+ * there does not subscribe, and opens files as it did before.
  */
 export const CollabContract = defineContract('collab', {
   methods: {
@@ -39,6 +44,15 @@ export const CollabContract = defineContract('collab', {
       event: CollabDocumentEvent,
       message: CollabDocumentMessage,
       maxMessageLength: 4 * 1024 * 1024,
+    },
+    /**
+     * Which files are shared and which have unsaved shared text: sent when it subscribes, then
+     * after each change, a little later. A client edits a file it does not have open through its
+     * shared doc when it is `open`, and marks the `unsaved` ones.
+     */
+    files: {
+      params: z.object({ project: ProjectId }),
+      event: CollabFiles,
     },
     /**
      * Presence of the project's sessions: Yjs awareness updates, never stored. A subscription

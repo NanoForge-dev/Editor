@@ -93,6 +93,16 @@ export const CollabDocumentEvent = z.discriminatedUnion('type', [
 export type CollabDocumentEvent = z.output<typeof CollabDocumentEvent>;
 
 /**
+ * The shared files of a project: those a session has open (`open`), and those whose shared text
+ * has changes their file does not have (`unsaved`), open or not.
+ */
+export const CollabFiles = z.object({
+  open: z.array(ProjectPath),
+  unsaved: z.array(ProjectPath),
+});
+export type CollabFiles = z.output<typeof CollabFiles>;
+
+/**
  * Unsaved shared text of a file that was deleted on disk, or that a save cut by a server stop may
  * not have reached (kept for 30 days).
  */
