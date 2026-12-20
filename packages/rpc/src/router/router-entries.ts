@@ -14,7 +14,7 @@ export interface StreamEntry<Ctx> {
   handler: (
     params: unknown,
     context: HandlerContext<Ctx>,
-    sink: StreamSink<unknown>,
+    sink: StreamSink<unknown, unknown>,
   ) => StreamCleanup | Promise<StreamCleanup>;
 }
 

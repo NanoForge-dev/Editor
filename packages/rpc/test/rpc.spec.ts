@@ -333,3 +333,140 @@ describe('RpcClient timeouts', () => {
     await expect(call).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 });
+
+describe('two-way streams', () => {
+  const Chat = defineContract('chat', {
+    methods: {},
+    streams: {
+      room: {
+        params: z.object({ name: z.string() }),
+        event: z.string(),
+        message: z.object({ text: z.string(), bytes: z.instanceof(Uint8Array).optional() }),
+        maxMessageLength: 200,
+      },
+      listen: { params: z.null(), event: z.string() },
+    },
+  });
+
+  const open = (
+    options: { messageRate?: { burst: number; perSecond: number }; maxQueuedEvents?: number } = {},
+  ) => {
+    const received: { text: string; bytes?: Uint8Array | undefined }[] = [];
+    const cleanup = vi.fn();
+    let emit: (event: string) => void = () => undefined;
+    const router = new RpcRouter<{ user: string }>(options);
+    router.implement(Chat, {
+      methods: {},
+      streams: {
+        room: ({ name }, _context, sink) => {
+          emit = (event) => sink.emit(event);
+          sink.onMessage((message) => {
+            if (message.text === 'boom') throw new RpcError('FORBIDDEN', 'no');
+            received.push(message);
+          });
+          sink.emit(`welcome to ${name}`);
+          return cleanup;
+        },
+        listen: (_params, _context, sink) => void sink.emit('listening'),
+      },
+    });
+    const { client, sockets } = connect(router);
+    const events: string[] = [];
+    const errors: string[] = [];
+    const subscription = client.subscribe(
+      Chat,
+      'room',
+      { name: 'a' },
+      (event) => events.push(event),
+      { onError: (error) => errors.push(error.code) },
+    );
+    return {
+      client,
+      sockets,
+      subscription,
+      received,
+      cleanup,
+      events,
+      errors,
+      emit: (event: string) => emit(event),
+    };
+  };
+
+  it('carries messages to the server in order, bytes included', async () => {
+    const { subscription, received, events } = open();
+    await flush();
+    expect(events).toEqual(['welcome to a']);
+    subscription.send({ text: 'one', bytes: new Uint8Array([1, 2, 3]) });
+    subscription.send({ text: 'two' });
+    expect(received).toEqual([{ text: 'one', bytes: new Uint8Array([1, 2, 3]) }, { text: 'two' }]);
+    subscription.dispose();
+    subscription.send({ text: 'late' });
+    expect(received).toHaveLength(2);
+  });
+
+  it.each([
+    ['too long', 'PAYLOAD_TOO_LARGE', { text: 'x'.repeat(300) }],
+    ['not of the contract', 'BAD_REQUEST', { text: 1 as unknown as string }],
+    ['refused by the handler', 'FORBIDDEN', { text: 'boom' }],
+  ])('ends the subscription on a message %s', async (_name, code, message) => {
+    const { subscription, received, errors, cleanup } = open();
+    await flush();
+    subscription.send(message);
+    subscription.send({ text: 'after' });
+    await flush();
+    expect(errors).toEqual([code]);
+    expect(received).toEqual([]);
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('ends the subscription on bytes that do not decode', async () => {
+    const { sockets, errors } = open();
+    await flush();
+    await sockets[0]!.session!.receive(
+      '{"t":"send","id":1,"data":{"text":"a","bytes":{"$bin":"***"}}}',
+    );
+    await flush();
+    expect(errors).toEqual(['BAD_REQUEST']);
+  });
+
+  it('caps the rate per connection, and lets a slow sender go on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { subscription, received, errors } = open({
+        messageRate: { burst: 3, perSecond: 1 },
+      });
+      await flush();
+      for (let i = 0; i < 5; i++) {
+        subscription.send({ text: `${i}` });
+        vi.setSystemTime(Date.now() + 1100);
+      }
+      expect(received).toHaveLength(5);
+      for (let i = 0; i < 4; i++) subscription.send({ text: 'fast' });
+      await flush();
+      expect(errors).toEqual(['TOO_MANY_REQUESTS']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cuts off a client too slow to take every event, instead of losing one', async () => {
+    const { sockets, emit, errors, cleanup } = open({ maxQueuedEvents: 2 });
+    await flush();
+    sockets[0]!.backpressure = true;
+    for (let i = 0; i < 4; i++) emit(`${i}`);
+    await flush();
+    expect(errors).toEqual(['UNAVAILABLE']);
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a message on a stream that takes none', async () => {
+    const { client, sockets } = open();
+    const events: string[] = [];
+    client.subscribe(Chat, 'listen', null, (event) => events.push(event));
+    await flush();
+    await sockets[0]!.session!.receive('{"t":"send","id":2,"data":"x"}');
+    await sockets[0]!.session!.receive('{"t":"send","id":99,"data":"x"}');
+    expect(events).toEqual(['listening']);
+    expect(sockets[0]!.session!.subscriptionCount).toBe(2);
+  });
+});

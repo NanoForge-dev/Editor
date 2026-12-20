@@ -11,7 +11,12 @@ import {
 } from '@nanoforge-dev/editor-kernel';
 
 import { decode, encode, hasTags } from '../codec/codec';
-import type { ClientMessage, Contract, ServerMessage } from '../contract/contract.type';
+import type {
+  ClientMessage,
+  Contract,
+  ServerMessage,
+  StreamMessage,
+} from '../contract/contract.type';
 import { RPC_HTTP_PREFIX, RPC_WS_PATH } from '../contract/rpc.const';
 import {
   RPC_ERROR_STATUS,
@@ -24,6 +29,7 @@ import type {
   ConnectionState,
   RpcApi,
   RpcClientOptions,
+  RpcSubscription,
   SocketLike,
 } from './rpc-client.type';
 
@@ -117,7 +123,7 @@ export class RpcClient implements Disposable {
     params: z.input<C['streams'][K]['params']>,
     onEvent: (event: z.output<C['streams'][K]['event']>) => void,
     handlers: { onError?: (error: RpcError) => void; onEnd?: () => void } = {},
-  ): Disposable {
+  ): RpcSubscription<StreamMessage<C, K>> {
     const id = this._nextId++;
     const message: ClientMessage = { t: 'sub', id, ns: contract.namespace, topic, params };
     this._subscriptions.set(id, {
@@ -128,10 +134,16 @@ export class RpcClient implements Disposable {
     });
     this._ensureSocket();
     this._sendRaw(message);
-    return toDisposable(() => {
+    const subscription = toDisposable(() => {
       if (!this._subscriptions.delete(id)) return;
       this._sendRaw({ t: 'unsub', id });
     });
+    return {
+      dispose: () => subscription.dispose(),
+      send: (data) => {
+        if (this._subscriptions.has(id)) this._sendRaw({ t: 'send', id, data });
+      },
+    };
   }
 
   dispose(): void {
@@ -216,7 +228,7 @@ export class RpcClient implements Disposable {
   }
 
   private _sendRaw(message: ClientMessage): void {
-    if (this._socket?.readyState === OPEN) this._socket.send(JSON.stringify(message));
+    if (this._socket?.readyState === OPEN) this._socket.send(encode(message));
   }
 
   private _startHeartbeat(): void {
