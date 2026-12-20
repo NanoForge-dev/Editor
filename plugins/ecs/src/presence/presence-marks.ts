@@ -3,22 +3,30 @@ import { type TreeMark, presenceColor } from '@nanoforge-dev/editor-sdk/ui';
 
 import type { EcsService } from '../service/ecs-service';
 
-/** A pill for each other tab that edits the entity `name` of `file`. */
+/**
+ * The marks of each entity of `file` other tabs edit, keyed by name: a pill per tab with its
+ * color, its user's initial and name. As JSON, so that a cursor move, which changes no mark, gives
+ * the same string and the hierarchy is not built again.
+ */
 export const entityMarks = (
   users: readonly PresenceUser[],
   own: number,
   file: string | undefined,
-  name: string,
-): TreeMark[] =>
-  users.flatMap(({ user, you, tabs }) =>
-    tabs
-      .filter((tab) => tab.client !== own && tab.entity?.file === file && tab.entity?.name === name)
-      .map((tab) => ({
-        text: (you ? 'You' : user.name).charAt(0).toUpperCase(),
-        color: presenceColor(tab.color),
-        label: you ? 'edited in another of your tabs' : `edited by ${user.name}`,
-      })),
-  );
+): string => {
+  const marks = new Map<string, TreeMark[]>();
+  for (const { user, you, tabs } of users)
+    for (const { client, color, entity } of tabs)
+      if (client !== own && entity && entity.file === file)
+        marks.set(entity.name, [
+          ...(marks.get(entity.name) ?? []),
+          {
+            text: (you ? 'You' : user.name).charAt(0).toUpperCase(),
+            color: presenceColor(color),
+            label: you ? 'edited in another of your tabs' : `edited by ${user.name}`,
+          },
+        ]);
+  return JSON.stringify([...marks]);
+};
 
 /** Tells the others which entity this tab has selected, in the file that defines it. */
 export const tellSelectedEntity = (ecs: EcsService, presence: Presence): (() => void) => {

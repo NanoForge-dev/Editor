@@ -31,11 +31,13 @@ describe('entity presence', () => {
         tabs: [tab(3, 'ada', player), tab(4, 'ada', { file: 'client/scene.ts', name: 'player' })],
       },
     ];
-    expect(entityMarks(users, 1, 'client/main.ts', 'player')).toEqual([
+    const marks = new Map(JSON.parse(entityMarks(users, 1, 'client/main.ts')));
+    expect(marks.get('player')).toEqual([
       { text: 'Y', color: '#c2', label: 'edited in another of your tabs' },
       { text: 'A', color: '#c3', label: 'edited by ada' },
     ]);
-    expect(entityMarks(users, 1, 'client/main.ts', 'ball')).toEqual([]);
+    expect(marks.has('ball')).toBe(false);
+    expect(entityMarks(users, 1, 'client/other.ts')).toBe('[]');
   });
 
   it('tells the selected entity and its file, and nothing once stopped', () => {

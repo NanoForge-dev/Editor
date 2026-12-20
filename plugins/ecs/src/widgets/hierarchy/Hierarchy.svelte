@@ -16,6 +16,7 @@
     type MenuEntry,
     Select,
     Tree,
+    type TreeMark,
     type TreeNode,
     type WidgetInstance,
   } from '@nanoforge-dev/editor-sdk/ui';
@@ -85,6 +86,8 @@
   let tree = $state<{ rename: (id: string) => void }>();
 
   const CODE_PREFIX = 'code:';
+  const markKey = $derived(entityMarks($others, $own, $location?.path));
+  const entityMarkMap = $derived(new Map<string, TreeMark[]>(JSON.parse(markKey)));
   const nodes = $derived.by((): TreeNode[] => {
     const query = filter.trim().toLowerCase();
     const matches = (name: string, components: readonly string[]) =>
@@ -99,7 +102,7 @@
         ),
       )
       .map((entity) => {
-        const marks = entityMarks($others, $own, $location?.path, entity.name);
+        const marks = entityMarkMap.get(entity.name) ?? [];
         return {
           id: entity.name,
           label: entity.name,
