@@ -33,7 +33,8 @@ export const tellSelectedEntity = (ecs: EcsService, presence: Presence): (() => 
   const tell = () => {
     const file = ecs.location.get()?.path;
     const name = ecs.selection.get();
-    presence.update({ entity: file && name ? { file, name } : null });
+    /** A longer name would make the others drop this whole tab (`PresenceState`). */
+    presence.update({ entity: file && name && name.length <= 256 ? { file, name } : null });
   };
   const stops = [ecs.location.subscribe(tell), ecs.selection.subscribe(tell)];
   return () => {
