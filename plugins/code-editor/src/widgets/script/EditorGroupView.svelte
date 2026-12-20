@@ -18,6 +18,8 @@
   import { SETTING } from '../../service/code-editor-settings.const';
   import { disposeDiffEditor } from '../../monaco/dispose-diff-editor';
   import type { Monaco } from '../../monaco/monaco';
+  import { followRemoteCursors, selectionOf } from '../../presence/remote-cursors';
+  import { presence } from '../../session/code-editor-session';
 
   interface Props {
     service: CodeEditorService;
@@ -118,6 +120,34 @@
     return () => {
       settings.forEach((unsubscribe) => unsubscribe());
       reveal.dispose();
+    };
+  });
+
+  /** The other tabs' cursors on the file shown here. */
+  $effect(() => {
+    const others = $presence;
+    if (!others || !editor) return;
+    const follower = followRemoteCursors(editor, monaco, others, () => shown);
+    return () => follower.dispose();
+  });
+
+  /** The focused group tells the others which file this tab shows and where its cursor is. */
+  $effect(() => {
+    const others = $presence;
+    const view = editor;
+    if (!others || !view || !focused) return;
+    const tell = () =>
+      others.update({
+        file: shown ?? null,
+        selection: shown ? selectionOf(view) : null,
+      });
+    tell();
+    const selection = view.onDidChangeCursorSelection(tell);
+    const model = view.onDidChangeModel(tell);
+    return () => {
+      selection.dispose();
+      model.dispose();
+      others.update({ file: null, selection: null });
     };
   });
 
