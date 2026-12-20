@@ -167,7 +167,7 @@ export class DocStore {
       if (now - deletedAt > ttl) this.removeUnsaved(id);
   }
 
-  /** Keeps the unsaved text of a file that is gone from the disk. */
+  /** Keeps an unsaved text that its file, gone or changed, may not have. */
   keepUnsaved(path: string, text: string, now = Date.now()): void {
     mkdirSync(join(this._root, 'unsaved'), FOLDER);
     const id = `${now}-${randomBytes(4).toString('hex')}`;

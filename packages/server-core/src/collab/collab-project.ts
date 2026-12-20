@@ -257,25 +257,30 @@ export class CollabProject implements Disposable {
       if (this._channels.get(doc.path) !== channel)
         throw new RpcError('NOT_FOUND', `${doc.path} is no longer shared here`);
       if (!doc.dirty) return;
-      const { text, saved } = doc.save();
+      const { text, saved, failed } = doc.save();
       try {
         await this.project.fs.write(doc.path, text, {
           expectedHash: doc.hash,
           createParents: false,
         });
       } catch (error) {
+        this._record(doc, failed);
         if (!RpcError.is(error, 'CONFLICT') || attempt === SAVE_ATTEMPTS) throw error;
         if (!(await this._mergeDisk(channel)))
           throw new RpcError('NOT_FOUND', `${doc.path} was deleted on disk`);
         continue;
       }
-      try {
-        saved();
-      } catch (error) {
-        /** The file is written: the doc stores it with its next change, or when it goes. */
-        this._logger.error(`Could not store that ${doc.path} was saved`, error);
-      }
+      this._record(doc, saved);
       return;
+    }
+  }
+
+  /** Stores how a save ended. The doc does it with its next change, or when it goes, if it can't. */
+  private _record({ path }: SharedDoc, outcome: () => void): void {
+    try {
+      outcome();
+    } catch (error) {
+      this._logger.error(`Could not store how the save of ${path} ended`, error);
     }
   }
 

@@ -274,6 +274,50 @@ describe('SharedDoc', () => {
     expect(again.text).toContain('pulled');
   });
 
+  it.each([
+    ['comes meanwhile', 'saved\na\npulled\n', 'saved\na\npulled\n'],
+    ['is exactly the saved one', 'saved\na\n', 'saved\na\n'],
+  ])('forgets a save that failed, when a text like it %s', (_name, text, opened) => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(0, 'saved\n')));
+    shared.save().failed();
+    expect(store.read('a.ts')!.saving).toBeUndefined();
+    shared.apply(client.edit(() => client.text.delete(0, 6)));
+    /** What was saved, then undone, comes from somewhere else: it is a change on disk. */
+    expect(load(text).text).toBe(opened);
+    expect(load(text).dirty).toBe(false);
+  });
+
+  it('forgets a save cut by a stop once the file is seen without it', () => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(0, 'saved\n')));
+    shared.save();
+    expect(load('a\n').text).toBe('saved\na\n');
+    expect(store.read('a.ts')!.saving).toBeUndefined();
+  });
+
+  it('keeps aside the text of a cut save when it only guesses that the file got it', () => {
+    const body = "call('a');\n".repeat(8);
+    const shared = load(body.replaceAll("'", '"'));
+    const client = clientOf(shared);
+    shared.apply(
+      client.edit(() => {
+        client.text.delete(0, client.text.length);
+        client.text.insert(0, `${body}typed\n`);
+      }),
+    );
+    shared.save();
+    expect(store.unsaved()).toEqual([]);
+    expect(load(body).text).toBe(body);
+    const [kept, ...others] = store.unsaved();
+    expect(others).toEqual([]);
+    expect(store.readUnsaved(kept!.id)).toEqual({ path: 'a.ts', text: `${body}typed\n` });
+    load(body);
+    expect(store.unsaved()).toHaveLength(1);
+  });
+
   it('keeps the mark of a save when the doc compacts meanwhile', () => {
     const shared = load('');
     const client = clientOf(shared);

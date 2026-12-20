@@ -20,7 +20,7 @@ import { CollabDocumentEvent, CollabDocumentMessage, UnsavedText } from './colla
  */
 export const CollabContract = defineContract('collab', {
   methods: {
-    /** Unsaved shared texts whose file was deleted on disk, the latest first. */
+    /** Unsaved shared texts that their file, deleted or changed, may not have, the latest first. */
     unsavedTexts: { input: z.object({ project: ProjectId }), output: z.array(UnsavedText) },
     /** Writes such a text back to its path. CONFLICT when a file is there again. */
     recoverText: {

@@ -17,7 +17,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import * as Y from 'yjs';
 
 import { CollabContract, FsContract, ProjectsContract } from '@nanoforge-dev/editor-protocol';
-import type { RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
+import { type RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 
 import { DocStore } from '../../src/collab/doc-store';
 import { loadEnv } from '../../src/env/load-env';
@@ -354,6 +354,21 @@ describe('shared docs of a local editor', () => {
     rmSync(file());
     mkdirSync(file());
     expect((await kept()).map(({ path }) => path).sort()).toEqual(['main.ts', 'src/a.ts']);
+  });
+
+  it('keeps unsaved text after a save that failed, when the same formatting is pulled', async () => {
+    const { project, first, a, b } = await two();
+    const formatted = 'ONE;\nTWO;\nTHREE;\n';
+    a.replace('one\ntwo\nthree\n', `${formatted}typed\n`);
+    const { fs } = editor.projects.get({ mode: 'OFFLINE' } as never, project);
+    const write = vi.spyOn(fs, 'write').mockRejectedValue(new RpcError('FORBIDDEN', 'Read only'));
+    expect(await a.save()).toMatchObject({ type: 'save-failed', code: 'FORBIDDEN' });
+    write.mockRestore();
+    a.close();
+    b.close();
+    await first.api(CollabContract).unsavedTexts({ project });
+    writeFileSync(file(), formatted);
+    expect((await tab(first, project)).text).toContain('typed');
   });
 
   it('stores a save it could not store before the last tab leaves', async () => {

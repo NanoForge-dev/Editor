@@ -92,7 +92,10 @@ export const CollabDocumentEvent = z.discriminatedUnion('type', [
 ]);
 export type CollabDocumentEvent = z.output<typeof CollabDocumentEvent>;
 
-/** Unsaved shared text of a file that was deleted on disk (kept for 30 days). */
+/**
+ * Unsaved shared text of a file that was deleted on disk, or that a save cut by a server stop may
+ * not have reached (kept for 30 days).
+ */
 export const UnsavedText = z.object({
   id: z.string(),
   path: ProjectPath,

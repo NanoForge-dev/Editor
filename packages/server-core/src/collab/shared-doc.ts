@@ -57,6 +57,12 @@ export class SharedDoc {
     const read = store.read(path);
     if (read) {
       const stored = readable(path, () => savedAs(read, disk));
+      /** A guess, and a wrong one would lose the text: it is kept where the user finds it. */
+      if (stored.hash !== read.hash && stored.hash !== disk.hash)
+        store.keepUnsaved(
+          path,
+          readable(path, () => textOf(docOf(stored.base)).toString()),
+        );
       const doc = readable(path, () => new SharedDoc(store, path, stored));
       /** The text too: crafted edits may be stored in another order than the one they were saved in. */
       const known = stored.hash === disk.hash && textOf(doc._base).toString() === disk.text;
@@ -155,10 +161,10 @@ export class SharedDoc {
   }
 
   /**
-   * Starts a save: the text to write, and what to call once the file holds it. The store knows
-   * of the save first: a server that stops in between finds its own text on disk, not a change.
+   * Starts a save: the text to write, and what to call once the file holds it, or when it could
+   * not be written. The store knows of the save first: a server that stops in between finds its own text on disk, not a change.
    */
-  save(): { text: string; saved: () => void } {
+  save(): { text: string; saved: () => void; failed: () => void } {
     const { text } = this;
     const hash = sha1(text);
     const update = this._unsaved();
@@ -168,7 +174,12 @@ export class SharedDoc {
     } catch {
       /** Saving the file matters more than the store, which `flush` writes later. */
     }
-    return { text, saved: () => this._saved(update, hash) };
+    const failed = () => {
+      this._saving = undefined;
+      this._behind = true;
+      this.flush();
+    };
+    return { text, saved: () => this._saved(update, hash), failed };
   }
 
   /** Merges what the file holds now. Returns the change, undefined when the text stays the same. */
@@ -280,13 +291,15 @@ const distance = (before: string, after: string): number =>
 const savedAs = (stored: StoredDoc, disk: DiskText): StoredDoc => {
   const { generation, saving, base } = stored;
   const [saved, ...updates] = stored.updates;
-  if (!saving || !saved || stored.hash === disk.hash) return stored;
+  if (!saving || !saved) return stored;
+  const unmarked = { generation, hash: stored.hash, base, updates: stored.updates };
+  if (stored.hash === disk.hash) return unmarked;
   const textAfter = (...made: Uint8Array[]) => textOf(docOf(base, ...made)).toString();
   if (
     saving !== disk.hash &&
     distance(textAfter(), disk.text) <= distance(textAfter(saved), disk.text)
   )
-    return stored;
+    return unmarked;
   return { generation, hash: saving, base: Y.mergeUpdates([base, saved]), updates };
 };
 
