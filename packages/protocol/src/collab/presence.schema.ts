@@ -29,8 +29,8 @@ export const PresenceState = z.object({
   file: ProjectPath.nullable(),
   /** Its selection there: the cursor is `head`. */
   selection: z.object({ anchor: TextPosition, head: TextPosition }).nullable(),
-  /** The entity selected in the ECS editor: its app and its name. */
-  entity: z.object({ app: z.string().max(256), name: z.string().max(256) }).nullable(),
+  /** The entity selected in the ECS editor: its name, in the file that defines it. */
+  entity: z.object({ file: ProjectPath, name: z.string().max(256) }).nullable(),
 });
 export type PresenceState = z.output<typeof PresenceState>;
 

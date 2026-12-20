@@ -49,7 +49,7 @@ describe('presence state', () => {
     color: 3,
     file: 'src/main.ts',
     selection: { anchor: { line: 2, column: 1 }, head: { line: 2, column: 5 } },
-    entity: { app: 'client', name: 'player' },
+    entity: { file: 'client/main.ts', name: 'player' },
   };
 
   it('reads what a tab tells, and nothing of its user but who they are', () => {
@@ -67,7 +67,8 @@ describe('presence state', () => {
       { color: 'red' },
       { file: '../secret.ts' },
       { selection: { anchor: { line: 0, column: 1 }, head: { line: 1, column: 1 } } },
-      { entity: { app: 'client' } },
+      { entity: { file: 'client/main.ts' } },
+      { entity: { file: '/etc/passwd', name: 'player' } },
       { user: undefined },
     ])
       expect(PresenceState.safeParse({ ...state, ...broken }).success).toBe(false);

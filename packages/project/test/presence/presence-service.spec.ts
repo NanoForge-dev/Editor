@@ -79,10 +79,14 @@ describe('presence in a local editor', () => {
     await until(() => sees(a, b));
 
     const selection = { anchor: { line: 2, column: 1 }, head: { line: 2, column: 4 } };
-    a.update({ file: 'src/game.ts', selection, entity: { app: 'client', name: 'player' } });
+    a.update({
+      file: 'src/game.ts',
+      selection,
+      entity: { file: 'client/main.ts', name: 'player' },
+    });
     expect(await until(() => sees(b, a)?.file === 'src/game.ts' && sees(b, a))).toMatchObject({
       selection,
-      entity: { app: 'client', name: 'player' },
+      entity: { file: 'client/main.ts', name: 'player' },
     });
 
     /** Two sessions of a local editor are one user: you, with two tabs. */

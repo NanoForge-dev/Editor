@@ -58,6 +58,6 @@ export const describeTab = (
 ): string => {
   const parts = [tab.file ?? 'no file open'];
   if (tab.file && tab.selection) parts.push(`line ${tab.selection.head.line}`);
-  if (tab.entity) parts.push(`entity ${tab.entity.name} of ${tab.entity.app}`);
+  if (tab.entity) parts.push(`entity ${tab.entity.name} in ${tab.entity.file}`);
   return parts.join(', ');
 };

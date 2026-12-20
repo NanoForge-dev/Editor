@@ -84,9 +84,9 @@ describe('describeTab', () => {
         tab(1, 'ada', {
           file: 'src/main.ts',
           selection: { anchor: { line: 3, column: 1 }, head: { line: 4, column: 2 } },
-          entity: { app: 'client', name: 'player' },
+          entity: { file: 'client/main.ts', name: 'player' },
         }),
       ),
-    ).toBe('src/main.ts, line 4, entity player of client');
+    ).toBe('src/main.ts, line 4, entity player in client/main.ts');
   });
 });
