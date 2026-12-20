@@ -2,8 +2,9 @@ import type { Disposable, Observable } from '@nanoforge-dev/editor-kernel';
 import type { PresenceUser } from '@nanoforge-dev/editor-project';
 
 /**
- * How long the users on the project must stay as they are before it is told: a reload or a
- * reconnection then says nothing, and a screen reader gets one sentence at most this often.
+ * How long after the users on the project change it is told, comparing with what was told last:
+ * a reload or a reconnection shorter than this says nothing, and a screen reader gets one sentence
+ * at most this often.
  */
 const PRESENCE_SETTLE_MS = 3000;
 
