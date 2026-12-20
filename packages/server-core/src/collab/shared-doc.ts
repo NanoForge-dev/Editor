@@ -37,7 +37,7 @@ const docOf = (...updates: Uint8Array[]): Y.Doc => {
  */
 export class SharedDoc {
   readonly generation: string;
-  private readonly _live: Y.Doc;
+  private _live: Y.Doc;
   private readonly _base: Y.Doc;
   private _hash: string;
   private _size: number;
@@ -136,9 +136,7 @@ export class SharedDoc {
     if (this._size + update.length > max)
       throw new RpcError('PAYLOAD_TOO_LARGE', `${this.path} is too large to be shared`);
     return this._whole(() => {
-      const change = decoded(() => this._apply(update));
-      const { pendingStructs, pendingDs } = this._live.store;
-      if (pendingStructs || pendingDs) throw new RpcError('BAD_REQUEST', 'Not a Yjs update');
+      const change = this._integrate(update);
       if (!change) return undefined;
       this._size += this._store.append(this.path, change);
       this._grown = true;
@@ -198,6 +196,22 @@ export class SharedDoc {
     const result = change();
     this._broken = false;
     return result;
+  }
+
+  /** Applies a client's update whole, or goes back to the stored doc: Yjs may keep a part of it. */
+  private _integrate(update: Uint8Array): Uint8Array | undefined {
+    try {
+      const change = decoded(() => this._apply(update));
+      const { pendingStructs, pendingDs } = this._live.store;
+      if (pendingStructs || pendingDs) throw new RpcError('BAD_REQUEST', 'Not a Yjs update');
+      return change;
+    } catch (error) {
+      const stored = this._store.read(this.path);
+      if (!stored) throw error;
+      this._live = docOf(stored.base, ...stored.updates);
+      this._broken = false;
+      throw error;
+    }
   }
 
   private _apply(update: Uint8Array): Uint8Array | undefined {

@@ -166,6 +166,30 @@ describe('SharedDoc', () => {
     expect(shared.broken).toBe(false);
   });
 
+  it.each([
+    /** Clients 7 and 8: each item has the other one as its left neighbour. */
+    ['a cycle', [2, 1, 7, 0, 0x84, 8, 0, 1, 120, 1, 8, 0, 0x84, 7, 0, 1, 121, 0]],
+    /** Client 7 twice in a row: Yjs reads the second block only, which starts at clock 1. */
+    [
+      'a client twice',
+      [2, 1, 7, 0, 4, 1, 4, 116, 101, 120, 116, 1, 120, 1, 7, 1, 0x84, 7, 0, 1, 121, 0],
+    ],
+    /** Client 7, then its empty block: Yjs reads none, and client 8 builds on it. */
+    [
+      'an empty block',
+      [3, 1, 7, 0, 4, 1, 4, 116, 101, 120, 116, 1, 120, 0, 7, 0, 1, 8, 0, 0x84, 7, 0, 1, 121, 0],
+    ],
+  ])('goes back to the stored doc when Yjs takes a part of an update: %s', (_name, bytes) => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(2, 'unsaved\n')));
+    expect(() => shared.apply(new Uint8Array(bytes))).toThrow(RpcError);
+    expect(shared.broken).toBe(false);
+    expect(shared.text).toBe('a\nunsaved\n');
+    shared.apply(client.edit(() => client.text.insert(0, 'next\n')));
+    expect(load('a\n').text).toBe('next\na\nunsaved\n');
+  });
+
   it('caps the stored doc, and gives room back when its edits compact', () => {
     const shared = load('');
     const client = clientOf(shared);
