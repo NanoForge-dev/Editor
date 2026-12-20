@@ -167,20 +167,18 @@ export class SharedEditorDocument implements OpenDocument {
     if (conflict) throw new Error(`${this.uri} changed on disk: resolve it first`);
     await this._host.beforeSave(this);
     if (!this._detached) return this._lease.document.save();
-    if (this._written === undefined) {
-      /** Back on disk since the delete (restored, or written by someone): the user chooses. */
-      const disk = await this._host.backend.read(this.uri).catch(() => undefined);
-      if (disk) {
-        this._conflict.set({ diskText: disk.text, diskHash: disk.hash });
-        throw new Error(`${this.uri} is back on disk: resolve it first`);
-      }
+    /** Back on disk since the delete (restored, or written by someone): the user chooses. */
+    if (this._written === undefined && (await this._diskConflict()))
+      throw new Error(`${this.uri} is back on disk: resolve it first`);
+    let written: { hash: string };
+    try {
+      written = await this._host.backend.write(this.uri, this.getText(), this._written ?? null);
+    } catch (error) {
+      /** Someone else wrote it since: the user chooses, as for a file back on disk. */
+      await this._diskConflict();
+      throw error;
     }
-    const { hash } = await this._host.backend.write(
-      this.uri,
-      this.getText(),
-      this._written ?? null,
-    );
-    this._written = hash;
+    this._written = written.hash;
     this._conflict.set(undefined);
     this._dirty.set(false);
   }
@@ -190,6 +188,9 @@ export class SharedEditorDocument implements OpenDocument {
     const disk = await this._host.backend.read(this.uri);
     this._replaceAll(disk.text, undefined);
     this._conflict.set(undefined);
+    if (!this._detached) return;
+    this._written = disk.hash;
+    this._dirty.set(false);
   }
 
   /** The server merges changes on disk; a deleted file leaves its text here, to save again. */
@@ -240,6 +241,13 @@ export class SharedEditorDocument implements OpenDocument {
     this._onDidChange.dispose();
     this._lease.dispose();
     this.model.dispose();
+  }
+
+  /** Detached: sets the disk conflict when the file exists, and tells whether it does. */
+  private async _diskConflict(): Promise<boolean> {
+    const disk = await this._host.backend.read(this.uri).catch(() => undefined);
+    if (disk) this._conflict.set({ diskText: disk.text, diskHash: disk.hash });
+    return disk !== undefined;
   }
 
   private _replaceAll(text: string, origin: CommandOrigin | undefined): void {

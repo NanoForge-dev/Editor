@@ -215,6 +215,10 @@ describe('SharedEditorDocument', () => {
     model.type(0, 'b');
     await expect(document.save()).rejects.toThrow('CONFLICT');
     expect(files.disk.text).toBe('theirs');
+    expect(document.conflict.get()).toEqual({ diskText: 'theirs', diskHash: 'h-theirs' });
+    document.keepMine();
+    await document.save();
+    expect(files.disk.text).toBe('baone two three');
   });
 
   it('asks before replacing a deleted file that is back on disk', async () => {
@@ -229,6 +233,18 @@ describe('SharedEditorDocument', () => {
     document.keepMine();
     await document.save();
     expect(writes).toEqual([{ text: 'aone two three', hash: 'h-back' }]);
+  });
+
+  it('reverts a detached tab to the file back on disk, and saves over it', async () => {
+    const { document, shared, model, files } = await open();
+    shared.delete();
+    files.disk = { text: 'restored', hash: 'h-back' };
+    await document.revert();
+    expect(model.getValue()).toBe('restored');
+    expect(document.dirty.get()).toBe(false);
+    model.type(0, 'a');
+    await document.save();
+    expect(files.disk.text).toBe('arestored');
   });
 
   it('takes the text back on disk when asked', async () => {
