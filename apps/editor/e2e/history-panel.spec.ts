@@ -99,4 +99,15 @@ test('previews document edits and keeps them across reloads', async ({ page }) =
   ).toBeVisible({
     timeout: 20_000,
   });
+
+  /** The text is shared (ADR 0008) and outlives the test: revert it, or later tests find it unsaved. */
+  await page.keyboard.press('Control+Shift+p');
+  await page.getByRole('combobox', { name: 'Command palette' }).fill('>revert file');
+  await page
+    .getByRole('listbox', { name: 'Results' })
+    .getByRole('option', { name: /Revert file/ })
+    .click();
+  await expect(
+    page.getByRole('tab', { name: 'format.ts' }).getByLabel('Unsaved changes'),
+  ).toBeHidden();
 });
