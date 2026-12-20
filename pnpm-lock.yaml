@@ -511,6 +511,9 @@ importers:
       ts-morph:
         specifier: catalog:code
         version: 28.0.0
+      yjs:
+        specifier: catalog:collab
+        version: 13.6.33
       zod:
         specifier: catalog:libs
         version: 4.6.7

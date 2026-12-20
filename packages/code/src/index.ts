@@ -4,6 +4,7 @@ export * from './catalog';
 export * from './codegen';
 export * from './diagnostics';
 export * from './document';
+export * from './collab';
 export type * from './engine';
 export * from './engine/code-file.const';
 export * from './engine/rename-package.const';

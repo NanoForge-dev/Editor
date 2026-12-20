@@ -50,6 +50,7 @@
     "@nanoforge-dev/editor-rpc": "workspace:*",
     "@nanoforge-dev/registry": "catalog:libs",
     "ts-morph": "catalog:code",
+    "yjs": "catalog:collab",
     "zod": "catalog:libs"
   },
   "devDependencies": {
