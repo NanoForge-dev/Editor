@@ -141,8 +141,10 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   disk, not a change. The mark goes when the write fails. After a stop, if the file is neither the
   old text nor the saved one, the server takes the save as done when the file is closer to the
   saved text, and keeps that text with the unsaved ones: a wrong guess loses nothing, but can show
-  some text twice. When the store fails (a full `DATA_DIR`), the file is still written, and a stop
-  before the store catches up can also show the saved text twice. A save tries 3 times at most when the disk keeps changing.
+  some text twice. When the store fails (a full `DATA_DIR`), the file is still written. If the
+  store has not caught up when the doc goes (a stop, or a store that still fails when the last tab
+  closes or when a disk change merges), the saved text can also show twice. A save tries 3 times at
+  most when the disk keeps changing.
 
 ### Conflicts and file lifecycle
 
@@ -167,7 +169,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     Its doc's unsaved text is then kept as a recoverable "deleted on disk" entry.
     As built (#230), such entries are listed by `collab.unsavedTexts`, written back by
     `collab.recoverText` (`CONFLICT` when a file is at that path again), and kept for 30 days, the
-    trash's time.
+    trash's time. The text of a save the server only guesses to be done (above) is listed there
+    too, with the time of the guess. Its file exists, so `recoverText` gives `CONFLICT` until that
+    file is moved away. The file often has the text already: say "may be missing", not "lost".
   - The Files panel marks files with unsaved shared changes.
 - **Renamed or moved:** the doc follows the file. Its stored state moves, and open editors are
   retargeted, as the code editor does today.
