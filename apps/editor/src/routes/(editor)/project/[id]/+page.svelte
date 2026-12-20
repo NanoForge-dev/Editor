@@ -19,6 +19,7 @@
     type ErrorDescription,
     errorMessage,
   } from '$lib/editor/error-description';
+  import PresenceList from '$lib/presence/PresenceList.svelte';
   import ProjectSetup from '$lib/project/ProjectSetup.svelte';
 
   const editor = getEditor();
@@ -229,6 +230,9 @@
           void goto('/');
         }}>NanoForge</a
       >
+    {/snippet}
+    {#snippet presence()}
+      <PresenceList services={editor.services} />
     {/snippet}
   </Workbench>
 {:else if error}

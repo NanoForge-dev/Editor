@@ -54,6 +54,7 @@ import { AdoptionService, AdoptionServiceToken } from '../adoption/adoption-serv
 import { registerCoreChecks } from '../adoption/core-checks';
 import { followProjectCode } from '../code/follow-project-code';
 import { followProjectPlugins, toDescriptor } from '../plugin/follow-project-plugins';
+import { followProjectPresence } from '../presence/follow-project-presence';
 import { followProjectCaches } from '../project/follow-project-caches';
 import { followProjectTrust } from '../project/follow-project-trust';
 import { followProjectRuntime } from '../runtime/follow-project-runtime';
@@ -218,6 +219,7 @@ export const createEditor = async (
       logger: logs.getLogger('editor'),
     }),
   );
+  store.add(followProjectPresence({ services, projects, rpc, session }));
   store.add(
     followProjectRuntime({
       services,
