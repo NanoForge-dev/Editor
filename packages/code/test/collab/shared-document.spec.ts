@@ -98,6 +98,16 @@ describe('SharedDocument', () => {
     await until(() => !a.document.dirty.get() && !b.document.dirty.get());
   });
 
+  it('is clean again for one who joined it dirty, once the text is back to the file', async () => {
+    const a = await joined();
+    a.document.applyEdits([{ start: 0, end: 0, text: 'zero\n' }]);
+    const b = await joined();
+    await until(() => b.document.text === a.document.text);
+    expect(b.document.dirty.get()).toBe(true);
+    b.document.applyEdits([{ start: 0, end: 5, text: '' }]);
+    await until(() => !a.document.dirty.get() && !b.document.dirty.get());
+  });
+
   it('reports a save that failed', async () => {
     const a = await joined();
     a.document.applyEdits([{ start: 0, end: 0, text: 'zero\n' }]);

@@ -29,6 +29,8 @@ import { editsOfDelta, textSha1 } from './shared-text';
 const RETRY_MS = [250, 1000, 3000, 10_000];
 /** A join that got no refusal for this long took the edits it sent. */
 const ACCEPTED_MS = 3000;
+/** Pause in the edits after which a text of unknown state is checked against the file's hash. */
+const RECHECK_MS = 300;
 /** Refusals of the same edits after which the text is set aside and a new doc joined (ADR 0008). */
 const MAX_REFUSALS = 2;
 
@@ -90,6 +92,7 @@ export class SharedDocument implements Disposable {
   private _refusals = 0;
   private _retry: ReturnType<typeof setTimeout> | undefined;
   private _accepted: ReturnType<typeof setTimeout> | undefined;
+  private _recheck: ReturnType<typeof setTimeout> | undefined;
   /** A new doc is joining, the old text set aside: its first sync is not a change. */
   private _aside: string | undefined;
   private _origin: CommandOrigin | undefined;
@@ -226,6 +229,7 @@ export class SharedDocument implements Disposable {
     });
     this._text().observe((event, transaction) => {
       this._updateDirty();
+      this._scheduleRecheck();
       if (this._aside !== undefined) return;
       const remote = transaction.origin === REMOTE;
       this._onDidChange.fire({
@@ -339,6 +343,19 @@ export class SharedDocument implements Disposable {
     });
   }
 
+  /**
+   * Joined dirty, the doc does not know the file's text: an edit may bring the text back to it
+   * (revert, undo), which the sha1 of the text tells once the edits pause.
+   */
+  private _scheduleRecheck(): void {
+    if (this._clean !== undefined || this._hash === undefined) return;
+    clearTimeout(this._recheck);
+    this._recheck = setTimeout(() => {
+      this._recheck = undefined;
+      if (!this._closed && this._clean === undefined && this._hash) this._known(this._hash);
+    }, RECHECK_MS);
+  }
+
   private _updateDirty(): void {
     const clean = this._clean;
     const text = this._text();
@@ -420,6 +437,7 @@ export class SharedDocument implements Disposable {
     this._closed = true;
     clearTimeout(this._retry);
     clearTimeout(this._accepted);
+    clearTimeout(this._recheck);
     this._subscription?.dispose();
     this._subscription = undefined;
     this._connected.set(false);
