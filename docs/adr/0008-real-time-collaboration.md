@@ -209,8 +209,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - Joins and leaves are announced in a polite live region, throttled, never on cursor moves.
   - Remote cursor labels are Monaco content widgets with the name, hidden from assistive tech
     (`aria-hidden`). The presence list gives the same as text (file, line, entity) for each tab.
-  - Joins and leaves are announced after a 3 s settle window: a reload or a reconnection says
-    nothing.
+  - Joins and leaves are announced 3 s after the users change, against what was told last: a
+    reload or a reconnection shorter than that says nothing.
   - A disk merge is a notification. Remote typing is not announced.
 
 ### Undo and history
