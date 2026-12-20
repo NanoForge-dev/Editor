@@ -127,7 +127,8 @@
   $effect(() => {
     const others = $presence;
     if (!others || !editor) return;
-    const follower = followRemoteCursors(editor, monaco, others, () => shown);
+    /** `active`, not `shown`: the editor tells its new model before `shown` follows. */
+    const follower = followRemoteCursors(editor, monaco, others, () => active?.uri);
     return () => follower.dispose();
   });
 
@@ -136,11 +137,10 @@
     const others = $presence;
     const view = editor;
     if (!others || !view || !focused) return;
-    const tell = () =>
-      others.update({
-        file: shown ?? null,
-        selection: shown ? selectionOf(view) : null,
-      });
+    const tell = () => {
+      const file = untrack(() => active?.uri);
+      others.update({ file: file ?? null, selection: file ? selectionOf(view) : null });
+    };
     tell();
     const selection = view.onDidChangeCursorSelection(tell);
     const model = view.onDidChangeModel(tell);
