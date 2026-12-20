@@ -22,7 +22,7 @@ import type { RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 import { DocStore } from '../../src/collab/doc-store';
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
-import type { EditorServer } from '../../src/server/editor-server.type';
+import type { EditorServer, EditorServerOptions } from '../../src/server/editor-server.type';
 import { CollabTab, createLoopbackClient, disconnect, until } from '../../src/testing';
 
 /** Retried: a server that stopped may still be writing its file hashes in `DATA_DIR`. */
@@ -34,11 +34,14 @@ let dataDir: string;
 let editor: EditorServer;
 const clients: RpcClient[] = [];
 
-const start = (extra: Record<string, string> = {}, fetch?: typeof globalThis.fetch) => {
+const start = (
+  extra: Record<string, string> = {},
+  options: Pick<EditorServerOptions, 'fetch' | 'sharedEditing'> = {},
+) => {
   editor = createEditorServer({
     env: loadEnv({ NODE_ENV: 'test', FS_ROOT: workspace, DATA_DIR: dataDir, ...extra }, workspace),
     version: '0.0.0-test',
-    ...(fetch && { fetch }),
+    ...options,
   });
 };
 
@@ -681,6 +684,18 @@ describe('shared docs of a hosted editor', () => {
   const openHosted = async (client: RpcClient, gatewayId = 'project-1') =>
     (await client.api(ProjectsContract).open({ gatewayId })).id;
 
+  const startHosted = (sharedEditing?: boolean) =>
+    start(
+      {
+        PUBLIC_MODE: 'ONLINE',
+        API_KEY: 'key',
+        API_URL: 'https://api.test',
+        SESSION_SECRET: 'x'.repeat(32),
+        GIT_PATH: join(root, 'git'),
+      },
+      { fetch: api, ...(sharedEditing && { sharedEditing }) },
+    );
+
   beforeEach(() => {
     refused = '';
     /** A git that "clones" a project with one file. */
@@ -690,16 +705,30 @@ describe('shared docs of a hosted editor', () => {
       '#!/bin/sh\nfor last; do :; done\nmkdir -p "$last/.git"\necho "{}" > "$last/package.json"\nprintf "one\\n" > "$last/main.ts"\n',
     );
     chmodSync(git, 0o755);
-    start(
-      {
-        PUBLIC_MODE: 'ONLINE',
-        API_KEY: 'key',
-        API_URL: 'https://api.test',
-        SESSION_SECRET: 'x'.repeat(32),
-        GIT_PATH: git,
-      },
-      api,
-    );
+    startHosted(true);
+  });
+
+  it('shares nothing unless asked to, and still moves and deletes files', async () => {
+    stop();
+    startHosted();
+    const [ada, eve] = [connect(cookies('ada')), connect(cookies('eve'))];
+    const project = await openHosted(ada);
+    await openHosted(eve, 'project-2');
+    const joined = await tab(ada, project);
+    expect(joined.error).toMatchObject({ code: 'FORBIDDEN' });
+    const seen = presence(ada, project);
+    await until(() => seen.state.error);
+    expect(seen.state.error).toMatchObject({ code: 'FORBIDDEN' });
+    seen.close();
+    /** Without the grant, the answer does not say that the project is there. */
+    expect((await tab(eve, project)).error).toMatchObject({ code: 'NOT_FOUND' });
+
+    const files = ada.api(FsContract);
+    await files.rename({ project, from: 'main.ts', to: 'moved.ts', overwrite: false });
+    const { trashPath } = await files.delete({ project, path: 'moved.ts' });
+    await files.restore({ project, trashPath, path: 'main.ts' });
+    expect(await ada.api(CollabContract).unsavedTexts({ project })).toEqual([]);
+    expect(existsSync(join(dataDir, 'collab', project, 'docs'))).toBe(false);
   });
 
   it('stamps each author, and refuses a session without the grant', async () => {

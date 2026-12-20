@@ -84,6 +84,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       dataDir: env.dataDir,
       projects,
       sessions,
+      enabled: options.sharedEditing ?? env.mode === 'OFFLINE',
       logger: logs.getLogger('collab'),
     }),
   );

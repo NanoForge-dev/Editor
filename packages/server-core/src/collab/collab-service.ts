@@ -14,6 +14,8 @@ export interface CollabServiceOptions {
   readonly dataDir: string;
   readonly projects: ProjectRegistry;
   readonly sessions: SessionStore;
+  /** False: nobody joins a doc or the presence. File operations still go through. */
+  readonly enabled: boolean;
   readonly logger: Logger;
 }
 
@@ -58,7 +60,7 @@ export class CollabService implements Disposable {
     { project, path }: { project: string; path: string },
     sink: DocumentSink,
   ): Promise<() => void> {
-    const collab = this.of(session, project);
+    const collab = this._shared(session, project);
     return collab.join(session, path, sink, () => {
       if (this.of(session, project) !== collab)
         throw new RpcError('UNAVAILABLE', 'The project was closed and opened again: join again');
@@ -66,12 +68,20 @@ export class CollabService implements Disposable {
   }
 
   joinPresence(session: Session, project: string, sink: PresenceSink): () => void {
-    return this.of(session, project).presence.join(session, sink);
+    return this._shared(session, project).presence.join(session, sink);
   }
 
   dispose(): void {
     this._subscriptions.dispose();
     for (const id of [...this._projects.keys()]) this._close(id);
+  }
+
+  /** `of`, where docs are shared. */
+  private _shared(session: Session, id: string): CollabProject {
+    const collab = this.of(session, id);
+    if (!this._options.enabled)
+      throw new RpcError('FORBIDDEN', 'Files are shared live in a local editor only');
+    return collab;
   }
 
   private _close(id: string): void {

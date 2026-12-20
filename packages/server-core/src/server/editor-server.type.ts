@@ -35,6 +35,11 @@ export interface EditorServerOptions {
   staticDir?: string;
   fetch?: typeof fetch;
   logger?: LoggerService;
+  /**
+   * Shared docs and presence (ADR 0008). By default a local editor only: a hosted one waits for
+   * updates to be applied apart from the thread that serves everyone. Tests switch it on.
+   */
+  sharedEditing?: boolean;
 }
 
 export interface EditorServer extends Disposable {
