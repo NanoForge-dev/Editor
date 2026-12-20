@@ -19,7 +19,16 @@
   import TourOverlay from './parts/TourOverlay.svelte';
   import WidgetHost from './parts/WidgetHost.svelte';
 
-  const { context, brand }: { context: WorkbenchContext; brand?: Snippet } = $props();
+  const {
+    context,
+    brand,
+    presence,
+  }: {
+    context: WorkbenchContext;
+    brand?: Snippet;
+    /** Who else is on the project, in the top bar. */
+    presence?: Snippet;
+  } = $props();
   // svelte-ignore state_referenced_locally
   setWorkbenchContext(context);
   // svelte-ignore state_referenced_locally
@@ -168,7 +177,7 @@
 </script>
 
 <div class="workbench" bind:this={root}>
-  <TopBar {layout} {brand} />
+  <TopBar {layout} {brand} {presence} />
 
   <div class="body">
     <div class="layer" inert={maximized !== undefined}>

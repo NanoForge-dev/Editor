@@ -1,3 +1,4 @@
+import { createRawSnippet } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page, userEvent } from 'vitest/browser';
@@ -35,5 +36,23 @@ describe('TopBar', () => {
     vcs.dispose();
     await expect.element(page.getByRole('menuitem', { name: 'VCS' })).not.toBeInTheDocument();
     await expect.element(file).toHaveAttribute('tabindex', '0');
+  });
+
+  it('shows who else is on the project next to the run tools, not among them', async () => {
+    const workbench = {
+      extensions: new ExtensionRegistry(),
+      contextKeys: new ContextKeyService(),
+      keybindings: { keyFor: () => undefined },
+      workbench: { descriptor: () => undefined },
+    } as unknown as WorkbenchContext;
+    const presence = createRawSnippet(() => ({
+      render: () => '<ul aria-label="People on this project"><li>ada</li></ul>',
+    }));
+    await render(TopBarHarness, { workbench, presence });
+    const list = page.getByRole('list', { name: 'People on this project' });
+    await expect.element(list).toBeVisible();
+    expect(page.getByRole('toolbar', { name: 'Run' }).element().contains(list.element())).toBe(
+      false,
+    );
   });
 });
