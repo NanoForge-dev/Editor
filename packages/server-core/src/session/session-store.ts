@@ -31,6 +31,10 @@ export interface Session {
   lastSeen: number;
   /** Open WebSockets of this session: its projects stay open while there is one. */
   sockets: number;
+  /** A local editor's host: it shared the editor, or opened the host link (`LanShare`). */
+  host?: boolean;
+  /** A guest of a shared local editor, for good: its user is the name it joined with. */
+  guest?: boolean;
 }
 
 export interface SessionResolution {
@@ -138,6 +142,11 @@ export class SessionStore {
     return [...this._sessions.values()].filter((session) => session.projects.has(projectId));
   }
 
+  /** The user of a local editor's sessions: the OS user. */
+  localUser(): User {
+    return { id: 'local', name: localUserName() };
+  }
+
   dispose(): void {
     this._onDidDrop.dispose();
     this._onDidRevoke.dispose();
@@ -235,7 +244,7 @@ export class SessionStore {
     return {
       id: randomUUID(),
       mode: this._env.mode,
-      user: offline ? { id: 'local', name: localUserName() } : null,
+      user: offline ? this.localUser() : null,
       tokens: null,
       projects: new Set(),
       lastSeen: Date.now(),

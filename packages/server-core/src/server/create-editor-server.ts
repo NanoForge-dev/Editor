@@ -41,6 +41,7 @@ import {
   FileAccountBackend,
   ProjectLocalSettingsStore,
 } from '../settings/account-backends';
+import { LanShare } from '../share/lan-share';
 import type { EditorServer, EditorServerOptions } from './editor-server.type';
 import { launchTokenCheck } from './launch-token';
 import { hostAllowed, originAllowed } from './request-guard';
@@ -67,10 +68,13 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
 
   const api = new ApiClient(env, options.fetch);
   const sessions = new SessionStore(env, { verify: (session) => api.currentUser(session) });
+  const share = new LanShare({ env, sessions, listen: options.listenOnLan });
   const git = new GitService(env, undefined, (root) => projects.trust.isTrusted(root));
   const cli = new CliService(env);
   const projects: ProjectRegistry = store.add(
-    new ProjectRegistry(env, git, api, logs.getLogger('projects')),
+    new ProjectRegistry(env, git, api, logs.getLogger('projects'), (session, id) =>
+      share.mayEnter(session, id),
+    ),
   );
   const plugins = new PluginSources(env, logs.getLogger('plugins'));
   const accountSettings =
@@ -109,6 +113,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       runtime,
       git,
       collab,
+      share,
       templates,
       setup: new ProjectSetup(env, git, cli, api, templates, projects, logs.getLogger('setup')),
     }),
@@ -147,6 +152,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     const cookie = request.headers.get('cookie');
     const before = parseCookies(cookie)[ACCESS_TOKEN_COOKIE];
     const { session, setCookies } = await sessions.resolve(cookie);
+    share.admit(session);
     const context: RequestContext = { session, responseCookies: [] };
     const result = await router.handle(path, body, context, request.signal);
     const response = new Response(result.body, {
@@ -178,6 +184,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
 
   const handlePlugin = async (request: Request, pathname: string): Promise<Response> => {
     const { session } = await sessions.resolve(request.headers.get('cookie'), { create: false });
+    share.admit(session);
     const resolved = await plugins.resolveFile(pathname, (projectId) =>
       mayLoadProjectPlugins(session, projectId),
     );
@@ -215,6 +222,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     if (!projectId || !appSegment || !rest.length || env.mode !== 'OFFLINE')
       return json(404, { error: 'Not found' });
     const { session } = await sessions.resolve(request.headers.get('cookie'), { create: false });
+    share.admit(session);
     let file: string | undefined;
     let output: BuildOutput;
     try {
@@ -248,6 +256,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     const [projectId, ...rest] = url.pathname.slice('/files/'.length).split('/');
     if (!projectId) return json(404, { error: 'Not found' });
     const { session } = await sessions.resolve(request.headers.get('cookie'), { create: false });
+    share.admit(session);
     const download = url.searchParams.has('download');
     try {
       const path = rest.map(decodeURIComponent).join('/');
@@ -348,6 +357,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     logs,
     runtime,
     cli,
+    share,
 
     async start() {
       for (const plugin of await plugins.list()) {
@@ -360,15 +370,19 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       const { pathname } = url;
       try {
         if (pathname === '/healthz') return json(200, { ok: true, version: options.version });
-        if (!hostAllowed(env, request.headers.get('host') ?? url.host))
+        if (!hostAllowed(env, request.headers.get('host') ?? url.host, share.hostNames))
           return json(421, { error: 'Unknown host' });
         if (!originAllowed(env, request)) return json(403, { error: 'Forbidden origin' });
-        if (env.launchToken) {
+        /** A guest on the LAN has the share's token, never the launch token. */
+        if (env.launchToken && !share.carriesToken(request)) {
           const refused = launchTokenCheck(env.launchToken, request);
           if (refused) return refused;
         }
+        const shared = await share.check(request);
+        if (shared) return shared;
         if (pathname === RPC_WS_PATH) {
           const { session, setCookies } = await sessions.resolve(request.headers.get('cookie'));
+          share.admit(session);
           const headers = new Headers();
           for (const cookie of setCookies) headers.append('set-cookie', cookie);
           if (upgrade?.(request, { data: { session }, headers })) return undefined;
@@ -393,6 +407,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     websocket: {
       open(socket) {
         socket.data.session.sockets++;
+        share.track(socket);
         socket.data.rpc = router.createSession(
           { session: socket.data.session, responseCookies: [] },
           (message) => socket.send(message) > 0,
@@ -407,6 +422,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
         socket.data.rpc?.drain();
       },
       close(socket) {
+        share.untrack(socket);
         socket.data.session.sockets = Math.max(0, socket.data.session.sockets - 1);
         socket.data.rpc?.dispose();
       },
@@ -414,6 +430,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
 
     dispose() {
       clearInterval(sweepTimer);
+      share.stop();
       sessions.dispose();
       store.dispose();
     },

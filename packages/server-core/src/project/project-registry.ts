@@ -150,6 +150,8 @@ export class ProjectRegistry implements Disposable {
     private readonly _git: GitService,
     private readonly _api: ApiClient,
     private readonly _logger: Logger,
+    /** Whether a local session may reach an open project (a guest of a share: only shared ones). */
+    private readonly _mayEnter: (session: Session, id: string) => boolean = () => true,
   ) {
     this._hashes = new FileHashes({
       maxBytes: MAX_READ_BYTES,
@@ -208,7 +210,9 @@ export class ProjectRegistry implements Disposable {
   get(session: Session, id: string): OpenProject {
     const project = this._projects.get(id);
     const allowed =
-      session.mode === 'OFFLINE' || (session.user !== null && session.projects.has(id));
+      session.mode === 'OFFLINE'
+        ? this._mayEnter(session, id)
+        : session.user !== null && session.projects.has(id);
     if (!project || !allowed) throw new RpcError('NOT_FOUND', `Project ${id} is not open`);
     this._lastUsed.set(id, Date.now());
     return project;

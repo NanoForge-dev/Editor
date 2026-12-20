@@ -9,6 +9,7 @@ import { type ProjectRegistry } from '../project/project-registry';
 import { type RuntimeManager } from '../runtime/project-runtime';
 import type { RequestContext } from '../session/auth';
 import type { Session } from '../session/session-store';
+import type { LanShare, ListenOnLan } from '../share/lan-share';
 
 export interface SocketData {
   readonly session: Session;
@@ -40,6 +41,8 @@ export interface EditorServerOptions {
    * updates to be applied apart from the thread that serves everyone. Tests switch it on.
    */
   sharedEditing?: boolean;
+  /** Opens the editor on the LAN when a local editor is shared (ADR 0008). Without it, it can't be. */
+  listenOnLan?: ListenOnLan;
 }
 
 export interface EditorServer extends Disposable {
@@ -51,6 +54,8 @@ export interface EditorServer extends Disposable {
   readonly logs: LoggerService;
   readonly runtime: RuntimeManager;
   readonly cli: CliService;
+  /** The LAN share of a local editor: its host link, guests and shared projects. */
+  readonly share: LanShare;
   readonly websocket: {
     open(socket: ServerSocket): void;
     message(socket: ServerSocket, message: string | Uint8Array): void;

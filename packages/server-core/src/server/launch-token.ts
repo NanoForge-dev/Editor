@@ -10,7 +10,8 @@ const cookieName = (url: URL) =>
   `nf_editor_token_${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
 const PARAM = 'token';
 
-const same = (a: string, b: string) => {
+/** Compares two secrets in constant time. */
+export const sameToken = (a: string, b: string): boolean => {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
@@ -32,9 +33,9 @@ export const launchTokenCheck = (token: string, request: Request): Response | un
   const url = new URL(request.url);
   const name = cookieName(url);
   const cookie = parseCookies(request.headers.get('cookie'))[name];
-  if (cookie && same(cookie, token)) return undefined;
+  if (cookie && sameToken(cookie, token)) return undefined;
   const given = url.searchParams.get(PARAM);
-  if (given && same(given, token) && request.method === 'GET') {
+  if (given && sameToken(given, token) && request.method === 'GET') {
     url.searchParams.delete(PARAM);
     return new Response(null, {
       status: 303,

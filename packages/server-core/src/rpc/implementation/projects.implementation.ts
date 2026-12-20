@@ -20,7 +20,7 @@ export const implementProjectsRpc = (
   router: RpcRouter<RequestContext>,
   deps: CoreRpcDependencies,
 ): Disposable => {
-  const { env, projects, templates, setup } = deps;
+  const { env, projects, templates, setup, share } = deps;
 
   /** Tutorial projects being made, by folder name: a second call waits for the first. */
   const tutorials = new Map<string, Promise<void>>();
@@ -74,15 +74,18 @@ export const implementProjectsRpc = (
   return router.implement(ProjectsContract, {
     methods: {
       open: async (ref, { session }) => {
+        share.requireHost(session, 'Opening a folder');
         const project = await projects.open(session, ref);
         return { id: project.id, name: project.name, trusted: project.trusted };
       },
-      locate: async ({ path }) => {
+      locate: async ({ path }, { session }) => {
+        share.requireHost(session, 'Opening a folder');
         await projects.locate(path);
         return null;
       },
       isTrusted: ({ id }, { session }) => projects.get(session, id).trusted,
       trust: async ({ id }, { session }) => {
+        share.requireHost(session, 'Trusting a folder');
         await projects.trustProject(projects.get(session, id));
         return null;
       },
@@ -104,6 +107,7 @@ export const implementProjectsRpc = (
         return { manager, ok: result.exitCode === 0 };
       },
       create: async ({ template, ...options }, { session }) => {
+        share.requireHost(session, 'Creating a project');
         if (env.mode !== 'OFFLINE')
           throw new RpcError('FORBIDDEN', 'Create projects from the NanoForge website');
         const { name } = options;
@@ -142,6 +146,7 @@ export const implementProjectsRpc = (
         return { id: project.id, name: project.name, trusted: project.trusted };
       },
       createTutorial: async ({ name, install }, { session }) => {
+        share.requireHost(session, 'Creating a project');
         if (env.mode !== 'OFFLINE')
           throw new RpcError('FORBIDDEN', 'The tutorial project is made by local editors');
         let making = tutorials.get(name);
