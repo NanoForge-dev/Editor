@@ -212,6 +212,7 @@ export const createEditor = async (
       services,
       projects,
       rpc,
+      sharedEditing: session.mode === 'OFFLINE',
       plugins,
       notifications: shell.notifications,
       history,
