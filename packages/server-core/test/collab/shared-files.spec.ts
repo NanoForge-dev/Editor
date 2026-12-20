@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CollabContract, type CollabFiles, ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 
+import { SharedFiles } from '../../src/collab/shared-files';
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer } from '../../src/server/editor-server.type';
+import type { Session } from '../../src/session/session-store';
 import { CollabTab, createLoopbackClient, until } from '../../src/testing';
 
 const REMOVE = { recursive: true, force: true, maxRetries: 20, retryDelay: 20 };
@@ -96,5 +98,57 @@ describe('shared files', () => {
     start();
     const again = await session();
     await is(watch(again.client, again.project), { open: [], unsaved: ['main.ts'] });
+  });
+});
+
+describe('SharedFiles', () => {
+  const member = () => {
+    const seen: { files?: CollabFiles; error?: unknown } = {};
+    const sink = {
+      emit: (files: CollabFiles) => (seen.files = files),
+      error: (error: unknown) => (seen.error = error),
+    };
+    return { seen, sink: sink as unknown as Parameters<SharedFiles['join']>[1] };
+  };
+  const later = () => new Promise((resolve) => setTimeout(resolve, 200));
+  const none: CollabFiles = { open: [], unsaved: [] };
+
+  it('sends the next list to a member that joined, even when it is the last one sent', async () => {
+    let state = none;
+    const files = new SharedFiles(() => state);
+    const a = member();
+    files.join({} as Session, a.sink);
+    state = { open: ['x.ts'], unsaved: [] };
+    files.changed();
+    await later();
+    state = none;
+    files.changed();
+    await later();
+
+    state = { open: ['x.ts'], unsaved: [] };
+    files.changed();
+    const b = member();
+    files.join({} as Session, b.sink);
+    expect(b.seen.files).toEqual({ open: ['x.ts'], unsaved: [] });
+    state = none;
+    files.changed();
+    await later();
+    expect(b.seen.files).toEqual(none);
+    files.dispose();
+  });
+
+  it('ends the members when the list cannot be read, instead of throwing from a timer', async () => {
+    let fail = false;
+    const files = new SharedFiles(() => {
+      if (fail) throw new Error('EACCES');
+      return none;
+    });
+    const a = member();
+    files.join({} as Session, a.sink);
+    fail = true;
+    files.changed();
+    await later();
+    expect(a.seen.error).toBeInstanceOf(Error);
+    files.dispose();
   });
 });

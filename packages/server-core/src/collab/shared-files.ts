@@ -30,6 +30,8 @@ export class SharedFiles {
     const files = this._read();
     this._members.add(member);
     sink.emit(files);
+    /** The newcomer's list may not be the one last sent: the next one goes, even if equal. */
+    this._sent = '';
     return () => {
       this._members.delete(member);
     };
@@ -41,11 +43,16 @@ export class SharedFiles {
     this._timer = setTimeout(() => {
       this._timer = undefined;
       if (!this._members.size) return;
-      const files = this._read();
-      const key = JSON.stringify(files);
-      if (key === this._sent) return;
-      this._sent = key;
-      for (const { sink } of this._members) sink.emit(files);
+      try {
+        const files = this._read();
+        const key = JSON.stringify(files);
+        if (key === this._sent) return;
+        this._sent = key;
+        for (const { sink } of this._members) sink.emit(files);
+      } catch (error) {
+        /** Not thrown from a timer, which would end the server: the members subscribe again. */
+        this.end(error);
+      }
     }, DELAY_MS);
   }
 
