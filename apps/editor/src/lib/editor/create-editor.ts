@@ -116,6 +116,9 @@ export const createEditor = async (
   });
 
   const session = await rpc.api(SessionContract).info(null, { timeoutMs: STARTUP_TIMEOUT_MS });
+  /** Yjs only where files are shared (ADR 0008): a hosted editor never downloads it. */
+  const collab =
+    session.mode === 'OFFLINE' ? import('@nanoforge-dev/editor-code/collab') : undefined;
   /** A hosted editor answers signed-in users only: signed out, the home page asks to sign in. */
   const signedOut = session.mode === 'ONLINE' && !session.user;
   onProgress(
@@ -212,7 +215,7 @@ export const createEditor = async (
       services,
       projects,
       rpc,
-      sharedEditing: session.mode === 'OFFLINE',
+      sharedDocuments: (await collab)?.SharedDocuments,
       plugins,
       notifications: shell.notifications,
       history,

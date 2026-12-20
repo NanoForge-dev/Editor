@@ -12,7 +12,7 @@ import {
   DocumentEditorSchema,
   DocumentService,
   DocumentServiceToken,
-  SharedDocuments,
+  type SharedDocuments,
   createBrowserWorker,
   editorsFor,
   isCodeFile,
@@ -49,7 +49,8 @@ export const followProjectCode = (options: {
   projects: ProjectService;
   rpc: RpcClient;
   /** Files are edited live together (ADR 0008): a local editor, for now. */
-  sharedEditing: boolean;
+  /** The class sharing files (ADR 0008), loaded with Yjs only by an editor that shares them. */
+  sharedDocuments?: typeof SharedDocuments;
   plugins: PluginHost;
   notifications: NotificationService;
   history: HistoryService;
@@ -79,8 +80,8 @@ export const followProjectCode = (options: {
       current.clear();
       if (!project) return;
       const scope = new DisposableStore();
-      const shared = options.sharedEditing
-        ? scope.add(new SharedDocuments(options.rpc, project.id))
+      const shared = options.sharedDocuments
+        ? scope.add(new options.sharedDocuments(options.rpc, project.id))
         : undefined;
       const documents = scope.add(
         new DocumentService(projectFsBackend(project.fs), options.history, shared),
