@@ -22,6 +22,7 @@
     Input,
     Menu,
     Tree,
+    type TreeMark,
     type WidgetInstance,
     isKeyboardMenu,
   } from '@nanoforge-dev/editor-sdk/ui';
@@ -95,8 +96,9 @@
     }
     return undefined;
   };
-  const marks = (entry: FileEntry) =>
-    entry.kind === 'file' ? presenceMarks($others, $own, entry.path) : [];
+  const markKey = $derived(presenceMarks($others, $own));
+  const fileMarks = $derived(new Map<string, TreeMark[]>(JSON.parse(markKey)));
+  const marks = (entry: FileEntry) => (entry.kind === 'file' && fileMarks.get(entry.path)) || [];
   $effect(() => {
     const paths = [...selected];
     untrack(() => service?.select(paths));

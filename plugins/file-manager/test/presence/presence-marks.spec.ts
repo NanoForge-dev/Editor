@@ -29,10 +29,28 @@ describe('presenceMarks', () => {
         tabs: [tab(3, 'ada', 'a.ts'), tab(4, 'ada', 'b.ts')],
       },
     ];
-    expect(presenceMarks(users, 1, 'a.ts')).toEqual([
+    const marks = new Map(JSON.parse(presenceMarks(users, 1)));
+    expect(marks.get('a.ts')).toEqual([
       { text: 'Y', color: '#c2', label: 'open in another of your tabs' },
       { text: 'A', color: '#c3', label: 'open by ada' },
     ]);
-    expect(presenceMarks(users, 1, 'c.ts')).toEqual([]);
+    expect(marks.get('b.ts')).toHaveLength(1);
+    expect(marks.has('c.ts')).toBe(false);
+  });
+
+  it('gives the same key when only a cursor moves', () => {
+    const at = (line: number) => [
+      {
+        user: { id: 'user-ada', name: 'ada' },
+        you: false,
+        tabs: [
+          {
+            ...tab(3, 'ada', 'a.ts'),
+            selection: { anchor: { line, column: 1 }, head: { line, column: 1 } },
+          },
+        ],
+      },
+    ];
+    expect(presenceMarks(at(4), 1)).toBe(presenceMarks(at(9), 1));
   });
 });
