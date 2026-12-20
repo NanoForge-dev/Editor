@@ -164,4 +164,11 @@ test('edits settings.json as JSON with completion', async ({ page }) => {
     page.locator('.suggest-widget').getByText('@nanoforge/viewport.zoom', { exact: false }),
   ).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('Escape');
+
+  /** The text is shared (ADR 0008) and outlives the test: undo it, or later tests find it unsaved. */
+  const unsaved = page.getByRole('tab', { name: /settings\.json/ }).getByLabel('Unsaved changes');
+  await expect(async () => {
+    await page.keyboard.press('Control+z');
+    await expect(unsaved).toBeHidden({ timeout: 250 });
+  }).toPass({ timeout: 15_000 });
 });
