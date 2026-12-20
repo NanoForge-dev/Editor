@@ -145,7 +145,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **A file changed on disk while shared** (git pull or checkout, a hand edit, another tool) is a
   three-way merge.
   - The server diffs the last disk text it read or wrote against the new disk text. It applies
-    those hunks at the doc state it recorded at that last read or write (Yjs relative positions).
+    those hunks at the doc state it recorded at that last read or write. As built (#230), that state
+    is a second Yjs doc, stored with the shared one: the hunks are an edit of it, and that edit is
+    merged into the live doc like any concurrent edit. No relative positions are kept.
   - Everyone's unsaved edits stay. Where they overlap the disk change, both texts stay, as with
     concurrent edits.
   - The sessions that have the file open are told that the disk change was merged. This replaces
@@ -157,6 +159,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - A delete of a file whose doc has unsaved changes warns first.
   - A file deleted on disk (a git checkout, a hand delete) has no trash entry and gives no warning.
     Its doc's unsaved text is then kept as a recoverable "deleted on disk" entry.
+    As built (#230), such entries are listed by `collab.unsavedTexts`, written back by
+    `collab.recoverText` (`CONFLICT` when a file is at that path again), and kept for 30 days, the
+    trash's time.
   - The Files panel marks files with unsaved shared changes.
 - **Renamed or moved:** the doc follows the file. Its stored state moves, and open editors are
   retargeted, as the code editor does today.
@@ -213,7 +218,10 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     the server still stamps the session, so a guest can't pose as the host.
 - **Yjs messages are untrusted input.**
   - There is a size cap per message, a size cap per stored doc, and a rate cap per socket.
-  - A message that doesn't decode removes that socket from the channel.
+  - A message that doesn't decode removes that socket from the channel. As built (#230), any
+    refused message (too large, too fast, not a Yjs update, another generation) ends that stream
+    with an error, and the client subscribes again. Other streams of the socket stay. The rate cap
+    is per connection (the `messageRate` router option).
   - A member can write anything they can already write with `fs.write`, and nothing more.
 - **Guards:** the host guard (`ALLOWED_HOSTS`), the origin check and the launch token stay in front
   of the WebSocket.
