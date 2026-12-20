@@ -162,7 +162,8 @@ export class SharedDoc {
 
   /**
    * Starts a save: the text to write, and what to call once the file holds it, or when it could
-   * not be written. The store knows of the save first: a server that stops in between finds its own text on disk, not a change.
+   * not be written. The store knows of the save first: a server that stops in between finds its
+   * own text on disk, not a change.
    */
   save(): { text: string; saved: () => void; failed: () => void } {
     const { text } = this;

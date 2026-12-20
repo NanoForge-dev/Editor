@@ -22,7 +22,7 @@ export const CollabContract = defineContract('collab', {
   methods: {
     /** Unsaved shared texts that their file, deleted or changed, may not have, the latest first. */
     unsavedTexts: { input: z.object({ project: ProjectId }), output: z.array(UnsavedText) },
-    /** Writes such a text back to its path. CONFLICT when a file is there again. */
+    /** Writes such a text back to its path. CONFLICT when a file is there. */
     recoverText: {
       input: z.object({ project: ProjectId, id: z.string().max(64) }),
       output: FileEntry,

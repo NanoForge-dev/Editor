@@ -167,11 +167,18 @@ export class DocStore {
       if (now - deletedAt > ttl) this.removeUnsaved(id);
   }
 
-  /** Keeps an unsaved text that its file, gone or changed, may not have. */
+  /**
+   * Keeps an unsaved text that its file, gone or changed, may not have. It takes the place of the
+   * same one kept before: a doc that fails to open keeps its text at each try.
+   */
   keepUnsaved(path: string, text: string, now = Date.now()): void {
     mkdirSync(join(this._root, 'unsaved'), FOLDER);
+    const same = this.unsaved().filter(
+      (kept) => kept.path === path && this.readUnsaved(kept.id)?.text === text,
+    );
     const id = `${now}-${randomBytes(4).toString('hex')}`;
     writeFileSync(this._unsaved(id), JSON.stringify({ path, text }));
+    for (const kept of same) this.removeUnsaved(kept.id);
   }
 
   /** The kept texts, the latest first. */

@@ -318,6 +318,21 @@ describe('SharedDoc', () => {
     expect(store.unsaved()).toHaveLength(1);
   });
 
+  it('keeps that text once, however often the doc fails to open', () => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(2, 'saved\nlines\n')));
+    shared.save();
+    const write = vi.spyOn(store, 'write').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    const pulled = 'a\nsaved\nlines\nz\n';
+    for (let i = 0; i < 3; i++) expect(() => load(pulled)).toThrow('ENOSPC');
+    write.mockRestore();
+    expect(load(pulled).text).toBe(pulled);
+    expect(store.unsaved()).toHaveLength(1);
+  });
+
   it('keeps the mark of a save when the doc compacts meanwhile', () => {
     const shared = load('');
     const client = clientOf(shared);

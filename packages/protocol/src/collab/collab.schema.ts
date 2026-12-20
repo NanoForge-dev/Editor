@@ -99,6 +99,7 @@ export type CollabDocumentEvent = z.output<typeof CollabDocumentEvent>;
 export const UnsavedText = z.object({
   id: z.string(),
   path: ProjectPath,
+  /** When it was kept. */
   deletedAt: z.number(),
 });
 export type UnsavedText = z.output<typeof UnsavedText>;
