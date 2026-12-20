@@ -136,7 +136,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   typing isn't overwritten.
 - **The server writes** with the hash of the last disk version it knows. It records the hash it
   wrote, so the watcher event of its own write is not a disk change. On a mismatch, it applies the
-  disk change first (below), then writes.
+  disk change first (below), then writes. As built (#230), the store records the save, with the hash
+  to be written, before the file is written: a server that stops in between finds its own text on
+  disk, not a change. A save tries 3 times at most when the disk keeps changing.
 
 ### Conflicts and file lifecycle
 
@@ -221,7 +223,15 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - A message that doesn't decode removes that socket from the channel. As built (#230), any
     refused message (too large, too fast, not a Yjs update, another generation) ends that stream
     with an error, and the client subscribes again. Other streams of the socket stay. The rate cap
-    is per connection (the `messageRate` router option).
+    is per connection (the `messageRate` router option), and so are 500 streams and 32 MiB of
+    waiting messages.
+  - As built (#230), an update holds plain text of the shared text only, on edits the doc has, with
+    4000 structs at most; an awareness message holds one entry. The server's own Yjs client id is
+    refused.
+  - When a change can't be stored, the doc is `broken`: everyone gets `UNAVAILABLE` and joins
+    again, to the stored doc. A doc that can't be read is set aside and starts a new generation.
+  - Known limit: updates are applied on the server's main thread, so the cap on edits bounds one
+    message, not many of them on one doc. A worker with a time limit would; not built.
   - A member can write anything they can already write with `fs.write`, and nothing more.
 - **Guards:** the host guard (`ALLOWED_HOSTS`), the origin check and the launch token stay in front
   of the WebSocket.
@@ -270,6 +280,11 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Work items:**
   - #230: relay, channels, limits, doc storage and generations, server save, disk merge, and
     delete (trash) and rename handling on the server;
+  - #231 must treat each error as the contract says: `UNAVAILABLE` (the doc or project was loaded
+    again, or the connection was too slow): subscribe again and sync; `CONFLICT` (another
+    generation): the unsaved-text rule; `BAD_REQUEST`, `FORBIDDEN`, `PAYLOAD_TOO_LARGE`,
+    `TOO_MANY_REQUESTS` (refused: don't resend the same message, subscribe again). #233 does the
+    same for `collab.awareness`.
   - #231: Monaco binding, `DocumentService.edit` and every save caller on shared docs, the
     unsaved-text rule, actions on save as a minimal diff, delete and rename in the code editor, the
     Files panel mark, and the `AGENTS.md` rule;
