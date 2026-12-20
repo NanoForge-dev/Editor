@@ -70,7 +70,9 @@ export class PresenceChannel {
     try {
       stamped = modifyAwarenessUpdate(update, (state: unknown) => {
         entries++;
-        return state === null ? null : { ...(state as object), user };
+        if (state === null) return null;
+        if (typeof state !== 'object' || Array.isArray(state)) throw new TypeError('Not a state');
+        return { ...state, user };
       });
     } catch {
       throw new RpcError('BAD_REQUEST', 'Not a Yjs awareness update');

@@ -190,6 +190,27 @@ describe('SharedDoc', () => {
     expect(load('a\n').text).toBe('next\na\nunsaved\n');
   });
 
+  it.each([
+    ['inserts nothing', [1, 1, 7, 0, 4, 1, 4, 116, 101, 120, 116, 0, 0]],
+    ['collects nothing', [1, 1, 7, 0, 0, 0, 0]],
+    ['deletes nothing', [0, 1, 7, 1, 0, 0]],
+    /** Ten collected edits of 2^53 - 1 characters. */
+    [
+      'counts past what numbers hold',
+      [1, 10, 7, 0, ...Array.from({ length: 10 }, () => [0, ...Array(7).fill(255), 15]).flat(), 0],
+    ],
+  ])('refuses an update that %s, which Yjs could not read back', (_name, bytes) => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(2, 'unsaved\n')));
+    expect(() => shared.apply(new Uint8Array(bytes))).toThrow('Not a Yjs update');
+    expect(shared.broken).toBe(false);
+    const again = load('a\n');
+    expect(again.text).toBe('a\nunsaved\n');
+    expect(again.generation).toBe(shared.generation);
+    expect(clientOf(again).text.toString()).toBe('a\nunsaved\n');
+  });
+
   it('caps the stored doc, and gives room back when its edits compact', () => {
     const shared = load('');
     const client = clientOf(shared);

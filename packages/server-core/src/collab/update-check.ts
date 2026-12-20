@@ -10,6 +10,8 @@ import { RpcError } from '@nanoforge-dev/editor-rpc';
  * members of a hosted project can't be trusted.
  */
 const MAX_STRUCTS = 4000;
+/** Characters one client may ever add to a doc: past what numbers hold, Yjs can't read it back. */
+const MAX_CLOCK = 2 ** 32;
 
 const refused = (message: string) => new RpcError('BAD_REQUEST', message);
 
@@ -42,6 +44,8 @@ export const checkUpdate = (doc: Y.Doc, update: Uint8Array, reserved: number): b
     const clock = clockOf(id.client);
     if (id.clock > clock) throw refused('The update builds on changes the server does not have');
     const end = id.clock + length;
+    /** An empty edit leaves Yjs's list of edits out of order. */
+    if (length < 1 || end > MAX_CLOCK) throw refused('Not a Yjs update');
     if (end > clock && id.client === reserved)
       throw new RpcError('FORBIDDEN', 'This Yjs client id is the server’s');
     known.set(id.client, Math.max(clock, end));

@@ -233,9 +233,12 @@ describe('shared docs of a local editor', () => {
     error.mockRestore();
   });
 
-  it('removes a session that sends what does not decode, and only it', async () => {
+  it.each([
+    ['does not decode', [1, 2, 3]],
+    ['Yjs takes in part', [2, 1, 7, 0, 0x84, 8, 0, 1, 120, 1, 8, 0, 0x84, 7, 0, 1, 121, 0]],
+  ])('removes a session that sends what %s, and only it', async (_name, bytes) => {
     const { a, b, second } = await two();
-    a.send({ type: 'update', update: new Uint8Array([1, 2, 3]) });
+    a.send({ type: 'update', update: new Uint8Array(bytes) });
     await until(() => a.error);
     expect(a.error).toMatchObject({ code: 'BAD_REQUEST' });
     b.insert(0, 'still here\n');
@@ -596,6 +599,7 @@ describe('presence entries', () => {
 
   it.each([
     ['one client many times', [entries([7, 1, {}], [7, 2, {}], [7, 3, {}])], 'BAD_REQUEST'],
+    ['a state that is no object', [entries([7, 1, 'text'])], 'BAD_REQUEST'],
     ['clients without a state', [entries([7, 1, null]), entries([8, 1, null])], 'FORBIDDEN'],
   ])('refuses %s', async (_name, updates, code) => {
     const [first, second] = [connect(), connect()];
