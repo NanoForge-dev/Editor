@@ -31,7 +31,7 @@ export const presenceCss = (): string =>
   ).join('\n');
 
 /** Who a remote cursor belongs to: this user's other tabs are told apart from other users. */
-export const labelOf = (tab: PresenceTab, you: boolean): string =>
+const labelOf = (tab: PresenceTab, you: boolean): string =>
   you ? 'You (another tab)' : tab.user.name;
 
 interface Label {
@@ -44,7 +44,7 @@ interface Label {
  * Draws the other tabs' cursors and selections on the file an editor shows, each with a label of
  * its user's name in its color. The labels are pictures for assistive tech (the editor's view is
  * not read): the presence list says the same in words. Positions come from each tab's own text.
- * shortcut: until open documents share their text (Editor #231), another tab's unsaved edits make
+ * shortcut: until open documents share their text (Editor #231, then #420), another tab's unsaved edits make
  * its line and column point elsewhere here: they are clamped to this text. Use Yjs relative
  * positions on the shared doc once it exists.
  */
