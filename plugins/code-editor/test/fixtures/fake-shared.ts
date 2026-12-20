@@ -39,6 +39,7 @@ type ChangeListener = (event: {
 /** A Monaco text model that edits by offsets (positions are columns of one line). */
 export const textModel = (initial: string) => {
   let text = initial;
+  let eol = initial.includes('\r\n') ? '\r\n' : '\n';
   const listeners = new Set<ChangeListener>();
   const edit = (edits: readonly TextEdit[]) => {
     const before = text;
@@ -55,6 +56,13 @@ export const textModel = (initial: string) => {
   };
   return {
     getValue: () => text,
+    getEOL: () => eol,
+    /** As Monaco: every line break takes the new line ending (0 is LF, 1 CRLF). */
+    setEOL: (sequence: number) => {
+      eol = sequence === 1 ? '\r\n' : '\n';
+      text = text.replace(/\r\n|\r|\n/g, eol);
+      for (const listener of listeners) listener({ changes: [] });
+    },
     getValueLength: () => text.length,
     getAlternativeVersionId: () => 1,
     getPositionAt: at,
@@ -130,6 +138,7 @@ export const fakeMonaco = (model: TextModel) => {
       getModel: () => undefined,
       createModel: () => model,
       getEditors: () => editors,
+      EndOfLineSequence: { LF: 0, CRLF: 1 },
     },
   };
 };
@@ -141,7 +150,7 @@ export const fakeShared = (initial: string, join = { hash: 'h0', dirty: false })
   const onDidReset = new Emitter<{ aside: string }>();
   const onDidMerge = new Emitter<void>();
   const onDidDelete = new Emitter<{ author: null }>();
-  const dirty = new ObservableValue(false);
+  const dirty = new ObservableValue(join.dirty);
   const connected = new ObservableValue(true);
   const sent: TextEdit[][] = [];
   const document = {

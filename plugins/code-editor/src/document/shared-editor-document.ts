@@ -13,13 +13,26 @@ import {
 } from '@nanoforge-dev/editor-sdk';
 
 import type { monaco } from '../monaco/monaco';
-import { minimalEdit } from '../service/editor-edits';
+import { textEdits } from '../service/editor-edits';
 import { PERSIST_DELAY_MS } from './editor-document';
 import type { Conflict, DocumentHost } from './editor-document.type';
 import { applyToModel, modelFor } from './model-edits';
 
 /** Origin of the changes other sessions made, or the disk: they schedule no autosave here. */
 const REMOTE: CommandOrigin = { kind: 'remote', id: 'collab' };
+
+/**
+ * Turns every line ending into LF by deleting the CR of each CRLF: two tabs doing it at once delete
+ * the same CRs, where inserts would be there twice.
+ * shortcut: a lone CR (old Mac files) is replaced by LF, twice if two tabs open it at once; delete it
+ * instead if such files are shared.
+ */
+const toLf = (text: string): TextEdit[] =>
+  [...text.matchAll(/\r(\n)?/g)].map((match) => ({
+    start: match.index,
+    end: match.index + 1,
+    text: match[1] ? '' : '\n',
+  }));
 
 /**
  * A file open in the code editor, bound to its shared doc (ADR 0008): the Monaco model and the
@@ -45,9 +58,10 @@ export class SharedEditorDocument implements OpenDocument {
   readonly onDidChange: Event<DocumentChange> = this._onDidChange.event;
 
   /**
-   * Opens a file on its shared doc. The text the browser kept of an earlier session is applied as
-   * one edit only when it was based on the file as it is and the doc has no unsaved changes;
-   * otherwise it is a conflict. Throws when the server does not share the file.
+   * Opens a file on its shared doc. The text the browser kept of an earlier session is applied
+   * only when it was based on the file as it is and the doc has no unsaved changes, checked once
+   * the store is read (others may have typed meanwhile); otherwise it is a conflict. Throws when
+   * the server does not share the file.
    */
   static async open(
     host: DocumentHost,
@@ -57,16 +71,14 @@ export class SharedEditorDocument implements OpenDocument {
     const shared = lease.document;
     await shared.ready;
     const unsaved = await host.unsaved.get(path).catch(() => undefined);
-    const join = shared.join;
-    const apply =
-      unsaved !== undefined && join !== undefined && unsaved.baseHash === join.hash && !join.dirty;
+    const apply = unsaved !== undefined && unsaved.baseHash === shared.hash && !shared.dirty.get();
     const conflict =
       unsaved && !apply && unsaved.text !== shared.text
         ? { diskText: unsaved.text, diskHash: null, shared: true }
         : undefined;
     const model = modelFor(host.monaco, path, shared.text);
     const document = new SharedEditorDocument(host, path, model, lease, conflict);
-    document._normalize();
+    document._sync();
     if (apply) document._replaceAll(unsaved.text, undefined);
     return document;
   }
@@ -97,13 +109,7 @@ export class SharedEditorDocument implements OpenDocument {
         if (change.remote) this._applyRemote(change.edits);
       }),
       shared.onDidReset(({ aside }) => {
-        this._remote = true;
-        try {
-          this._replaceAll(shared.text, REMOTE);
-        } finally {
-          this._remote = false;
-        }
-        this._normalize();
+        this._sync();
         if (aside === this.getText()) return;
         this._conflict.set({ diskText: aside, diskHash: null, shared: true });
         /** Kept over a reload too, until the user chooses. */
@@ -156,12 +162,14 @@ export class SharedEditorDocument implements OpenDocument {
     if (conflict) throw new Error(`${this.uri} was deleted on disk: resolve it first`);
     await this._host.beforeSave(this);
     if (!this._detached) return this._lease.document.save();
-    await this._host.backend.write(this.uri, this.getText(), null);
+    /** The file may be back (restored, or saved here before): the text here replaces it. */
+    const disk = await this._host.backend.read(this.uri).catch(() => undefined);
+    await this._host.backend.write(this.uri, this.getText(), disk?.hash ?? null);
     this._conflict.set(undefined);
     this._dirty.set(false);
   }
 
-  /** Takes the file's text, as the smallest edit: the unsaved edits of others go too. */
+  /** Takes the file's text, as the changed lines: the unsaved edits of others go too. */
   async revert(): Promise<void> {
     const disk = await this._host.backend.read(this.uri);
     this._replaceAll(disk.text, undefined);
@@ -194,7 +202,7 @@ export class SharedEditorDocument implements OpenDocument {
     this._forget();
   }
 
-  /** Replaces the whole text by the smallest edit: whole replaces would repeat text in a CRDT. */
+  /** Replaces the whole text by the changed lines: whole replaces would repeat text in a CRDT. */
   replaceAll(text: string, origin?: CommandOrigin): void {
     this._replaceAll(text, origin);
   }
@@ -211,8 +219,8 @@ export class SharedEditorDocument implements OpenDocument {
   }
 
   private _replaceAll(text: string, origin: CommandOrigin | undefined): void {
-    const edit = minimalEdit(this.getText(), text);
-    if (edit.start !== edit.end || edit.text) this.applyEdits([edit], origin);
+    const edits = textEdits(this.getText(), text);
+    if (edits.length) this.applyEdits(edits, origin);
   }
 
   /** Applies remote edits without moving the local cursors, and checks the texts still match. */
@@ -243,28 +251,31 @@ export class SharedEditorDocument implements OpenDocument {
         }),
       );
     });
-    if (model.getValueLength() !== this._lease.document.length) this._resync();
-  }
-
-  /** The model lost track of the doc (line endings): it takes the doc's text again. */
-  private _resync(): void {
-    this._remote = true;
-    try {
-      this._replaceAll(this._lease.document.text, REMOTE);
-    } finally {
-      this._remote = false;
-    }
-    this._normalize();
+    /** The model lost track of the doc (line endings). */
+    if (model.getValueLength() !== this._lease.document.length) this._sync();
   }
 
   /**
-   * Monaco keeps one kind of line ending per model: a text with mixed ones, or a lone CR, is
-   * normalized in the model, and the doc takes that change, as saving the file did before.
+   * Monaco keeps one kind of line ending per model: a doc with mixed ones, or a lone CR, takes LF
+   * (`toLf`), as saving the file did before. Then the model takes the doc's text.
    */
-  private _normalize(): void {
-    const shared = this._lease.document.text;
-    const value = this.getText();
-    if (value !== shared) this._lease.document.change([minimalEdit(shared, value)]);
+  private _sync(): void {
+    const shared = this._lease.document;
+    let text = shared.text;
+    if (/\r(?!\n)/.test(text) || (text.includes('\r\n') && /(?<!\r)\n/.test(text))) {
+      shared.change(toLf(text));
+      text = shared.text;
+    }
+    const { EndOfLineSequence } = this._host.monaco.editor;
+    const eol = text.includes('\r\n') ? '\r\n' : text.includes('\n') ? '\n' : undefined;
+    this._remote = true;
+    try {
+      if (eol && this.model.getEOL() !== eol)
+        this.model.setEOL(eol === '\n' ? EndOfLineSequence.LF : EndOfLineSequence.CRLF);
+      this._replaceAll(text, REMOTE);
+    } finally {
+      this._remote = false;
+    }
   }
 
   private _schedulePersist(): void {

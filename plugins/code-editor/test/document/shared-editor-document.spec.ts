@@ -10,7 +10,13 @@ type Kept = { text: string; baseHash: string | null; time: number };
 
 /** A file open on its shared doc, with what the browser kept of an earlier session. */
 const open = async (
-  options: { text?: string; kept?: Kept; join?: { hash: string; dirty: boolean } } = {},
+  options: {
+    text?: string;
+    kept?: Kept;
+    join?: { hash: string; dirty: boolean };
+    /** Runs while the browser store is read. */
+    reading?: (shared: ReturnType<typeof fakeShared>) => void;
+  } = {},
 ) => {
   const text = options.text ?? 'one two three';
   const shared = fakeShared(text, options.join);
@@ -18,16 +24,25 @@ const open = async (
   const monaco = fakeMonaco(model);
   const store = new Map<string, Kept>(options.kept ? [['src/main.ts', options.kept]] : []);
   const writes: { text: string; hash: string | null }[] = [];
+  const files = {
+    disk: { text: 'disk text', hash: 'h-disk' } as { text: string; hash: string } | null,
+  };
   const host = {
     monaco,
     unsaved: {
-      get: async (path: string) => store.get(path),
+      get: async (path: string) => {
+        options.reading?.(shared);
+        return store.get(path);
+      },
       set: async (path: string, value: Kept) => void store.set(path, value),
       delete: async (path: string) => void store.delete(path),
     },
     beforeSave: vi.fn(async () => undefined),
     backend: {
-      read: async () => ({ text: 'disk text', hash: 'h-disk' }),
+      read: async () => {
+        if (!files.disk) throw new Error('missing');
+        return files.disk;
+      },
       write: async (_path: string, written: string, hash: string | null) => {
         writes.push({ text: written, hash });
         return { hash: 'h-new' };
@@ -35,7 +50,7 @@ const open = async (
     },
   } as unknown as DocumentHost;
   const document = await SharedEditorDocument.open(host, 'src/main.ts', shared.lease);
-  return { document, shared, model, monaco, store, writes, host };
+  return { document, shared, model, monaco, store, writes, host, files };
 };
 
 describe('SharedEditorDocument', () => {
@@ -115,6 +130,19 @@ describe('SharedEditorDocument', () => {
     expect(store.size).toBe(0);
   });
 
+  it('gives a conflict when someone typed while the kept text was read', async () => {
+    const { document, shared } = await open({
+      kept: { text: 'one 2 three', baseHash: 'h0', time: 0 },
+      reading: (doc) => {
+        doc.remote([{ start: 0, end: 0, text: 'theirs ' }]);
+        doc.dirty.set(true);
+      },
+    });
+    expect(shared.sent).toEqual([]);
+    expect(shared.text).toBe('theirs one two three');
+    expect(document.conflict.get()?.shared).toBe(true);
+  });
+
   it('gives a conflict when the shared doc has unsaved changes, and can keep the shared text', async () => {
     const { document, shared, store } = await open({
       kept: { text: 'mine', baseHash: 'h0', time: 0 },
@@ -163,8 +191,9 @@ describe('SharedEditorDocument', () => {
   });
 
   it('keeps the text of a deleted file with unsaved changes, and saving writes it again', async () => {
-    const { document, shared, writes } = await open();
+    const { document, shared, model, writes, files } = await open();
     shared.dirty.set(true);
+    files.disk = null;
     shared.delete();
     expect(document.conflict.get()).toEqual({ diskText: null, diskHash: null });
     expect(document.shared).toBe(false);
@@ -173,11 +202,33 @@ describe('SharedEditorDocument', () => {
     await document.save();
     expect(writes).toEqual([{ text: 'one two three', hash: null }]);
     expect(document.dirty.get()).toBe(false);
+
+    /** Back on disk (restored, or the write above): the next save replaces it. */
+    files.disk = { text: 'restored', hash: 'h-back' };
+    model.type(0, 'a');
+    await document.save();
+    expect(writes[1]).toEqual({ text: 'aone two three', hash: 'h-back' });
   });
 
-  it('replaces the whole text by the smallest edit', async () => {
-    const { document, shared } = await open();
-    document.replaceAll('one 2 three');
-    expect(shared.sent).toEqual([[{ start: 4, end: 7, text: '2' }]]);
+  it('replaces the whole text by the changed lines, leaving the others to whoever types there', async () => {
+    const { document, shared } = await open({ text: 'one\ntwo\nthree\n' });
+    document.replaceAll('ONE\ntwo\nTHREE\n');
+    expect(shared.sent.flat().sort((a, b) => a.start - b.start)).toEqual([
+      { start: 0, end: 3, text: 'ONE' },
+      { start: 8, end: 13, text: 'THREE' },
+    ]);
+    expect(shared.text).toBe('ONE\ntwo\nTHREE\n');
+  });
+
+  it('turns mixed line endings into LF by deleting CRs only, which two tabs can do at once', async () => {
+    const { shared, model } = await open({ text: 'a\r\nb\nc\r\n' });
+    expect(shared.sent).toEqual([
+      [
+        { start: 1, end: 2, text: '' },
+        { start: 6, end: 7, text: '' },
+      ],
+    ]);
+    expect(shared.text).toBe('a\nb\nc\n');
+    expect(model.getValue()).toBe('a\nb\nc\n');
   });
 });

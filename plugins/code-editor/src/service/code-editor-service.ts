@@ -25,7 +25,7 @@ import type {
   OpenOptions,
   Reveal,
 } from './code-editor.type';
-import { minimalEdit, toMarker } from './editor-edits';
+import { textEdits, toMarker } from './editor-edits';
 import { pairRenames } from './pair-renames';
 
 const SCRIPT_LIKE = /\.[cm]?[jt]sx?$/;
@@ -277,7 +277,7 @@ export class CodeEditorService implements Disposable {
   }
 
   /**
-   * Reformats a file with Prettier (the project's, see `code.format`), as the smallest edit, and
+   * Reformats a file with Prettier (the project's, see `code.format`), as the changed lines, and
    * only when the text is still the one formatted: text typed meanwhile, by anyone, is never lost.
    */
   async format(path = this.activePath()): Promise<void> {
@@ -286,9 +286,9 @@ export class CodeEditorService implements Disposable {
     const before = document.getText();
     const result = await this._options.code.format(path, before);
     if (result.formatter === 'none' || document.getText() !== before) return;
-    const edit = minimalEdit(before, result.text);
-    if (edit.start !== edit.end || edit.text) {
-      await this._options.documents.edit(path, [edit], {
+    const edits = textEdits(before, result.text);
+    if (edits.length) {
+      await this._options.documents.edit(path, edits, {
         label: 'Format with Prettier',
         basedOn: fingerprint(before),
       });
