@@ -16,8 +16,10 @@ const DEFAULT_MESSAGE_LENGTH = 1024 * 1024;
 const DEFAULT_MESSAGE_RATE: MessageRate = { burst: 600, perSecond: 200 };
 /** Characters of a message that count as one more message against the rate. */
 const RATE_STEP = 16 * 1024;
-/** Characters a two-way stream may have waiting for a slow client before it is cut off. */
+/** Characters a connection's two-way streams may have waiting before one that adds more is cut off. */
 const MAX_QUEUED_LENGTH = 32 * 1024 * 1024;
+/** Streams one connection may have at once: far more than an editor's tabs and panels need. */
+const MAX_SUBSCRIPTIONS = 500;
 
 interface Subscription {
   readonly id: number;
@@ -111,6 +113,7 @@ export class RpcSession implements Disposable {
       public: false,
     };
     if (this._subscriptions.has(message.id)) return;
+    const full = this._subscriptions.size >= MAX_SUBSCRIPTIONS;
     const subscription: Subscription = {
       id: message.id,
       controller: new AbortController(),
@@ -122,6 +125,8 @@ export class RpcSession implements Disposable {
     };
     this._subscriptions.set(message.id, subscription);
     try {
+      if (full || !this._allow(1))
+        throw new RpcError('TOO_MANY_REQUESTS', 'Too many subscriptions on this connection');
       if (!entry) throw new RpcError('NOT_FOUND', `Unknown RPC stream "${key}"`);
       await this._options.authorize?.(this._context, call);
       const params = entry.definition.params.parse(message.params);
@@ -191,6 +196,14 @@ export class RpcSession implements Disposable {
     return true;
   }
 
+  /** Characters waiting on the two-way streams. */
+  private get _queued(): number {
+    let queued = 0;
+    for (const each of this._subscriptions.values())
+      if (each.definition?.message) queued += each.queued;
+    return queued;
+  }
+
   private _emit(id: number, subscription: Subscription, event: unknown): void {
     const data = encode(event);
     /** `encode` gives undefined for a value JSON can't hold: throw, as the parse used to. */
@@ -209,7 +222,7 @@ export class RpcSession implements Disposable {
       const tooMany = subscription.queue.length > max;
       if (!subscription.definition?.message) {
         if (tooMany) subscription.queued -= subscription.queue.shift()!.length;
-      } else if (tooMany || subscription.queued > MAX_QUEUED_LENGTH) {
+      } else if (tooMany || this._queued > MAX_QUEUED_LENGTH) {
         subscription.queue = [];
         subscription.queued = 0;
         const error = new RpcError('UNAVAILABLE', 'The connection is too slow: subscribe again');
