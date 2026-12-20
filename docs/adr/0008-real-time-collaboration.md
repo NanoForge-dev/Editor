@@ -226,14 +226,15 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     is per connection (the `messageRate` router option), and so are 500 streams and 32 MiB of
     waiting messages.
   - As built (#230), an update holds plain text of the shared text only, on edits the doc has, with
-    50,000 inserts at most and 4000 at one spot; an awareness message holds one entry. The server's own Yjs client id is
-    refused.
+    50,000 inserts at most and 4000 at one spot; an awareness message holds one entry. The server's
+    own Yjs client id is refused.
   - When a change can't be stored, the doc is `broken`: everyone gets `UNAVAILABLE` and joins
     again, to the stored doc. A doc that can't be read is set aside and starts a new generation.
   - Known limits: updates are applied on the server's main thread, so the caps fit honest edits and
     do not bound crafted ones. A worker with a time limit would; not built. Yjs promises equal
     copies for the updates it makes itself, not for crafted ones: a client compares its text with
     the `hash` of `saved`, and joins again with a new doc when they differ for no edit of its own.
+    A doc that opens takes the text of the file when its own saved text is in another order.
   - A member can write anything they can already write with `fs.write`, and nothing more.
 - **Guards:** the host guard (`ALLOWED_HOSTS`), the origin check and the launch token stay in front
   of the WebSocket.
