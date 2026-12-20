@@ -12,7 +12,7 @@
     moveTabFocus,
   } from '@nanoforge-dev/editor-sdk/ui';
 
-  import type { EditorDocument } from '../../document/editor-document';
+  import type { CodeDocument } from '../../document/editor-document.type';
   import type { CodeEditorService } from '../../service/code-editor-service';
   import type { EditorGroup } from '../../service/code-editor.type';
   import { SETTING } from '../../service/code-editor-settings.const';
@@ -44,7 +44,7 @@
   /** Bumped when a document's dirty or conflict state changes (tab markers, banner). */
   let revision = $state(0);
 
-  const documentOf = (path: string | undefined): EditorDocument | undefined => {
+  const documentOf = (path: string | undefined): CodeDocument | undefined => {
     void revision;
     void loaded;
     return path ? service.document(path) : undefined;
@@ -255,9 +255,11 @@
     <div class="banner" role="alert">
       <Icon name="triangle-alert" size={16} />
       <p>
-        {conflict.diskText === null
-          ? `${basename(active.uri)} was deleted on disk while you had unsaved changes.`
-          : `${basename(active.uri)} changed on disk while you had unsaved changes.`}
+        {conflict.shared
+          ? `This browser kept unsaved changes to ${basename(active.uri)} that the shared text does not have.`
+          : conflict.diskText === null
+            ? `${basename(active.uri)} was deleted on disk while you had unsaved changes.`
+            : `${basename(active.uri)} changed on disk while you had unsaved changes.`}
       </p>
       {#if conflict.diskText !== null}
         <Button size="sm" onclick={() => (comparing = !comparing)}>
@@ -266,7 +268,9 @@
       {/if}
       <Button size="sm" variant="primary" onclick={() => active.keepMine()}>Keep mine</Button>
       {#if conflict.diskText !== null}
-        <Button size="sm" onclick={() => active.loadDisk()}>Load disk version</Button>
+        <Button size="sm" onclick={() => active.loadDisk()}>
+          {conflict.shared ? 'Take the shared one' : 'Load disk version'}
+        </Button>
       {/if}
     </div>
   {/if}

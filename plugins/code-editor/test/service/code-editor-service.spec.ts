@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodeEditorService } from '../../src/service/code-editor-service';
 import { SETTING } from '../../src/service/code-editor-settings.const';
 import { fakeMonaco } from '../fixtures/fake-monaco';
+import { fakeShared } from '../fixtures/fake-shared';
 
 vi.mock('../../src/monaco/monaco', () => ({
   uriOf: (path: string) => path,
@@ -16,7 +17,7 @@ vi.mock('@nanoforge-dev/editor-sdk/ui', () => ({
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-const setup = (settings: Record<string, unknown> = {}) => {
+const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
   const disk = new Map([
     ['src/a.ts', { text: 'a', hash: 'a0' }],
     ['src/b.ts', { text: 'b', hash: 'b0' }],
@@ -48,7 +49,13 @@ const setup = (settings: Record<string, unknown> = {}) => {
       },
       model: { get: () => ({ apps: [] }) },
     } as never,
-    documents: { backend, register, historyContext: vi.fn(), saveAll: async () => [] } as never,
+    documents: {
+      backend,
+      register,
+      historyContext: vi.fn(),
+      saveAll: async () => [],
+      shared,
+    } as never,
     code: undefined,
     diagnostics: undefined,
     settings: {
@@ -207,5 +214,36 @@ describe('CodeEditorService', () => {
     service.applyTheme({ ...(theme as object), tokens: { 'font-code': 'Mono' } } as never);
     expect(monaco.editor.setTheme).toHaveBeenCalledTimes(3);
     expect(monaco.editor.remeasureFonts).toHaveBeenCalledTimes(1);
+  });
+
+  describe('on shared docs', () => {
+    const sharedDocs = (ready: Promise<void>) => {
+      const fake = fakeShared('a');
+      const document = { ...fake.lease.document, ready };
+      const lease = { document, dispose: vi.fn() };
+      return { fake, lease, shared: { acquire: vi.fn(() => lease) } };
+    };
+
+    it('closes the tab of a shared file at once: its text stays with the shared doc', async () => {
+      const { fake, shared } = sharedDocs(Promise.resolve());
+      const { service } = setup({}, shared);
+      await service.open('src/a.ts');
+      expect(shared.acquire).toHaveBeenCalledWith('src/a.ts');
+      fake.dirty.set(true);
+      service.requestClose(0, 'src/a.ts');
+      expect(service.closing.get()).toBeUndefined();
+      expect(service.layout.get().groups[0]?.tabs).toEqual([]);
+    });
+
+    it('opens a file the server does not share on its own', async () => {
+      const refused = Promise.reject(new Error('not a text file'));
+      refused.catch(() => undefined);
+      const { lease, shared } = sharedDocs(refused);
+      const { service, register } = setup({}, shared);
+      await service.open('src/a.ts');
+      expect(lease.dispose).toHaveBeenCalled();
+      expect(service.document('src/a.ts')?.getText()).toBe('a');
+      expect(register).toHaveBeenCalledOnce();
+    });
   });
 });
