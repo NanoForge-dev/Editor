@@ -44,9 +44,14 @@ export class PresenceChannel {
       this._send(member, clients);
     };
     awareness.on('update', relay);
+    let greeted = false;
     for (const other of this._members)
-      if (other.client !== undefined && other.awareness.states.has(other.client))
+      if (other.client !== undefined && other.awareness.states.has(other.client)) {
         sink.emit({ update: encodeAwarenessUpdate(other.awareness, [other.client]) });
+        greeted = true;
+      }
+    /** A first event even when alone: what the tab sends before it is lost. */
+    if (!greeted) sink.emit({ update: encodeAwarenessUpdate(awareness, []) });
     this._members.add(member);
     sink.onMessage(({ update }) => this._receive(member, update));
     return () => {
