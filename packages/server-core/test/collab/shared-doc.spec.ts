@@ -187,7 +187,13 @@ describe('SharedDoc', () => {
     const full = fill.edit(() => fill.text.insert(0, 'z'.repeat(64)));
     expect(() => shared.apply(full)).toThrow('too large');
     const again = clientOf(shared);
-    shared.apply(again.edit(() => again.text.delete(0, left)));
+    const scattered = again.edit(() => {
+      for (let i = 0; i < 100; i++) again.text.delete(i, 1);
+    });
+    /** Longer than the room left: it goes past the cap, then gives room back. */
+    expect(scattered.length).toBeGreaterThan(MAX_DOC_BYTES - size());
+    shared.apply(scattered);
+    shared.apply(again.edit(() => again.text.delete(0, left - 100)));
     shared.apply(again.edit(() => again.text.insert(0, part.slice(0, 1000))));
     expect(shared.text).toHaveLength(part.length * 3 + 1000);
     const file = join(root, 'docs', readdirSync(join(root, 'docs'))[0]!);

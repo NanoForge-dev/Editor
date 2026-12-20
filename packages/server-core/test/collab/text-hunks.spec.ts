@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { type TextHunk, textHunks } from '../../src/collab/text-hunks';
 
@@ -45,12 +45,22 @@ describe('textHunks', () => {
     }
   });
 
-  it('needs no table for lines only added or removed, however many', () => {
-    const blank = '\n'.repeat(3_000_000);
-    const before = process.memoryUsage().arrayBuffers;
-    expect(textHunks(blank, '\n')).toHaveLength(1);
-    expect(textHunks('x', blank)).toHaveLength(1);
-    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(64 * 1024 * 1024);
+  it('makes one table at most, and none for lines only added or removed', () => {
+    const tables: number[] = [];
+    class Counted extends Uint32Array {
+      constructor(length: number) {
+        super(length);
+        tables.push(length);
+      }
+    }
+    vi.stubGlobal('Uint32Array', Counted);
+    const blank = '\n'.repeat(1_000_000);
+    textHunks(blank, '\n');
+    textHunks('\n', blank);
+    expect(tables).toEqual([]);
+    textHunks('a\nb\nc\n', 'x\nb\ny\n');
+    expect(tables).toEqual([16]);
+    vi.unstubAllGlobals();
   });
 
   it('replaces the whole changed part when there is too much to compare', () => {
