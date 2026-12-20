@@ -41,8 +41,13 @@ export const announcePresence = (
     if (left.length) sentences.push(`${list(left)} left the project.`);
     if (sentences.length) say(sentences.join(' '));
   };
+  /** Only a change of users starts the wait: a move must not open a window a drop ends in. */
+  const changed = () => {
+    const now = others();
+    return !told || now.size !== told.size || [...now.keys()].some((id) => !told?.has(id));
+  };
   const unsubscribe = users.subscribe(() => {
-    timer ??= setTimeout(tell, settleMs);
+    if (!timer && changed()) timer = setTimeout(tell, settleMs);
   });
   return {
     dispose: () => {

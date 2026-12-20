@@ -57,6 +57,27 @@ describe('announcePresence', () => {
     announcer.dispose();
   });
 
+  it('says nothing when a user drops right after a move and comes back', () => {
+    const ada = (line: number) =>
+      user('ada', [
+        tab(2, 'ada', {
+          file: 'a.ts',
+          selection: { anchor: { line, column: 1 }, head: { line, column: 1 } },
+        }),
+      ]);
+    const announcer = announcePresence(users, (text) => said.push(text));
+    users.set([me, ada(1)]);
+    vi.advanceTimersByTime(3000);
+    users.set([me, ada(2)]);
+    vi.advanceTimersByTime(2900);
+    users.set([me]);
+    vi.advanceTimersByTime(200);
+    users.set([me, ada(3)]);
+    vi.advanceTimersByTime(3000);
+    expect(said).toEqual(['ada is on this project.']);
+    announcer.dispose();
+  });
+
   it('says nothing of moves, of another tab of a user, nor of a reload', () => {
     announcePresence(users, (text) => said.push(text));
     const ada = user('ada', [tab(2, 'ada')]);
