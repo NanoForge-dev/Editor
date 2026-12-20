@@ -271,6 +271,10 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Storage.** `DATA_DIR` grows with the shared docs. Saving compacts them, and deleting a file
   removes its doc, except that unsaved changes are kept (with the trash entry, or as a "deleted on
   disk" entry).
+- **Local only for now (#230):** a hosted editor refuses `collab.document` and `collab.awareness`
+  with `FORBIDDEN`, so #231 does not subscribe there and keeps opening files as before. It turns on
+  once updates are applied in a worker with a time limit: today one doc's edits run on the thread
+  that serves everyone.
 - **Hosted disk:** the hosted editor declares no volume (`nanoforge.yaml`). `DATA_DIR` and the
   projects folder are on the pod's own disk, so a pod rescheduling loses both: the docs change
   generation, and saved work not yet pushed is gone. A volume is phase 14's call.
