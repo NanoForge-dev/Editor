@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** The group that told the others last: only it clears what it told. */
+  let teller: object | undefined;
+</script>
+
 <script lang="ts">
   import type { editor as MonacoEditor } from 'monaco-editor';
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -137,7 +142,9 @@
     const others = $presence;
     const view = editor;
     if (!others || !view || !focused) return;
+    const me = {};
     const tell = () => {
+      teller = me;
       const file = untrack(() => active?.uri);
       others.update({ file: file ?? null, selection: file ? selectionOf(view) : null });
     };
@@ -147,6 +154,9 @@
     return () => {
       selection.dispose();
       model.dispose();
+      /** A group on the left that takes the focus tells before this one is cleaned up. */
+      if (teller !== me) return;
+      teller = undefined;
       others.update({ file: null, selection: null });
     };
   });

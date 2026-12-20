@@ -48,6 +48,22 @@ test('two tabs see each other’s file, cursor and entity, until one closes', as
   await editorLines(other).click();
   await expect(people).toContainText(`this tab; ${MAIN}, line`);
 
+  /** In a split editor, the focus going back to the left group keeps its file told. */
+  await other.keyboard.press('Control+Backslash');
+  const group = (index: number) =>
+    other
+      .getByRole('region', { name: `Editor group ${index}` })
+      .locator('.monaco-editor .view-lines');
+  await group(2).click();
+  await group(1).click();
+  await other.waitForTimeout(500);
+  await expect(people).toContainText(`this tab; ${MAIN}, line`);
+  await other
+    .getByRole('region', { name: 'Editor group 2' })
+    .getByRole('button', { name: /^Close main\.ts/ })
+    .click();
+  await expect(other.getByRole('region', { name: /Editor group/ })).toHaveCount(1);
+
   await showPanel(page, 'Files');
   await expandFolders(page, 'apps', 'client', 'src');
   await expect(
