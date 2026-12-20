@@ -8,17 +8,17 @@ Browse and organize a game's files: a folder tree, plus a grid of the selected f
 
 ## Decisions
 
-| Topic           | Decision                                                                                                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Views           | **Tree + asset grid** in one dock, switchable: tree only, or tree and grid split. The grid shows the selected folder with thumbnails for images, and a play button for sounds. |
-| Open            | Double click or `Enter` opens a file with its document editor (`documents.open`). _Open with…_ lists the other editors registered for the file.                                |
-| Create          | New file and new folder, plus **templates** contributed by plugins (_New component_, _New system_, _New scene_ come with the ECS plugin).                                      |
-| Organize        | Rename (inline), **move, copy, duplicate**, cut/copy/paste and drag and drop between folders. All undoable.                                                                    |
-| Import          | Drop files from the computer onto a folder, or use _Import…_. Works on hosted editors too (upload).                                                                            |
-| Reveal / export | _Reveal in file manager_ (local editors only); download a file, or a folder as `.zip`.                                                                                         |
-| Delete          | Moves to `.nanoforge/editor/trash`, **undoable** (`Ctrl+Z` restores). No confirmation for one file; a confirmation for folders or several files.                               |
-| Search          | A filter box: fuzzy match on names, with the matches shown in their folders.                                                                                                   |
-| Packages        | When `nf_modules/` exists, a separate read-only **Packages** section with a lock. The server refuses writes under `nf_modules/`.                                               |
+| Topic           | Decision                                                                                                                                                                                                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Views           | **Tree + asset grid** in one dock, switchable: tree only, or tree and grid split. The grid shows the selected folder with thumbnails for images, and a play button for sounds.                                                                                                                       |
+| Open            | Double click or `Enter` opens a file with its document editor (`documents.open`). _Open with…_ lists the other editors registered for the file.                                                                                                                                                      |
+| Create          | New file and new folder, plus **templates** contributed by plugins (_New component_, _New system_, _New scene_ come with the ECS plugin).                                                                                                                                                            |
+| Organize        | Rename (inline), **move, copy, duplicate**, cut/copy/paste and drag and drop between folders. All undoable.                                                                                                                                                                                          |
+| Import          | Drop files from the computer onto a folder, or use _Import…_. Works on hosted editors too (upload).                                                                                                                                                                                                  |
+| Reveal / export | _Reveal in file manager_ (local editors only); download a file, or a folder as `.zip`.                                                                                                                                                                                                               |
+| Delete          | Moves to `.nanoforge/editor/trash`, **undoable** (`Ctrl+Z` restores). No confirmation for one file; a confirmation for folders, several files, or a file with unsaved shared text (ADR 0008, #231: `unsavedShared` option, from `DocumentService.shared`; the text goes to the trash with the file). |
+| Search          | A filter box: fuzzy match on names, with the matches shown in their folders.                                                                                                                                                                                                                         |
+| Packages        | When `nf_modules/` exists, a separate read-only **Packages** section with a lock. The server refuses writes under `nf_modules/`.                                                                                                                                                                     |
 
 ## Hidden files
 
@@ -50,6 +50,10 @@ Browse and organize a game's files: a folder tree, plus a grid of the selected f
 | `@nanoforge/file-manager.showHidden` | `false`        | Show what `exclude` hides.       |
 | `@nanoforge/file-manager.view`       | `split`        | `tree` or `split` (tree + grid). |
 | `@nanoforge/file-manager.gridSize`   | `96`           | Thumbnail size (px).             |
+
+## Shared changes (ADR 0008, #231)
+
+In a local editor the app marks files with unsaved shared text in the Files panel (a `FILE_DECORATIONS` contribution, `apps/editor/src/lib/code/shared-marks.ts`: a dot on the file, and on each folder above it, with a count in its tooltip). The plugin only reads `unsavedShared`; the list comes from `collab.files`.
 
 ## Core and server additions
 
