@@ -341,9 +341,34 @@ describe('shared docs of a local editor', () => {
     a.close();
     rmSync(file('src'), { recursive: true });
     writeFileSync(file('src'), 'a file now');
-    expect(await client.api(CollabContract).unsavedTexts({ project })).toMatchObject([
-      { path: 'src/a.ts' },
-    ]);
+    const kept = () => client.api(CollabContract).unsavedTexts({ project });
+    expect(await kept()).toMatchObject([{ path: 'src/a.ts' }]);
+
+    /** And the other way round. */
+    const main = await tab(client, project);
+    main.insert(0, 'unsaved\n');
+    main.close();
+    rmSync(file());
+    mkdirSync(file());
+    expect((await kept()).map(({ path }) => path).sort()).toEqual(['main.ts', 'src/a.ts']);
+  });
+
+  it('stores a save it could not store before the last tab leaves', async () => {
+    const { project, first, a, b } = await two();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const write = vi.spyOn(DocStore.prototype, 'write').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    a.insert(0, 'saved\n');
+    expect((await a.save()).type).toBe('saved');
+    write.mockRestore();
+    a.close();
+    b.close();
+    await first.api(CollabContract).unsavedTexts({ project });
+    writeFileSync(file(), 'saved\none\ntwo\nthree\npulled\n');
+    const again = await tab(first, project);
+    expect(again.text).toBe('saved\none\ntwo\nthree\npulled\n');
+    error.mockRestore();
   });
 
   it('refuses messages too large or too fast', async () => {

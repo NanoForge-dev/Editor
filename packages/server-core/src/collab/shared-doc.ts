@@ -44,6 +44,10 @@ export class SharedDoc {
   /** Updates were added since the file was last written whole: writing it again may shrink it. */
   private _grown: boolean;
   private _broken = false;
+  /** The store lacks something this doc did: the next change writes it whole. */
+  private _behind = false;
+  /** The save being written: what it adds to the base, and the live doc's state vector then. */
+  private _saving: { hash: string; update: Uint8Array; vector: Uint8Array } | undefined;
 
   /**
    * The doc of a file: the stored one, brought up to the file's text, else a new one. Throws
@@ -52,7 +56,7 @@ export class SharedDoc {
   static load(store: DocStore, path: string, disk: DiskText): SharedDoc {
     const read = store.read(path);
     if (read) {
-      const stored = readable(path, () => savedAs(read, disk.hash));
+      const stored = readable(path, () => savedAs(read, disk));
       const doc = readable(path, () => new SharedDoc(store, path, stored));
       if (stored.hash !== disk.hash) doc.merge(disk);
       else if (!read.whole || stored !== read) doc._write();
@@ -131,15 +135,19 @@ export class SharedDoc {
    */
   apply(update: Uint8Array): Uint8Array | undefined {
     const inserts = checkUpdate(this._live, update, this._base.clientID);
-    const max = inserts ? MAX_DOC_BYTES : MAX_DOC_BYTES + DELETE_ROOM;
+    const adds = inserts.some(({ content }) => content instanceof Y.ContentString);
+    const max = adds ? MAX_DOC_BYTES : MAX_DOC_BYTES + DELETE_ROOM;
     if (this._size + update.length > max && this._grown) this._write();
     if (this._size + update.length > max)
       throw new RpcError('PAYLOAD_TOO_LARGE', `${this.path} is too large to be shared`);
     return this._whole(() => {
       const change = this._integrate(update);
       if (!change) return undefined;
-      this._size += this._store.append(this.path, change);
-      this._grown = true;
+      if (this._behind) this._write();
+      else {
+        this._size += this._store.append(this.path, change);
+        this._grown = true;
+      }
       return change;
     });
   }
@@ -152,7 +160,12 @@ export class SharedDoc {
     const { text } = this;
     const hash = sha1(text);
     const update = this._unsaved();
-    this._write(hash);
+    this._saving = { hash, update, vector: this.vector };
+    try {
+      this._write();
+    } catch {
+      /** Saving the file matters more than the store, which `flush` writes later. */
+    }
     return { text, saved: () => this._saved(update, hash) };
   }
 
@@ -173,16 +186,24 @@ export class SharedDoc {
       });
       const change = this._apply(Y.encodeStateAsUpdate(this._base, before));
       this._hash = disk.hash;
+      this._saving = undefined;
       this._write();
       return change;
     });
+  }
+
+  /** Stores what the store lacks, if anything. */
+  flush(): void {
+    if (this._behind && !this._broken) this._write();
   }
 
   /** The file holds the doc as it was when `update` was all it had on top of the base. */
   private _saved(update: Uint8Array, hash: string): void {
     Y.applyUpdate(this._base, update);
     this._hash = hash;
-    if (!this._broken) this._write();
+    this._saving = undefined;
+    this._behind = true;
+    this.flush();
   }
 
   /** What the live doc has on top of the base. */
@@ -229,24 +250,42 @@ export class SharedDoc {
   }
 
   /** Stores the base, then what the live doc has on top of it, compacted. */
-  private _write(saving?: string): void {
+  private _write(): void {
+    this._behind = true;
+    const saving = this._saving;
     this._size = this._store.write(this.path, {
       generation: this.generation,
       hash: this._hash,
-      ...(saving && { saving }),
+      ...(saving && { saving: saving.hash }),
       base: Y.encodeStateAsUpdate(this._base),
-      updates: [this._unsaved()],
+      updates: saving
+        ? [saving.update, Y.encodeStateAsUpdate(this._live, saving.vector)]
+        : [this._unsaved()],
     });
+    this._behind = false;
     this._grown = false;
   }
 }
 
-/** The stored doc after the save it was stored for, when the file turns out to hold that one. */
-const savedAs = (stored: StoredDoc, hash: string): StoredDoc => {
+/** How much of a text changes to become the other one. */
+const distance = (before: string, after: string): number =>
+  textHunks(before, after).reduce((sum, { remove, insert }) => sum + remove + insert.length, 0);
+
+/**
+ * The stored doc, after the save it was stored for when the file got that one. A file that changed
+ * since tells by which text it is closer to.
+ */
+const savedAs = (stored: StoredDoc, disk: DiskText): StoredDoc => {
+  const { generation, saving, base } = stored;
   const [saved, ...updates] = stored.updates;
-  if (stored.saving !== hash || !saved) return stored;
-  const { generation, base } = stored;
-  return { generation, hash, base: Y.mergeUpdates([base, saved]), updates };
+  if (!saving || !saved || stored.hash === disk.hash) return stored;
+  const textAfter = (...made: Uint8Array[]) => textOf(docOf(base, ...made)).toString();
+  if (
+    saving !== disk.hash &&
+    distance(textAfter(), disk.text) <= distance(textAfter(saved), disk.text)
+  )
+    return stored;
+  return { generation, hash: saving, base: Y.mergeUpdates([base, saved]), updates };
 };
 
 /** Reads the Yjs updates of a stored doc: what they throw means it is lost. */

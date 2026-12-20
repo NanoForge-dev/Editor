@@ -141,6 +141,7 @@ describe('SharedDoc', () => {
       ({ text }) => text.insertEmbed(0, new Y.Map()),
       ({ doc, text }) => {
         doc.transact(() => {
+          /** At one spot: each is placed among the others. */
           for (let i = 0; i < 5000; i++) text.insert(0, 'x');
         });
       },
@@ -192,23 +193,96 @@ describe('SharedDoc', () => {
 
   it.each([
     ['inserts nothing', [1, 1, 7, 0, 4, 1, 4, 116, 101, 120, 116, 0, 0]],
-    ['collects nothing', [1, 1, 7, 0, 0, 0, 0]],
     ['deletes nothing', [0, 1, 7, 1, 0, 0]],
-    /** Ten collected edits of 2^53 - 1 characters. */
+    /** A deleted text of 2^53 - 1 characters. */
     [
       'counts past what numbers hold',
-      [1, 10, 7, 0, ...Array.from({ length: 10 }, () => [0, ...Array(7).fill(255), 15]).flat(), 0],
+      [1, 1, 7, 0, 1, 1, 4, 116, 101, 120, 116, ...Array<number>(7).fill(255), 15, 0],
     ],
   ])('refuses an update that %s, which Yjs could not read back', (_name, bytes) => {
     const shared = load('a\n');
     const client = clientOf(shared);
     shared.apply(client.edit(() => client.text.insert(2, 'unsaved\n')));
     expect(() => shared.apply(new Uint8Array(bytes))).toThrow('Not a Yjs update');
+    expect(() => shared.apply(new Uint8Array([1, 1, 7, 0, 0, 3, 0]))).toThrow('plain text only');
     expect(shared.broken).toBe(false);
     const again = load('a\n');
     expect(again.text).toBe('a\nunsaved\n');
     expect(again.generation).toBe(shared.generation);
     expect(clientOf(again).text.toString()).toBe('a\nunsaved\n');
+  });
+
+  it('takes an edit of every line of a long file at once, and its undo', () => {
+    const lines = 20_000;
+    const shared = load('line\n'.repeat(lines));
+    const client = clientOf(shared);
+    const undo = new Y.UndoManager(client.text);
+    const indent = client.edit(() => {
+      for (let i = lines - 1; i >= 0; i--) client.text.insert(i * 5, '  ');
+    });
+    shared.apply(indent);
+    expect(shared.text).toBe('  line\n'.repeat(lines));
+    shared.apply(client.edit(() => void undo.undo()));
+    expect(shared.text).toBe('line\n'.repeat(lines));
+  });
+
+  it('saves the file when the store fails, and stores it with the next change', () => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(2, 'saved\n')));
+    const write = vi.spyOn(store, 'write').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    const { text, saved } = shared.save();
+    expect(text).toBe('a\nsaved\n');
+    expect(saved).toThrow('ENOSPC');
+    write.mockRestore();
+    shared.apply(client.edit(() => client.text.insert(8, 'typed\n')));
+    /** The file changes while nobody has it open: the saved text is not there twice. */
+    expect(load('a\nsaved\npulled\n').text.match(/saved/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['was written', 'a\nsaved\npulled\n', 1],
+    ['was not written', 'a\npulled\n', 1],
+  ])('finds a save cut by a stop that %s, though the file changed since', (_name, text, count) => {
+    const shared = load('a\n');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(2, 'saved\n')));
+    shared.save();
+    shared.apply(client.edit(() => client.text.insert(8, 'typed\n')));
+    const again = load(text);
+    expect(again.text.match(/saved/g)).toHaveLength(count);
+    expect(again.text).toContain('typed');
+    expect(again.text).toContain('pulled');
+  });
+
+  it('keeps the mark of a save when the doc compacts meanwhile', () => {
+    const shared = load('');
+    const client = clientOf(shared);
+    shared.apply(client.edit(() => client.text.insert(0, 'saved\n')));
+    const { text } = shared.save();
+    const part = 'x'.repeat(MAX_DOC_BYTES / 2);
+    for (let i = 0; i < 3; i++) {
+      shared.apply(client.edit(() => client.text.insert(0, part)));
+      shared.apply(client.edit(() => client.text.delete(0, part.length)));
+    }
+    shared.apply(client.edit(() => client.text.insert(6, 'typed\n')));
+    expect(load(text).text).toBe('saved\ntyped\n');
+  });
+
+  it('lets a client that deletes its refused text come back to a full doc', () => {
+    const shared = load('');
+    const client = clientOf(shared);
+    const size = () => Reflect.get(shared, '_size') as number;
+    shared.apply(client.edit(() => client.text.insert(0, 'x'.repeat(MAX_DOC_BYTES - size() - 60))));
+    const before = Y.encodeStateVector(client.doc);
+    client.text.insert(0, 'y'.repeat(100));
+    const all = () => Y.encodeStateAsUpdate(client.doc, before);
+    expect(() => shared.apply(all())).toThrow('too large');
+    client.text.delete(0, 1100);
+    shared.apply(all());
+    expect(shared.text).toBe(client.text.toString());
   });
 
   it('caps the stored doc, and gives room back when its edits compact', () => {

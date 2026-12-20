@@ -229,6 +229,7 @@ export class CollabProject implements Disposable {
   private _end(channel: DocumentChannel, error: RpcError): void {
     const { path } = channel.doc;
     if (this._channels.get(path) === channel) this._channels.delete(path);
+    this._flush(channel);
     for (const member of [...channel.members]) member.sink.error(error);
   }
 
@@ -237,6 +238,16 @@ export class CollabProject implements Disposable {
     const { path } = channel.doc;
     if (channel.members.size || channel.saving || this._channels.get(path) !== channel) return;
     this._channels.delete(path);
+    this._flush(channel);
+  }
+
+  /** Tries again to store what could not be, before the doc goes. */
+  private _flush({ doc }: DocumentChannel): void {
+    try {
+      doc.flush();
+    } catch (error) {
+      this._logger.error(`The shared doc of ${doc.path} could not be stored`, error);
+    }
   }
 
   /** Writes the shared text over the disk version it knows; merges another one first. */
@@ -261,7 +272,7 @@ export class CollabProject implements Disposable {
       try {
         saved();
       } catch (error) {
-        /** The file is written, and the store knew of it before. */
+        /** The file is written: the doc stores it with its next change, or when it goes. */
         this._logger.error(`Could not store that ${doc.path} was saved`, error);
       }
       return;

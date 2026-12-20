@@ -117,7 +117,7 @@ export class ProjectDocs {
 
   private async _exists(path: string): Promise<boolean> {
     try {
-      return (await this._project.fs.stat(path)) !== null;
+      return (await this._project.fs.stat(path))?.kind === 'file';
     } catch (error) {
       if (isGone(error)) return false;
       throw error;

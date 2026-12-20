@@ -26,7 +26,8 @@ export const CollabDocumentMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('sync'), generation: Generation, vector: Bytes }),
   /**
    * A Yjs update: an edit, or all the server lacks (diffed against the `welcome` vector). Plain
-   * text of `COLLAB_TEXT` only, 4000 separate inserts at most, on edits the server has.
+   * text of `COLLAB_TEXT` only, on edits the server has: 50,000 separate inserts at most, 4000 of
+   * them at one spot.
    */
   z.object({ type: z.literal('update'), generation: Generation, update: Bytes }),
   /**
@@ -81,7 +82,10 @@ export const CollabDocumentEvent = z.discriminatedUnion('type', [
   }),
   /** The file changed on disk and that change was merged (the `update` before this event). */
   z.object({ type: z.literal('merged'), hash: z.string() }),
-  /** The file is at `path` now. The stream ends: subscribe there, the generation is the same. */
+  /**
+   * The file is at `path` now. The stream ends: subscribe there. The generation is the same, unless
+   * the server could not move its stored doc: the unsaved text is then in `unsavedTexts`.
+   */
   z.object({ type: z.literal('moved'), path: ProjectPath, author: CollabAuthor.nullable() }),
   /** The file was deleted, or replaced by another one. The stream ends. */
   z.object({ type: z.literal('deleted'), author: CollabAuthor.nullable() }),
