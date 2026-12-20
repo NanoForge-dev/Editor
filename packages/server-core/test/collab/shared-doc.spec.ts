@@ -55,6 +55,9 @@ const clientOf = (shared: SharedDoc) => {
   };
 };
 
+const varUint = (value: number): number[] =>
+  value < 128 ? [value] : [(value % 128) + 128, ...varUint(Math.floor(value / 128))];
+
 describe('SharedDoc', () => {
   it('comes back with its unsaved text and its generation', () => {
     const first = load('one\n');
@@ -210,6 +213,20 @@ describe('SharedDoc', () => {
     expect(again.text).toBe('a\nunsaved\n');
     expect(again.generation).toBe(shared.generation);
     expect(clientOf(again).text.toString()).toBe('a\nunsaved\n');
+  });
+
+  it('opens with the text of the file when its own edits come back in another order', () => {
+    const shared = load('ab');
+    const [server] = Y.decodeStateVector(shared.vector).keys();
+    /** An "x" right after and right before the "b": each copy of the doc puts it elsewhere. */
+    const id = [...varUint(server!), 1];
+    shared.apply(new Uint8Array([1, 1, 7, 0, 0xc4, ...id, ...id, 1, 120, 0]));
+    const { text, saved } = shared.save();
+    saved();
+    const again = load(text);
+    expect(again.text).toBe(text);
+    expect(again.dirty).toBe(false);
+    expect(load(text).text).toBe(text);
   });
 
   it('takes an edit of every line of a long file at once, and its undo', () => {

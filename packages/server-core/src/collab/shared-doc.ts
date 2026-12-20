@@ -58,7 +58,9 @@ export class SharedDoc {
     if (read) {
       const stored = readable(path, () => savedAs(read, disk));
       const doc = readable(path, () => new SharedDoc(store, path, stored));
-      if (stored.hash !== disk.hash) doc.merge(disk);
+      /** The text too: crafted edits may be stored in another order than the one they were saved in. */
+      const known = stored.hash === disk.hash && textOf(doc._base).toString() === disk.text;
+      if (!known) doc.merge(disk);
       else if (!read.whole || stored !== read) doc._write();
       return doc;
     }
