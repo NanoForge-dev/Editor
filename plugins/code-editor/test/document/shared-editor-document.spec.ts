@@ -43,9 +43,12 @@ const open = async (
         if (!files.disk) throw new Error('missing');
         return files.disk;
       },
+      /** As the server: the write expects the file's hash, `null` for no file. */
       write: async (_path: string, written: string, hash: string | null) => {
+        if ((files.disk?.hash ?? null) !== hash) throw new Error('CONFLICT');
         writes.push({ text: written, hash });
-        return { hash: 'h-new' };
+        files.disk = { text: written, hash: `h-${writes.length}` };
+        return files.disk;
       },
     },
   } as unknown as DocumentHost;
@@ -197,17 +200,46 @@ describe('SharedEditorDocument', () => {
     shared.delete();
     expect(document.conflict.get()).toEqual({ diskText: null, diskHash: null });
     expect(document.shared).toBe(false);
-    await expect(document.save()).rejects.toThrow('deleted on disk');
+    await expect(document.save()).rejects.toThrow('changed on disk');
     document.keepMine();
     await document.save();
     expect(writes).toEqual([{ text: 'one two three', hash: null }]);
     expect(document.dirty.get()).toBe(false);
 
-    /** Back on disk (restored, or the write above): the next save replaces it. */
-    files.disk = { text: 'restored', hash: 'h-back' };
     model.type(0, 'a');
     await document.save();
-    expect(writes[1]).toEqual({ text: 'aone two three', hash: 'h-back' });
+    expect(writes[1]).toEqual({ text: 'aone two three', hash: 'h-1' });
+
+    /** Someone else wrote it since: the save fails, never overwriting their change unseen. */
+    files.disk = { text: 'theirs', hash: 'h-theirs' };
+    model.type(0, 'b');
+    await expect(document.save()).rejects.toThrow('CONFLICT');
+    expect(files.disk.text).toBe('theirs');
+  });
+
+  it('asks before replacing a deleted file that is back on disk', async () => {
+    const { document, shared, model, writes, files } = await open();
+    shared.delete();
+    files.disk = { text: 'restored', hash: 'h-back' };
+    model.type(0, 'a');
+    await expect(document.save()).rejects.toThrow('back on disk');
+    expect(document.conflict.get()).toEqual({ diskText: 'restored', diskHash: 'h-back' });
+    expect(writes).toEqual([]);
+
+    document.keepMine();
+    await document.save();
+    expect(writes).toEqual([{ text: 'aone two three', hash: 'h-back' }]);
+  });
+
+  it('takes the text back on disk when asked', async () => {
+    const { document, shared, model, files } = await open();
+    shared.delete();
+    files.disk = { text: 'restored', hash: 'h-back' };
+    model.type(0, 'a');
+    await expect(document.save()).rejects.toThrow('back on disk');
+    document.loadDisk();
+    expect(model.getValue()).toBe('restored');
+    expect(document.dirty.get()).toBe(false);
   });
 
   it('replaces the whole text by the changed lines, leaving the others to whoever types there', async () => {

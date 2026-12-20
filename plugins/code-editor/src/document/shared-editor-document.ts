@@ -54,6 +54,11 @@ export class SharedEditorDocument implements OpenDocument {
   private _persistTimer: ReturnType<typeof setTimeout> | undefined;
   /** The doc closed (file deleted): the text stays here, and saving writes the file again. */
   private _detached = false;
+  /**
+   * Detached, the hash of the file as this tab last wrote or accepted it: a save over any other
+   * version fails, so a change by someone else is never overwritten unseen.
+   */
+  private _written: string | null | undefined;
 
   readonly onDidChange: Event<DocumentChange> = this._onDidChange.event;
 
@@ -159,12 +164,23 @@ export class SharedEditorDocument implements OpenDocument {
     const conflict = this._conflict.get();
     if (conflict?.shared)
       throw new Error(`${this.uri} has a text kept from an earlier session: choose one first`);
-    if (conflict) throw new Error(`${this.uri} was deleted on disk: resolve it first`);
+    if (conflict) throw new Error(`${this.uri} changed on disk: resolve it first`);
     await this._host.beforeSave(this);
     if (!this._detached) return this._lease.document.save();
-    /** The file may be back (restored, or saved here before): the text here replaces it. */
-    const disk = await this._host.backend.read(this.uri).catch(() => undefined);
-    await this._host.backend.write(this.uri, this.getText(), disk?.hash ?? null);
+    if (this._written === undefined) {
+      /** Back on disk since the delete (restored, or written by someone): the user chooses. */
+      const disk = await this._host.backend.read(this.uri).catch(() => undefined);
+      if (disk) {
+        this._conflict.set({ diskText: disk.text, diskHash: disk.hash });
+        throw new Error(`${this.uri} is back on disk: resolve it first`);
+      }
+    }
+    const { hash } = await this._host.backend.write(
+      this.uri,
+      this.getText(),
+      this._written ?? null,
+    );
+    this._written = hash;
     this._conflict.set(undefined);
     this._dirty.set(false);
   }
@@ -184,7 +200,10 @@ export class SharedEditorDocument implements OpenDocument {
     return Promise.resolve();
   }
 
-  /** Conflict resolution: the text kept of an earlier session replaces the shared one. */
+  /**
+   * Conflict resolution: the text kept of an earlier session replaces the shared one; detached,
+   * the text here will replace the file on disk.
+   */
   keepMine(): void {
     const conflict = this._conflict.get();
     if (!conflict) return;
@@ -192,14 +211,19 @@ export class SharedEditorDocument implements OpenDocument {
     if (conflict.shared && conflict.diskText !== null) {
       this._replaceAll(conflict.diskText, undefined);
       this._forget();
-    }
+    } else if (!conflict.shared) this._written = conflict.diskHash;
   }
 
-  /** Conflict resolution: the shared text stays, the kept one goes. */
+  /** Conflict resolution: the shared text stays, the kept one goes; detached, the file's text. */
   loadDisk(): void {
-    if (!this._conflict.get()?.shared) return;
+    const conflict = this._conflict.get();
+    if (!conflict) return;
     this._conflict.set(undefined);
-    this._forget();
+    if (conflict.shared) return this._forget();
+    if (conflict.diskText === null) return;
+    this._replaceAll(conflict.diskText, undefined);
+    this._written = conflict.diskHash;
+    this._dirty.set(false);
   }
 
   /** Replaces the whole text by the changed lines: whole replaces would repeat text in a CRDT. */
