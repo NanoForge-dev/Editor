@@ -22,6 +22,7 @@
     ".": "./src/index.ts",
     "./worker": "./src/worker.ts",
     "./engine": "./src/engine/index.ts",
+    "./collab": "./src/collab/index.ts",
     "./package.json": "./package.json"
   },
   "type": "module",

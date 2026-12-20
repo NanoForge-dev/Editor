@@ -121,6 +121,7 @@ describe('public API', () => {
         "serializeLogValue",
         "setLibraryUse",
         "switchObservable",
+        "textHunks",
         "toDisposable",
         "validateFolder",
         "validatePackageName",

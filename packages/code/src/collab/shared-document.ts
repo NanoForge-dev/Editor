@@ -64,6 +64,8 @@ export interface SharedJoin {
 export class SharedDocument implements Disposable {
   private _doc = new Y.Doc();
   private _subscription: RpcSubscription<CollabDocumentMessage> | undefined;
+  /** The subscription the server welcomed: edits go to it before its `sync`, after the catch-up. */
+  private _welcomed: RpcSubscription<CollabDocumentMessage> | undefined;
   private _generation: string | undefined;
   /** The handshake of the current connection is done: edits reach the server. */
   private readonly _connected = new ObservableValue(false);
@@ -156,10 +158,18 @@ export class SharedDocument implements Disposable {
     return this._closed;
   }
 
-  /** Applies edits of the current text (as `applyTextEdits`) and returns their inverse. */
+  /**
+   * Applies edits of the current text (as `applyTextEdits`) and returns their inverse. Their line
+   * breaks take the text's line ending: a code editor keeps one, and would have to change the rest.
+   */
   applyEdits(edits: readonly TextEdit[], origin?: CommandOrigin): TextEdit[] {
-    const { inverse } = applyTextEdits(this.text, edits);
-    this.change(edits, origin);
+    const text = this.text;
+    const eol = text.includes('\r\n') ? '\r\n' : text.includes('\n') ? '\n' : undefined;
+    const own = eol
+      ? edits.map((edit) => ({ ...edit, text: edit.text.replace(/\r?\n/g, eol) }))
+      : edits;
+    const { inverse } = applyTextEdits(text, own);
+    this.change(own, origin);
     return inverse;
   }
 
@@ -280,6 +290,7 @@ export class SharedDocument implements Disposable {
       return;
     }
     this._generation = event.generation;
+    this._welcomed = this._subscription;
     this._hash = event.hash;
     this._join ??= { hash: event.hash, dirty: event.dirty };
     this._subscription?.send({
@@ -337,8 +348,8 @@ export class SharedDocument implements Disposable {
   }
 
   private _send(message: { type: 'update'; update: Uint8Array }): void {
-    if (this._connected.get() && this._generation)
-      this._subscription?.send({ ...message, generation: this._generation });
+    if (this._subscription && this._subscription === this._welcomed && this._generation)
+      this._subscription.send({ ...message, generation: this._generation });
   }
 
   private _sendSave(request: number): void {

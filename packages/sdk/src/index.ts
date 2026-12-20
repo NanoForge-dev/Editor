@@ -146,6 +146,8 @@ export {
 
 export { SessionContract, type SessionInfo } from '@nanoforge-dev/editor-protocol';
 
+export { type TextHunk, textHunks } from '@nanoforge-dev/editor-protocol';
+
 export {
   type InstalledPackage,
   type PluginScope,

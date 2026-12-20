@@ -2,8 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 
 import { FsContract, ProjectsContract } from '@nanoforge-dev/editor-protocol';
+import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { type EditorServer, createEditorServer, loadEnv } from '@nanoforge-dev/editor-server-core';
 import {
   CollabTab,
@@ -12,12 +14,8 @@ import {
   until,
 } from '@nanoforge-dev/editor-server-core/testing';
 
-import {
-  DocumentService,
-  type SharedDocument,
-  SharedDocuments,
-  type SharedTextChange,
-} from '../../src';
+import { DocumentService } from '../../src';
+import { SharedDocument, SharedDocuments, type SharedTextChange } from '../../src/collab';
 
 const REMOVE = { recursive: true, force: true, maxRetries: 20, retryDelay: 20 };
 
@@ -192,6 +190,59 @@ describe('DocumentService on shared docs', () => {
     );
     await documents.applyEdits('main.ts', [{ start: 0, end: 3, text: 'ONE' }]);
     expect(written).toBe('ONE\n');
+  });
+});
+
+/** A doc on a scripted server: the test plays its events and reads what the doc sent. */
+const scripted = (text: string) => {
+  const server = new Y.Doc();
+  server.getText('text').insert(0, text);
+  const sent: { type: string; update?: Uint8Array }[] = [];
+  let play: (event: unknown) => void = () => undefined;
+  const rpc = {
+    subscribe: (_contract: unknown, _stream: unknown, _params: unknown, onEvent: typeof play) => {
+      play = onEvent;
+      return { send: (message: (typeof sent)[number]) => sent.push(message), dispose: () => {} };
+    },
+  } as unknown as RpcClient;
+  const document = new SharedDocument(rpc, 'p', 'a.ts');
+  owned.push(document);
+  const welcome = () =>
+    play({
+      type: 'welcome',
+      generation: 'g1',
+      hash: 'h',
+      dirty: false,
+      vector: Y.encodeStateVector(server),
+    });
+  const sync = () => play({ type: 'sync', update: Y.encodeStateAsUpdate(server) });
+  /** The server applies what the doc sent, as the relay would. */
+  const receive = () => {
+    for (const message of sent.splice(0))
+      if (message.type === 'update') Y.applyUpdate(server, message.update!);
+    return server.getText('text').toString();
+  };
+  return { document, welcome, sync, receive };
+};
+
+describe('SharedDocument on a scripted server', () => {
+  it('sends an edit typed between the welcome and the sync, so the next one builds on it', () => {
+    const { document, welcome, sync, receive } = scripted('hello');
+    welcome();
+    document.change([{ start: 0, end: 0, text: 'X' }]);
+    sync();
+    document.change([{ start: 0, end: 0, text: 'Y' }]);
+    /** Where X lands next to the server's text depends on the Yjs client ids. */
+    expect(document.text).toMatch(/^Y(Xhello|helloX)$/);
+    expect(receive()).toBe(document.text);
+  });
+
+  it('gives edits from outside an editor the line ending of the text', () => {
+    const { document, welcome, sync } = scripted('a\r\nb\r\n');
+    welcome();
+    sync();
+    document.applyEdits([{ start: 0, end: 0, text: 'x\ny\n' }]);
+    expect(document.text).toBe('x\r\ny\r\na\r\nb\r\n');
   });
 });
 
