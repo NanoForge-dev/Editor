@@ -2,6 +2,7 @@ import type { Disposable, Logger } from '@nanoforge-dev/editor-kernel';
 import type {
   CollabDocumentEvent,
   CollabDocumentMessage,
+  CollabFiles,
   FileChange,
   FileEntry,
   UnsavedText,
@@ -16,6 +17,7 @@ import type { DocStore } from './doc-store';
 import { PresenceChannel } from './presence-channel';
 import { ProjectDocs } from './project-docs';
 import type { SharedDoc } from './shared-doc';
+import { SharedFiles } from './shared-files';
 
 export type DocumentSink = StreamSink<CollabDocumentEvent, CollabDocumentMessage>;
 
@@ -46,10 +48,13 @@ const isUnder = (path: string, folder: string) =>
  */
 export class CollabProject implements Disposable {
   readonly presence = new PresenceChannel();
+  readonly files = new SharedFiles(() => this._files());
   private readonly _channels = new Map<string, DocumentChannel>();
   private readonly _docs: ProjectDocs;
   private readonly _watching: Disposable;
   private readonly _timers = new Set<ReturnType<typeof setTimeout>>();
+  /** Stored docs with unsaved text, read when first asked for. Those in use are in `_channels`. */
+  private _stored: Set<string> | undefined;
 
   constructor(
     readonly project: OpenProject,
@@ -77,6 +82,7 @@ export class CollabProject implements Disposable {
       const member: DocumentMember = { session, sink };
       const { doc, members } = channel;
       members.add(member);
+      this.files.changed();
       sink.onMessage((message) => this._receive(channel, member, message));
       sink.emit({
         type: 'welcome',
@@ -88,6 +94,7 @@ export class CollabProject implements Disposable {
       return () => {
         members.delete(member);
         this._release(channel);
+        this.files.changed();
       };
     });
   }
@@ -101,6 +108,7 @@ export class CollabProject implements Disposable {
       this._docs.move({ place: 'docs', path: from }, { place: 'docs', path: to });
       this._close(to, () => ({ type: 'deleted', author }));
       this._close(from, (path) => ({ type: 'moved', path: to + path.slice(from.length), author }));
+      this._storedMoved();
       return entry;
     });
   }
@@ -113,6 +121,7 @@ export class CollabProject implements Disposable {
       const inTrash = deleted.trashPath.slice(TRASH_DIR.length + 1);
       this._docs.move({ place: 'docs', path }, { place: 'trash', path: inTrash });
       this._close(path, () => ({ type: 'deleted', author }));
+      this._storedMoved();
       return deleted;
     });
   }
@@ -124,6 +133,7 @@ export class CollabProject implements Disposable {
       const inTrash = trashPath.slice(TRASH_DIR.length + 1);
       this._docs.move({ place: 'trash', path: inTrash }, { place: 'docs', path: to });
       this._close(to, () => ({ type: 'deleted', author: null }));
+      this._storedMoved();
       return entry;
     });
   }
@@ -143,6 +153,7 @@ export class CollabProject implements Disposable {
     for (const { members } of [...this._channels.values()])
       for (const member of [...members]) if (member.session === session) member.sink.error(error);
     this.presence.end(error, session);
+    this.files.end(error, session);
   }
 
   /** The project closed: everyone leaves. The docs are stored, and come back when it opens. */
@@ -152,6 +163,8 @@ export class CollabProject implements Disposable {
     const error = new RpcError('UNAVAILABLE', `${this.project.name} was closed: open it again`);
     for (const channel of [...this._channels.values()]) this._end(channel, error);
     this.presence.end(error);
+    this.files.end(error);
+    this.files.dispose();
   }
 
   private _receive(
@@ -172,6 +185,7 @@ export class CollabProject implements Disposable {
       case 'update': {
         const update = this._orReload(channel, () => doc.apply(message.update));
         if (update) this._emit(channel, { type: 'update', update, author }, member);
+        this.files.changed();
         return;
       }
       case 'save':
@@ -208,6 +222,7 @@ export class CollabProject implements Disposable {
     } finally {
       channel.saving--;
       this._release(channel);
+      this.files.changed();
     }
   }
 
@@ -230,7 +245,9 @@ export class CollabProject implements Disposable {
     const { path } = channel.doc;
     if (this._channels.get(path) === channel) this._channels.delete(path);
     this._flush(channel);
+    this._stored = undefined;
     for (const member of [...channel.members]) member.sink.error(error);
+    this.files.changed();
   }
 
   /** Lets go of a doc nobody uses: it is stored, and loads again for the next one. */
@@ -239,6 +256,8 @@ export class CollabProject implements Disposable {
     if (channel.members.size || channel.saving || this._channels.get(path) !== channel) return;
     this._channels.delete(path);
     this._flush(channel);
+    if (channel.doc.dirty) this._stored?.add(path);
+    else this._stored?.delete(path);
   }
 
   /** Tries again to store what could not be, before the doc goes. */
@@ -298,6 +317,7 @@ export class CollabProject implements Disposable {
       if (missing) {
         this._docs.drop(path);
         this._close(path, () => ({ type: 'deleted', author: null }));
+        this._storedMoved();
         return;
       }
       const timer = setTimeout(() => {
@@ -322,7 +342,27 @@ export class CollabProject implements Disposable {
       this._emit(channel, { type: 'update', update, author: null });
       this._emit(channel, { type: 'merged', hash: disk.hash });
     } else this._emit(channel, { type: 'saved', hash: disk.hash, author: null, request: null });
+    this.files.changed();
     return true;
+  }
+
+  /** The list of shared files, for `files`. */
+  private _files(): CollabFiles {
+    this._stored ??= this._docs.unsavedPaths();
+    const open: string[] = [];
+    const unsaved = new Set<string>();
+    for (const [path, { doc, members }] of this._channels) {
+      if (members.size) open.push(path);
+      if (doc.dirty) unsaved.add(path);
+    }
+    for (const path of this._stored) if (!this._channels.has(path)) unsaved.add(path);
+    return { open: open.sort(), unsaved: [...unsaved].sort() };
+  }
+
+  /** Stored docs moved, went to the trash or came back: the list is read again. */
+  private _storedMoved(): void {
+    this._stored = undefined;
+    this.files.changed();
   }
 
   /** Ends the channels at a path and under it, with a last event. */
@@ -333,5 +373,6 @@ export class CollabProject implements Disposable {
       this._emit(channel, event(channel.doc.path));
       for (const member of [...channel.members]) member.sink.end();
     }
+    this.files.changed();
   }
 }

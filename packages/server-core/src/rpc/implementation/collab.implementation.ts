@@ -18,5 +18,6 @@ export const implementCollabRpc = (
     streams: {
       document: (params, { session }, sink) => collab.joinDocument(session, params, sink),
       awareness: ({ project }, { session }, sink) => collab.joinPresence(session, project, sink),
+      files: ({ project }, { session }, sink) => collab.watchFiles(session, project, sink),
     },
   });
