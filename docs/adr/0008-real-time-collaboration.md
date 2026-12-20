@@ -187,12 +187,30 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Yjs awareness, per project:** user (stamped by the server), color, open file, selection, and
   the entity being edited. It is never stored, and its rate is throttled (set in #233). An entry
   goes when its tab's socket closes.
+- **As built (#233).**
+  - **Client:** `PresenceService` (`packages/project/src/presence`, imported from the subpath
+    `@nanoforge-dev/editor-project/presence-service` so Yjs stays out of the first chunk), state
+    schema in `packages/protocol/src/collab/presence.schema.ts`. Sends are throttled to 100 ms,
+    leading and trailing (`PRESENCE_THROTTLE_MS`).
+  - **Join:** the relay greets each member on join, even alone; a client sends its state only
+    after that first event, since a message sent right after subscribing is lost.
+  - **Colors:** `PRESENCE_PALETTE`, 8 colors, one per tab; collisions are resolved by client id
+    (the higher id moves). Each stands 3:1 on both themes' backgrounds and white text 4.5:1
+    (`packages/ui/test/theme`).
+  - **Entity:** `{ file, name }`, the file that defines it, not its app.
+  - **Markers:** Files rows (tree and grid) and ECS Hierarchy rows show a colored initial with an
+    accessible label ("open by ada", "edited by ada", "... in another of your tabs").
+  - **Limits:** positions are line and column until #231 (follow-up #420); local editors only;
+    every local session is one user until #365.
 - **Colors** come from a fixed palette, checked against both themes' editor and panel backgrounds.
 - **Accessibility.**
   - A name always goes with a color.
   - The presence list is text with accessible names.
   - Joins and leaves are announced in a polite live region, throttled, never on cursor moves.
-  - Remote cursor labels can be read as text. #233 picks the mechanism.
+  - Remote cursor labels are Monaco content widgets with the name, hidden from assistive tech
+    (`aria-hidden`). The presence list gives the same as text (file, line, entity) for each tab.
+  - Joins and leaves are announced after a 3 s settle window: a reload or a reconnection says
+    nothing.
   - A disk merge is a notification. Remote typing is not announced.
 
 ### Undo and history

@@ -83,3 +83,14 @@ The **History** panel (_View › Panels › History_) lists the steps of what yo
 ## Problems and the status bar
 
 The status bar shows the project's name (click it for the Project screen), the count of errors and warnings in the code, the Git branch, and whether the editor is local or online. Click the count to open **Problems**, where each problem opens its file at the right line.
+
+## People on the project
+
+When the project is open in more than one browser tab, the top bar shows **People on this project**: each tab as a colored initial, grouped by person, with the file, line and entity it has open. The editor shows the same on the project itself:
+
+- In the code editor, the other tabs' cursors and selections are drawn with a name label in their color.
+- In **Files** (tree and grid) and in the **Hierarchy**, a colored initial marks a file open by someone else and an entity they edit.
+
+A screen reader reads the list, not the cursor labels, and hears a polite announcement when someone joins or leaves (after a few seconds without change, never for cursor moves).
+
+Today this works in a local editor only, and every session of a local editor is the same user: you see yourself as **You**, once per tab ("in another of your tabs"). Cursor positions are line and column. A hosted editor shows no presence yet.
