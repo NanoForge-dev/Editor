@@ -5,7 +5,7 @@ import type { PresenceUser } from '@nanoforge-dev/editor-project';
  * How long the users on the project must stay as they are before it is told: a reload or a
  * reconnection then says nothing, and a screen reader gets one sentence at most this often.
  */
-export const PRESENCE_SETTLE_MS = 3000;
+const PRESENCE_SETTLE_MS = 3000;
 
 const list = (names: readonly string[]) =>
   new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
