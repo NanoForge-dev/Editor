@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 
-import { COLLAB_TEXT } from '@nanoforge-dev/editor-protocol';
+import { COLLAB_TEXT, textHunks } from '@nanoforge-dev/editor-protocol';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
 import { sha1 } from '../util/hash';
 import { type DocStore, type StoredDoc, UnreadableDocError } from './doc-store';
-import { textHunks } from './text-hunks';
 import { checkUpdate, decoded } from './update-check';
 
 /** Largest stored doc: its text, plus what Yjs remembers of its edits. */
