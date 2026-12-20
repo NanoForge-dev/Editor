@@ -10,7 +10,7 @@ The **Script** screen is a code editor with what an IDE has: completion, types o
 
 ## Tabs and split
 
-Each open file is a tab. A tab follows its file when it is renamed or moved, and closes when the file is deleted (unless it has unsaved changes). `Ctrl+\` splits the editor in two groups side by side, each with its own tabs. `Alt+W` or a middle click closes a tab.
+Each open file is a tab. A tab follows its file when it is renamed or moved, and closes when the file is deleted (unless it has unsaved changes). `Ctrl+\` splits the editor in two groups side by side, each with its own tabs. `Alt+W` or a middle click closes a tab. In a local editor, a tab with unsaved changes closes at once: its text stays with the shared file (see [Editing together](#editing-together)). A hosted editor asks whether to save first.
 
 ## Saving
 
@@ -53,9 +53,23 @@ Formatting uses **the project's own Prettier**, with its configuration and plugi
 
 _Settings › Editor › Code editor › Display_ sets the font size, the minimap and the wrapping of long lines.
 
+## Editing together
+
+In a local editor, every tab, browser and person that opens a text file of the project edits the same text: each sees the others' typing as it happens, and their own cursor stays where it is.
+
+- **Saving writes everyone's text**, an unfinished line of someone else included, and clears the unsaved dot for everyone. So does _Save all_, Play's _Save all before Play_, a change made from the Scene or the Inspector, and the automatic save of anyone who turned it on.
+- **Unsaved changes stay with the file**, not with your tab: closing the tab or the browser loses nothing, and the next person to open the file finds them. The **Files** panel marks files with unsaved shared changes with a dot.
+- **Deleting such a file asks first.** The unsaved text goes to the project trash with the file, and undoing the delete brings it back.
+- **Formatting on save** applies only if nobody typed while Prettier ran, as the smallest change, so it never erases what someone typed meanwhile.
+- When this browser kept unsaved changes of an earlier session that the shared text does not have (you edited while the editor was away, and someone changed the file meanwhile), a banner shows them: **Compare**, **Keep mine** (they replace the shared text), or **Take the shared one**. They are never merged on their own.
+
+A hosted editor does not share files yet: each person edits their own copy, as below.
+
 ## When a file changes on disk
 
-A file without unsaved changes reloads silently. A file **with** unsaved changes shows a banner: **Compare** (your version next to the one on disk), **Keep mine**, or **Load disk version**. When the file was deleted on disk, the banner offers **Keep mine** only.
+In a local editor, a change made on disk (a `git pull`, another program) is merged into the open file's text: everyone's unsaved changes stay, and a notification says the file changed. When the file is deleted on disk, its tabs close, or keep their unsaved text with a **Keep mine** banner: saving then writes the file again.
+
+In a hosted editor, a file without unsaved changes reloads silently. A file **with** unsaved changes shows a banner: **Compare** (your version next to the one on disk), **Keep mine**, or **Load disk version**. When the file was deleted on disk, the banner offers **Keep mine** only.
 
 ## Panels beside the code
 
