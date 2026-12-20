@@ -226,12 +226,14 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     is per connection (the `messageRate` router option), and so are 500 streams and 32 MiB of
     waiting messages.
   - As built (#230), an update holds plain text of the shared text only, on edits the doc has, with
-    4000 structs at most; an awareness message holds one entry. The server's own Yjs client id is
+    50,000 inserts at most and 4000 at one spot; an awareness message holds one entry. The server's own Yjs client id is
     refused.
   - When a change can't be stored, the doc is `broken`: everyone gets `UNAVAILABLE` and joins
     again, to the stored doc. A doc that can't be read is set aside and starts a new generation.
-  - Known limit: updates are applied on the server's main thread, so the cap on edits bounds one
-    message, not many of them on one doc. A worker with a time limit would; not built.
+  - Known limits: updates are applied on the server's main thread, so the caps fit honest edits and
+    do not bound crafted ones. A worker with a time limit would; not built. Yjs promises equal
+    copies for the updates it makes itself, not for crafted ones: a client compares its text with
+    the `hash` of `saved`, and joins again with a new doc when they differ for no edit of its own.
   - A member can write anything they can already write with `fs.write`, and nothing more.
 - **Guards:** the host guard (`ALLOWED_HOSTS`), the origin check and the launch token stay in front
   of the WebSocket.
@@ -283,8 +285,11 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - #231 must treat each error as the contract says: `UNAVAILABLE` (the doc or project was loaded
     again, or the connection was too slow): subscribe again and sync; `CONFLICT` (another
     generation): the unsaved-text rule; `BAD_REQUEST`, `FORBIDDEN`, `PAYLOAD_TOO_LARGE`,
-    `TOO_MANY_REQUESTS` (refused: don't resend the same message, subscribe again). #233 does the
-    same for `collab.awareness`.
+    `TOO_MANY_REQUESTS` (refused: don't resend the same message, subscribe again). It waits longer
+    between tries while `UNAVAILABLE` comes back: a store that keeps failing ends everyone's
+    stream at each edit. The handshake sends the refused edit again, so a doc refused twice with
+    `PAYLOAD_TOO_LARGE` can't sync: keep its text aside for the user and join with a new doc. #233
+    does the same for `collab.awareness`.
   - #231: Monaco binding, `DocumentService.edit` and every save caller on shared docs, the
     unsaved-text rule, actions on save as a minimal diff, delete and rename in the code editor, the
     Files panel mark, and the `AGENTS.md` rule;
