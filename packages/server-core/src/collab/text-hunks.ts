@@ -6,7 +6,7 @@ export interface TextHunk {
 }
 
 /**
- * Past this many line pairs, the changed part counts as one hunk.
+ * Past this many line pairs (4 bytes each), the changed part counts as one hunk.
  * shortcut: unsaved edits inside a huge rewrite then end up next to it, use a linear-space diff if
  * large generated files are shared.
  */
@@ -47,16 +47,17 @@ export const textHunks = (before: string, after: string): TextHunk[] => {
   }
   const n = endA - start;
   const m = endB - start;
-  /** `common[i][j]`: longest common subsequence of a[start+i…endA] and b[start+j…endB]. */
+  /** At `i * width + j`: longest common subsequence of a[start+i…endA] and b[start+j…endB]. */
+  const width = m + 1;
   const common =
-    n * m > MAX_CELLS ? undefined : Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    n && m && (n + 1) * width <= MAX_CELLS ? new Uint32Array((n + 1) * width) : undefined;
   if (common) {
     for (let i = n - 1; i >= 0; i--)
       for (let j = m - 1; j >= 0; j--)
-        common[i]![j] =
+        common[i * width + j] =
           a[start + i] === b[start + j]
-            ? common[i + 1]![j + 1]! + 1
-            : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+            ? common[(i + 1) * width + j + 1]! + 1
+            : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!);
   }
   const hunks: TextHunk[] = [];
   let index = a.slice(0, start).reduce((length, line) => length + line.length, 0);
@@ -77,7 +78,10 @@ export const textHunks = (before: string, after: string): TextHunk[] => {
       index += lineA.length;
       i++;
       j++;
-    } else if (i < n && (j === m || !common || common[i + 1]![j]! >= common[i]![j + 1]!)) {
+    } else if (
+      i < n &&
+      (j === m || !common || common[(i + 1) * width + j]! >= common[i * width + j + 1]!)
+    ) {
       removed += lineA;
       i++;
     } else {

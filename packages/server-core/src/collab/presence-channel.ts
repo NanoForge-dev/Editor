@@ -10,7 +10,7 @@ import * as Y from 'yjs';
 import { RpcError, type StreamSink } from '@nanoforge-dev/editor-rpc';
 
 import type { Session } from '../session/session-store';
-import { authorOf } from './author';
+import { authorOf, sendTo } from './author';
 
 export type PresenceSink = StreamSink<{ update: Uint8Array }, { update: Uint8Array }>;
 
@@ -66,14 +66,21 @@ export class PresenceChannel {
   private _receive(member: PresenceMember, update: Uint8Array): void {
     const user = authorOf(member.session);
     let stamped: Uint8Array;
+    let entries = 0;
     try {
-      stamped = modifyAwarenessUpdate(update, (state: unknown) =>
-        state === null ? null : { ...(state as object), user },
-      );
+      stamped = modifyAwarenessUpdate(update, (state: unknown) => {
+        entries++;
+        return state === null ? null : { ...(state as object), user };
+      });
     } catch {
       throw new RpcError('BAD_REQUEST', 'Not a Yjs awareness update');
     }
+    /** One entry that comes many times would be relayed whole as many times. */
+    if (entries > 1) throw new RpcError('BAD_REQUEST', 'One awareness entry at a time');
     applyAwarenessUpdate(member.awareness, stamped, 'client');
+    /** Its client and the server's own: an entry without a state tells no listener. */
+    if (member.awareness.meta.size > 2)
+      throw new RpcError('FORBIDDEN', 'A connection speaks for one Yjs client');
   }
 
   /** A member speaks for one Yjs client, which no other session can take. */
@@ -95,6 +102,6 @@ export class PresenceChannel {
 
   private _send(from: PresenceMember, clients: number[]): void {
     const update = encodeAwarenessUpdate(from.awareness, clients);
-    for (const member of this._members) if (member !== from) member.sink.emit({ update });
+    for (const member of this._members) if (member !== from) sendTo(member, { update });
   }
 }

@@ -23,9 +23,8 @@ export const until = async <T>(read: () => T, ms = 5000): Promise<NonNullable<T>
   }
 };
 
-/** A tab with a shared file open, speaking `collab.document` as an editor does. */
+/** Test helper: a tab with a shared file open, speaking `collab.document` as an editor does. */
 export class CollabTab {
-  readonly doc = new Y.Doc();
   readonly events: CollabDocumentEvent[] = [];
   error: RpcError | undefined;
   ended = false;
@@ -33,7 +32,13 @@ export class CollabTab {
   private readonly _subscription: RpcSubscription<CollabDocumentMessage>;
   private _request = 0;
 
-  constructor(client: RpcClient, project: string, path: string) {
+  constructor(
+    client: RpcClient,
+    project: string,
+    path: string,
+    /** The doc of a tab that joins again. */
+    readonly doc = new Y.Doc(),
+  ) {
     this._subscription = client.subscribe(
       CollabContract,
       'document',

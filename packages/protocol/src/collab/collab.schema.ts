@@ -24,7 +24,10 @@ const Generation = z.string().max(64);
 export const CollabDocumentMessage = z.discriminatedUnion('type', [
   /** Asks for what the client lacks, given its Yjs state vector. Answered by `sync`. */
   z.object({ type: z.literal('sync'), generation: Generation, vector: Bytes }),
-  /** A Yjs update: an edit, or all the server lacks (diffed against the `welcome` vector). */
+  /**
+   * A Yjs update: an edit, or all the server lacks (diffed against the `welcome` vector). Plain
+   * text of `COLLAB_TEXT` only, 4000 separate inserts at most, on edits the server has.
+   */
   z.object({ type: z.literal('update'), generation: Generation, update: Bytes }),
   /**
    * Writes the doc to its file, with the updates sent before this message. Answered by a `saved`

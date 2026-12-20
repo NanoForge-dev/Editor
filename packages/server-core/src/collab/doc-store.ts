@@ -18,6 +18,8 @@ export interface StoredDoc {
   readonly generation: string;
   /** sha1 of the file when the server last read or wrote it: `base` is the doc at that moment. */
   readonly hash: string;
+  /** sha1 of the text a save was about to write: the base with the first of the updates. */
+  readonly saving?: string;
   readonly base: Uint8Array;
   readonly updates: readonly Uint8Array[];
 }
@@ -32,6 +34,9 @@ export class UnreadableDocError extends Error {
     this.name = 'UnreadableDocError';
   }
 }
+
+/** Nobody else on the machine reads them: they hold the text of the project's files. */
+const FOLDER = { recursive: true, mode: 0o700 } as const;
 
 const UNSAVED_ID = /^(\d+)-[0-9a-f]{8}$/;
 
@@ -89,20 +94,20 @@ export class DocStore {
     const [header, base, ...updates] = list;
     if (!header || !base) throw new UnreadableDocError(path);
     try {
-      const { generation, hash } = JSON.parse(new TextDecoder().decode(header)) as StoredDoc;
-      return { generation, hash, base, updates, whole };
+      const meta = JSON.parse(new TextDecoder().decode(header)) as StoredDoc;
+      return { ...meta, base, updates, whole };
     } catch (error) {
       throw new UnreadableDocError(path, error);
     }
   }
 
   /** Replaces what is stored (temp file, then rename). Returns its size. */
-  write(path: string, { generation, hash, base, updates }: StoredDoc): number {
+  write(path: string, { base, updates, ...meta }: StoredDoc): number {
     const file = this._node('docs', path, 'f-');
     const temp = this._node('docs', path, 't-');
-    const header = new TextEncoder().encode(JSON.stringify({ generation, hash }));
+    const header = new TextEncoder().encode(JSON.stringify(meta));
     const content = Buffer.concat([header, base, ...updates].map(record));
-    mkdirSync(dirname(file), { recursive: true });
+    mkdirSync(dirname(file), FOLDER);
     writeFileSync(temp, content);
     renameSync(temp, file);
     return content.length;
@@ -134,25 +139,18 @@ export class DocStore {
     return found;
   }
 
-  /** Moves what is stored at a path and under it, replacing what is at the other end. */
-  move(
-    from: { place: DocPlace; path: string },
-    to: { place: DocPlace; path: string },
-    /** Called once the docs left `from`, before they replace those of `to`. */
-    onReplace?: () => void,
-  ): void {
-    const moving = `moving-${randomBytes(4).toString('hex')}`;
-    const kinds = (['f-', 'd-'] as const).filter((kind) =>
-      existsSync(this._node(from.place, from.path, kind)),
-    );
-    for (const kind of kinds)
-      renameSync(this._node(from.place, from.path, kind), join(this._root, `${moving}-${kind}`));
-    onReplace?.();
+  /**
+   * Moves what is stored at a path and under it, replacing what is at the other end. What can't
+   * move stays where it was.
+   */
+  move(from: { place: DocPlace; path: string }, to: { place: DocPlace; path: string }): void {
     this.remove(to.path, to.place);
-    for (const kind of kinds) {
+    for (const kind of ['f-', 'd-'] as const) {
+      const source = this._node(from.place, from.path, kind);
+      if (!existsSync(source)) continue;
       const target = this._node(to.place, to.path, kind);
-      mkdirSync(dirname(target), { recursive: true });
-      renameSync(join(this._root, `${moving}-${kind}`), target);
+      mkdirSync(dirname(target), FOLDER);
+      renameSync(source, target);
     }
   }
 
@@ -171,7 +169,7 @@ export class DocStore {
 
   /** Keeps the unsaved text of a file that is gone from the disk. */
   keepUnsaved(path: string, text: string, now = Date.now()): void {
-    mkdirSync(join(this._root, 'unsaved'), { recursive: true });
+    mkdirSync(join(this._root, 'unsaved'), FOLDER);
     const id = `${now}-${randomBytes(4).toString('hex')}`;
     writeFileSync(this._unsaved(id), JSON.stringify({ path, text }));
   }

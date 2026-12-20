@@ -223,7 +223,8 @@ export class SessionStore {
    * none, after a sign-out) gets none of them, even on the same browser.
    */
   private _setUser(session: Session, user: User | null): void {
-    const revoked = user?.id !== session.user?.id && session.projects.size > 0;
+    /** Without a user it has none, even when a refused token already took its user away. */
+    const revoked = (!user || user.id !== session.user?.id) && session.projects.size > 0;
     if (revoked) session.projects.clear();
     session.user = user;
     if (revoked) this._onDidRevoke.fire(session);

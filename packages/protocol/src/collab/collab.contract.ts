@@ -12,7 +12,8 @@ import { CollabDocumentEvent, CollabDocumentMessage, UnsavedText } from './colla
  * server and relayed between the sessions that have the project open.
  *
  * A message the server refuses (too large, too many, not decodable, another generation) ends the
- * stream with an error. The client subscribes again and syncs.
+ * stream with an error. The client subscribes again and syncs. UNAVAILABLE comes without a refusal:
+ * the server had to load the doc or the project again.
  */
 export const CollabContract = defineContract('collab', {
   methods: {

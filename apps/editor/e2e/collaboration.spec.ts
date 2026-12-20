@@ -5,8 +5,8 @@ import { join } from 'node:path';
 
 import { ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import { RpcClient } from '@nanoforge-dev/editor-rpc';
+import { CollabTab, until } from '@nanoforge-dev/editor-server-core/testing';
 
-import { CollabTab, until } from '../../../packages/server-core/test/fixtures/collab-client';
 import { expect, test } from './test';
 
 /**

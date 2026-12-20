@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 import { COLLAB_TEXT } from '@nanoforge-dev/editor-protocol';
+import { RpcError } from '@nanoforge-dev/editor-rpc';
 
 import { DocStore, UnreadableDocError } from '../../src/collab/doc-store';
 import { MAX_DOC_BYTES, SharedDoc } from '../../src/collab/shared-doc';
@@ -29,6 +30,14 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const disk = (text: string) => ({ text, hash: sha1(text) });
 const load = (text: string, path = 'a.ts') => SharedDoc.load(store, path, disk(text));
+
+/** The doc of `a.ts` as stored, base and updates. */
+const docOfStore = () => {
+  const doc = new Y.Doc();
+  const { base, updates } = store.read('a.ts')!;
+  for (const update of [base, ...updates]) Y.applyUpdate(doc, update);
+  return doc;
+};
 
 /** A client's doc, and the update that each of its edits makes. */
 const clientOf = (shared: SharedDoc) => {
@@ -91,9 +100,12 @@ describe('SharedDoc', () => {
     const shared = load('a\n');
     const client = clientOf(shared);
     shared.apply(client.edit(() => client.text.insert(2, 'b\n')));
-    const { text, saved } = shared.snapshot();
+    const { text, saved } = shared.save();
     shared.apply(client.edit(() => client.text.insert(4, 'c\n')));
-    saved(sha1(text));
+    /** The server stops right after it wrote the file: its own text is not a change on disk. */
+    expect(load('a\nb\n').text).toBe('a\nb\nc\n');
+    expect(load('a\nb\n').dirty).toBe(true);
+    saved();
     expect(text).toBe('a\nb\n');
     expect(shared.dirty).toBe(true);
     expect(load('a\nb\n').text).toBe('a\nb\nc\n');
@@ -107,12 +119,51 @@ describe('SharedDoc', () => {
     expect(() => shared.apply(whole.subarray(0, -1))).toThrow('Not a Yjs update');
     const next = client.edit(() => client.text.insert(1, 'y'));
     expect(() => shared.apply(next)).toThrow('does not have');
+    /** A part that fits and a part that does not: neither is kept. */
+    const other = clientOf(shared);
+    const fits = other.edit(() => other.text.insert(0, 'z'));
+    expect(() => shared.apply(Y.mergeUpdates([fits, next]))).toThrow('does not have');
     expect(() => shared.diff(new Uint8Array([200]))).toThrow('Not a Yjs update');
     expect(shared.text).toBe('a\n');
     expect(load('a\n').text).toBe('a\n');
     shared.apply(whole);
     shared.apply(next);
     expect(shared.text).toBe('xya\n');
+  });
+
+  it('refuses anything but plain text, and the edits of a client that takes the server’s id', () => {
+    const shared = load('a\n');
+    const edits: ((client: ReturnType<typeof clientOf>) => void)[] = [
+      ({ doc }) => doc.getText('hidden').insert(0, 'x'),
+      ({ doc }) => doc.getMap('map').set('key', 'x'),
+      ({ text }) => text.insertEmbed(1, { image: 'x' }),
+      ({ text }) => text.insert(1, 'bold', { bold: true }),
+      ({ text }) => text.insertEmbed(0, new Y.Map()),
+      ({ doc, text }) => {
+        doc.transact(() => {
+          for (let i = 0; i < 5000; i++) text.insert(0, 'x');
+        });
+      },
+    ];
+    for (const edit of edits) {
+      const client = clientOf(shared);
+      expect(() => shared.apply(client.edit(() => edit(client)))).toThrow(RpcError);
+    }
+    const thief = clientOf(shared);
+    thief.doc.clientID = (Reflect.get(shared, '_base') as Y.Doc).clientID;
+    const stolen = thief.edit(() => thief.text.insert(0, 'x'));
+    expect(() => shared.apply(stolen)).toThrow('is the server’s');
+    expect(shared.broken).toBe(false);
+    expect(shared.text).toBe('a\n');
+    expect(Y.encodeStateAsUpdate(docOfStore()).length).toBeLessThan(60);
+  });
+
+  it('refuses an edit that names its own future as its place', () => {
+    const shared = load('a\n');
+    /** One client, clock 0: "x" whose left neighbour is the clock 5 of that same client. */
+    const update = new Uint8Array([1, 1, 7, 0, 0x84, 7, 5, 1, 120, 0]);
+    expect(() => shared.apply(update)).toThrow('does not have');
+    expect(shared.broken).toBe(false);
   });
 
   it('caps the stored doc, and gives room back when its edits compact', () => {
@@ -128,6 +179,17 @@ describe('SharedDoc', () => {
     const over = client.edit(() => client.text.insert(0, part));
     expect(() => shared.apply(over)).toThrow('too large');
     expect(shared.text).toHaveLength(part.length * 3);
+    /** A full doc can still shrink. */
+    const fill = clientOf(shared);
+    const size = () => Reflect.get(shared, '_size') as number;
+    const left = MAX_DOC_BYTES - size() - 64;
+    shared.apply(fill.edit(() => fill.text.insert(0, 'y'.repeat(left))));
+    const full = fill.edit(() => fill.text.insert(0, 'z'.repeat(64)));
+    expect(() => shared.apply(full)).toThrow('too large');
+    const again = clientOf(shared);
+    shared.apply(again.edit(() => again.text.delete(0, left)));
+    shared.apply(again.edit(() => again.text.insert(0, part.slice(0, 1000))));
+    expect(shared.text).toHaveLength(part.length * 3 + 1000);
     const file = join(root, 'docs', readdirSync(join(root, 'docs'))[0]!);
     expect(statSync(file).size).toBeLessThanOrEqual(MAX_DOC_BYTES + 1024);
   });
@@ -146,10 +208,14 @@ describe('SharedDoc', () => {
     const append = vi.spyOn(store, 'append').mockImplementationOnce(() => {
       throw new Error('ENOSPC');
     });
-    expect(() => again.apply(client.edit(() => client.text.insert(6, 'd\n')))).toThrow('ENOSPC');
+    const lost = client.edit(() => client.text.insert(6, 'd\n'));
+    expect(() => again.apply(lost)).toThrow('ENOSPC');
     append.mockRestore();
-    again.apply(client.edit(() => client.text.insert(8, 'e\n')));
-    expect(load('a\n').text).toBe('a\nb\nc\nd\ne\n');
+    expect(again.broken).toBe(true);
+    const reloaded = load('a\n');
+    expect(reloaded.text).toBe('a\nb\nc\n');
+    reloaded.apply(lost);
+    expect(load('a\n').text).toBe('a\nb\nc\nd\n');
   });
 });
 
@@ -158,6 +224,7 @@ describe('DocStore', () => {
     const shared = load('a\n');
     const client = clientOf(shared);
     shared.apply(client.edit(() => client.text.insert(2, 'unsaved\n')));
+    expect(statSync(join(root, 'docs')).mode & 0o077).toBe(0);
     const write = vi.spyOn(store, 'write').mockImplementationOnce(() => {
       throw new Error('ENOSPC');
     });

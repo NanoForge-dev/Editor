@@ -19,11 +19,11 @@ import * as Y from 'yjs';
 import { CollabContract, FsContract, ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 
+import { DocStore } from '../../src/collab/doc-store';
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer } from '../../src/server/editor-server.type';
-import { createLoopbackClient } from '../../src/testing';
-import { CollabTab, disconnect, until } from '../fixtures/collab-client';
+import { CollabTab, createLoopbackClient, disconnect, until } from '../../src/testing';
 
 /** Retried: a server that stopped may still be writing its file hashes in `DATA_DIR`. */
 const REMOVE = { recursive: true, force: true, maxRetries: 20, retryDelay: 20 };
@@ -242,6 +242,105 @@ describe('shared docs of a local editor', () => {
     const other = await tab(second, await open(second));
     expect(other.text).toContain('still here');
     expect(b.error).toBeUndefined();
+  });
+
+  it.each([
+    ['an edit', 'append'],
+    ['a disk change', 'write'],
+  ] as const)('never leaves a session behind when %s cannot be stored', async (_name, method) => {
+    const { project, first, second, a, b } = await two();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fail = vi.spyOn(DocStore.prototype, method).mockImplementationOnce(() => {
+      throw new Error('ENOSPC');
+    });
+    if (method === 'append') a.insert(0, 'edit\n');
+    else writeFileSync(file(), 'one\ntwo\nthree\nedit\n');
+    await until(() => a.error && b.error);
+    fail.mockRestore();
+    error.mockRestore();
+    expect(b.error).toMatchObject({ code: 'UNAVAILABLE' });
+    /** Their docs join again, as a client does. */
+    const again = new CollabTab(first, project, 'main.ts', a.doc);
+    const other = new CollabTab(second, project, 'main.ts', b.doc);
+    await until(() => again.text.includes('edit') && again.text === other.text);
+    expect(again.generation).toBe(a.generation);
+  });
+
+  it('relays nothing of an update it refuses', async () => {
+    const { first, project, a, b } = await two();
+    const fits = Y.encodeStateAsUpdate(a.doc);
+    const gap = new Y.Doc();
+    gap.getText('text').insert(0, 'x');
+    const before = Y.encodeStateVector(gap);
+    gap.getText('text').insert(1, 'y');
+    const mine = new Y.Doc();
+    Y.applyUpdate(mine, fits);
+    mine.getText('text').insert(0, 'HIDDEN\n');
+    a.send({
+      type: 'update',
+      update: Y.mergeUpdates([Y.encodeStateAsUpdate(mine), Y.encodeStateAsUpdate(gap, before)]),
+    });
+    await until(() => a.error);
+    expect(a.error).toMatchObject({ code: 'BAD_REQUEST' });
+    expect(b.error).toBeUndefined();
+    expect((await tab(first, project)).text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('keeps the unsaved text of docs that cannot follow a rename, a delete or a restore', async () => {
+    const { project, first, a } = await two();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fail = () =>
+      vi.spyOn(DocStore.prototype, 'move').mockImplementationOnce(() => {
+        throw new Error('EIO');
+      });
+    const fs = first.api(FsContract);
+    const kept = async () =>
+      (await first.api(CollabContract).unsavedTexts({ project })).map(({ path }) => path).sort();
+    a.insert(0, 'unsaved\n');
+    fail();
+    await fs.rename({ project, from: 'main.ts', to: 'src/a.ts' });
+    expect(await kept()).toEqual(['src/a.ts']);
+
+    const moved = await tab(first, project, 'src/a.ts');
+    moved.insert(0, 'again\n');
+    const { trashPath } = await fs.delete({ project, path: 'src/a.ts' });
+    fail();
+    await fs.restore({ project, trashPath, path: 'b.ts' });
+    expect(await kept()).toEqual(['b.ts', 'src/a.ts']);
+
+    const last = await tab(first, project, 'b.ts');
+    last.insert(0, 'last\n');
+    fail();
+    await fs.delete({ project, path: 'b.ts' });
+    expect(await kept()).toEqual(['b.ts', 'b.ts', 'src/a.ts']);
+
+    /** The text a rename replaces can't be kept: it stays with its doc. */
+    writeFileSync(file('c.ts'), 'c\n');
+    writeFileSync(file('d.ts'), 'd\n');
+    const replaced = await tab(first, project, 'c.ts');
+    replaced.insert(0, 'precious\n');
+    vi.spyOn(DocStore.prototype, 'keepUnsaved').mockImplementationOnce(() => {
+      throw new Error('ENOSPC');
+    });
+    await fs.rename({ project, from: 'd.ts', to: 'c.ts', overwrite: true });
+    expect((await tab(first, project, 'c.ts')).text).toContain('precious');
+    vi.restoreAllMocks();
+    error.mockRestore();
+  });
+
+  it('lists the kept texts when a file took the place of a folder', async () => {
+    const client = connect();
+    const project = await open(client);
+    await watched(project);
+    writeFileSync(file('src/a.ts'), 'a\n');
+    const a = await tab(client, project, 'src/a.ts');
+    a.insert(0, 'unsaved\n');
+    a.close();
+    rmSync(file('src'), { recursive: true });
+    writeFileSync(file('src'), 'a file now');
+    expect(await client.api(CollabContract).unsavedTexts({ project })).toMatchObject([
+      { path: 'src/a.ts' },
+    ]);
   });
 
   it('refuses messages too large or too fast', async () => {
@@ -474,6 +573,45 @@ describe('presence', () => {
   });
 });
 
+describe('presence entries', () => {
+  beforeEach(() => start());
+
+  /** An awareness update: its entries as `[client, clock, state]`. */
+  const entries = (...list: [number, number, unknown][]) => {
+    const bytes: number[] = [];
+    const uint = (value: number) => {
+      for (; value > 127; value = Math.floor(value / 128)) bytes.push((value % 128) + 128);
+      bytes.push(value);
+    };
+    uint(list.length);
+    for (const [client, clock, state] of list) {
+      const json = new TextEncoder().encode(JSON.stringify(state));
+      uint(client);
+      uint(clock);
+      uint(json.length);
+      bytes.push(...json);
+    }
+    return new Uint8Array(bytes);
+  };
+
+  it.each([
+    ['one client many times', [entries([7, 1, {}], [7, 2, {}], [7, 3, {}])], 'BAD_REQUEST'],
+    ['clients without a state', [entries([7, 1, null]), entries([8, 1, null])], 'FORBIDDEN'],
+  ])('refuses %s', async (_name, updates, code) => {
+    const [first, second] = [connect(), connect()];
+    const project = await open(first);
+    const a = presence(first, project);
+    const b = presence(second, project);
+    await open(second);
+    for (const update of updates) a.send(update);
+    await until(() => a.state.error);
+    expect(a.state.error).toMatchObject({ code });
+    expect(b.sees(7)).toBeUndefined();
+    a.close();
+    b.close();
+  });
+});
+
 describe('shared docs of a hosted editor', () => {
   /** Who each access token is, and the projects the API lets them open. */
   const USERS: Record<string, { id: string; projects: string[] }> = {
@@ -481,6 +619,9 @@ describe('shared docs of a hosted editor', () => {
     bob: { id: 'user-bob', projects: ['project-1', 'project-2'] },
     eve: { id: 'user-eve', projects: ['project-2'] },
   };
+
+  /** A user whose tokens no longer work. */
+  let refused = '';
 
   const api = (async (input: string | URL | Request, init?: RequestInit) => {
     const { pathname } = new URL(String(input));
@@ -491,7 +632,7 @@ describe('shared docs of a hosted editor', () => {
         status,
         headers: { 'content-type': 'application/json' },
       });
-    if (!user) return json(401, {});
+    if (!user || name === refused) return json(401, {});
     if (pathname === '/users/me')
       return json(200, { id: user.id, username: name, email: `${name}@nanoforge.test` });
     const id = pathname.split('/').at(-1)!;
@@ -512,6 +653,7 @@ describe('shared docs of a hosted editor', () => {
     (await client.api(ProjectsContract).open({ gatewayId })).id;
 
   beforeEach(() => {
+    refused = '';
     /** A git that "clones" a project with one file. */
     const git = join(root, 'git');
     writeFileSync(
@@ -560,6 +702,27 @@ describe('shared docs of a hosted editor', () => {
     expect(a.of('update').map(({ author }) => author)).toEqual([{ id: 'user-bob', name: 'bob' }]);
     expect(elsewhere.of('update')).toEqual([]);
     expect(elsewhere.text).toBe('one\n');
+  });
+
+  it('sends nothing more to a session whose token was refused', async () => {
+    const [ada, bob] = [connect(cookies('ada')), connect(cookies('bob'))];
+    const project = await openHosted(ada);
+    await openHosted(bob);
+    const a = await tab(ada, project);
+    const b = await tab(bob, project);
+    const [hers, his] = [presence(ada, project), presence(bob, project)];
+    await openHosted(ada);
+    /** The API refuses her tokens, and to refresh them. */
+    refused = 'ada';
+    await expect(openHosted(ada)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    b.insert(0, 'secret\n');
+    his.show({ file: 'secret.ts' });
+    await until(() => a.error && hers.state.error);
+    expect(a.error).toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(a.text).toBe('one\n');
+    expect(hers.sees(his.awareness.clientID)).toBeUndefined();
+    hers.close();
+    his.close();
   });
 
   it.each([

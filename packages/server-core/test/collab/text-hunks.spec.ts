@@ -45,6 +45,14 @@ describe('textHunks', () => {
     }
   });
 
+  it('needs no table for lines only added or removed, however many', () => {
+    const blank = '\n'.repeat(3_000_000);
+    const before = process.memoryUsage().arrayBuffers;
+    expect(textHunks(blank, '\n')).toHaveLength(1);
+    expect(textHunks('x', blank)).toHaveLength(1);
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(64 * 1024 * 1024);
+  });
+
   it('replaces the whole changed part when there is too much to compare', () => {
     const lines = (prefix: string) =>
       Array.from({ length: 2100 }, (_, i) => `${prefix}${i}\n`).join('');

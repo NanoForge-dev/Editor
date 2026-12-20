@@ -1,6 +1,3 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-
 import type { Disposable, Logger } from '@nanoforge-dev/editor-kernel';
 import type {
   CollabDocumentEvent,
@@ -11,13 +8,14 @@ import type {
 } from '@nanoforge-dev/editor-protocol';
 import { RpcError, type StreamSink } from '@nanoforge-dev/editor-rpc';
 
-import { TRASH_DIR, TRASH_TTL_MS } from '../fs/fs-service';
+import { TRASH_DIR } from '../fs/fs-service';
 import type { OpenProject } from '../project/project-registry';
 import type { Session } from '../session/session-store';
-import { authorOf } from './author';
-import { type DocStore, UnreadableDocError } from './doc-store';
+import { authorOf, sendTo } from './author';
+import type { DocStore } from './doc-store';
 import { PresenceChannel } from './presence-channel';
-import { type DiskText, MAX_DOC_BYTES, SharedDoc } from './shared-doc';
+import { ProjectDocs } from './project-docs';
+import type { SharedDoc } from './shared-doc';
 
 export type DocumentSink = StreamSink<CollabDocumentEvent, CollabDocumentMessage>;
 
@@ -42,8 +40,6 @@ interface DocumentChannel {
 const isUnder = (path: string, folder: string) =>
   folder === '' || path === folder || path.startsWith(`${folder}/`);
 
-const trashName = (trashPath: string) => trashPath.slice(TRASH_DIR.length + 1);
-
 /**
  * The channels of one open project. What touches the files (loading, saving, a change on disk,
  * a rename, a delete) runs one at a time through `_run`; edits apply at once.
@@ -51,19 +47,18 @@ const trashName = (trashPath: string) => trashPath.slice(TRASH_DIR.length + 1);
 export class CollabProject implements Disposable {
   readonly presence = new PresenceChannel();
   private readonly _channels = new Map<string, DocumentChannel>();
+  private readonly _docs: ProjectDocs;
   private readonly _watching: Disposable;
   private readonly _timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(
     readonly project: OpenProject,
-    private readonly _store: DocStore,
+    store: DocStore,
     private readonly _run: <T>(task: () => Promise<T>) => Promise<T>,
     private readonly _logger: Logger,
   ) {
     this._watching = project.watcher.onDidChange((changes) => this._onDiskChanges(changes));
-    this._stored(() =>
-      _store.purge((name) => existsSync(join(project.root, TRASH_DIR, name)), TRASH_TTL_MS),
-    );
+    this._docs = new ProjectDocs(project, store, _logger);
   }
 
   /**
@@ -72,7 +67,11 @@ export class CollabProject implements Disposable {
    */
   join(session: Session, path: string, sink: DocumentSink, check: () => void): Promise<() => void> {
     return this._run(async () => {
-      const channel = this._channels.get(path) ?? (await this._load(path));
+      const channel = this._channels.get(path) ?? {
+        doc: await this._docs.load(path),
+        members: new Set<DocumentMember>(),
+        saving: 0,
+      };
       check();
       this._channels.set(path, channel);
       const member: DocumentMember = { session, sink };
@@ -99,11 +98,7 @@ export class CollabProject implements Disposable {
     return this._run(async () => {
       const entry = await this.project.fs.rename(from, to, overwrite);
       if (from === to) return entry;
-      this._stored(() =>
-        this._store.move({ place: 'docs', path: from }, { place: 'docs', path: to }, () =>
-          this._stored(() => this._keepUnsaved(to)),
-        ),
-      );
+      this._docs.move({ place: 'docs', path: from }, { place: 'docs', path: to });
       this._close(to, () => ({ type: 'deleted', author }));
       this._close(from, (path) => ({ type: 'moved', path: to + path.slice(from.length), author }));
       return entry;
@@ -115,12 +110,8 @@ export class CollabProject implements Disposable {
     const author = authorOf(session);
     return this._run(async () => {
       const deleted = await this.project.fs.delete(path);
-      this._stored(() =>
-        this._store.move(
-          { place: 'docs', path },
-          { place: 'trash', path: trashName(deleted.trashPath) },
-        ),
-      );
+      const inTrash = deleted.trashPath.slice(TRASH_DIR.length + 1);
+      this._docs.move({ place: 'docs', path }, { place: 'trash', path: inTrash });
       this._close(path, () => ({ type: 'deleted', author }));
       return deleted;
     });
@@ -130,13 +121,8 @@ export class CollabProject implements Disposable {
   restore(trashPath: string, to: string): Promise<FileEntry> {
     return this._run(async () => {
       const entry = await this.project.fs.restore(trashPath, to);
-      this._stored(() =>
-        this._store.move(
-          { place: 'trash', path: trashName(trashPath) },
-          { place: 'docs', path: to },
-          () => this._stored(() => this._keepUnsaved(to)),
-        ),
-      );
+      const inTrash = trashPath.slice(TRASH_DIR.length + 1);
+      this._docs.move({ place: 'trash', path: inTrash }, { place: 'docs', path: to });
       this._close(to, () => ({ type: 'deleted', author: null }));
       return entry;
     });
@@ -144,21 +130,11 @@ export class CollabProject implements Disposable {
 
   /** The unsaved texts of files gone from the disk, those gone while nobody had them open too. */
   unsavedTexts(): Promise<UnsavedText[]> {
-    return this._run(async () => {
-      for (const path of this._store.list(''))
-        if (!this._channels.has(path) && !(await this.project.fs.stat(path))) this._drop(path);
-      return this._store.unsaved();
-    });
+    return this._run(() => this._docs.unsavedTexts((path) => this._channels.has(path)));
   }
 
   recoverText(id: string): Promise<FileEntry> {
-    return this._run(async () => {
-      const kept = this._store.readUnsaved(id);
-      if (!kept) throw new RpcError('NOT_FOUND', 'This text is no longer kept');
-      const entry = await this.project.fs.write(kept.path, kept.text, { expectedHash: null });
-      this._store.removeUnsaved(id);
-      return entry;
-    });
+    return this._run(() => this._docs.recoverText(id));
   }
 
   /** Ends every subscription of a session that may no longer see the project. */
@@ -174,9 +150,7 @@ export class CollabProject implements Disposable {
     this._watching.dispose();
     for (const timer of this._timers) clearTimeout(timer);
     const error = new RpcError('UNAVAILABLE', `${this.project.name} was closed: open it again`);
-    for (const { members } of [...this._channels.values()])
-      for (const member of [...members]) member.sink.error(error);
-    this._channels.clear();
+    for (const channel of [...this._channels.values()]) this._end(channel, error);
     this.presence.end(error);
   }
 
@@ -186,6 +160,7 @@ export class CollabProject implements Disposable {
     message: CollabDocumentMessage,
   ): void {
     const { doc } = channel;
+    const author = authorOf(member.session);
     if (message.generation !== doc.generation)
       throw new RpcError('CONFLICT', 'This is another generation of the shared doc', {
         generation: doc.generation,
@@ -195,8 +170,7 @@ export class CollabProject implements Disposable {
         member.sink.emit({ type: 'sync', update: doc.diff(message.vector) });
         return;
       case 'update': {
-        const author = authorOf(member.session);
-        const update = doc.apply(message.update);
+        const update = this._orReload(channel, () => doc.apply(message.update));
         if (update) this._emit(channel, { type: 'update', update, author }, member);
         return;
       }
@@ -206,7 +180,7 @@ export class CollabProject implements Disposable {
   }
 
   private _emit(channel: DocumentChannel, event: CollabDocumentEvent, except?: DocumentMember) {
-    for (const member of channel.members) if (member !== except) member.sink.emit(event);
+    for (const member of [...channel.members]) if (member !== except) sendTo(member, event);
   }
 
   private async _save(
@@ -218,8 +192,8 @@ export class CollabProject implements Disposable {
     channel.saving++;
     try {
       await this._run(() => this._write(channel));
-      for (const each of channel.members)
-        each.sink.emit({
+      for (const each of [...channel.members])
+        sendTo(each, {
           type: 'saved',
           hash: channel.doc.hash,
           author,
@@ -237,6 +211,27 @@ export class CollabProject implements Disposable {
     }
   }
 
+  /**
+   * Runs a change of a doc. When it breaks the doc, everyone leaves: they join the stored one,
+   * and sync what it lacks.
+   */
+  private _orReload<T>(channel: DocumentChannel, change: () => T): T {
+    try {
+      return change();
+    } catch (error) {
+      const { path, broken } = channel.doc;
+      if (broken)
+        this._end(channel, new RpcError('UNAVAILABLE', `${path} was reloaded: join again`));
+      throw error;
+    }
+  }
+
+  private _end(channel: DocumentChannel, error: RpcError): void {
+    const { path } = channel.doc;
+    if (this._channels.get(path) === channel) this._channels.delete(path);
+    for (const member of [...channel.members]) member.sink.error(error);
+  }
+
   /** Lets go of a doc nobody uses: it is stored, and loads again for the next one. */
   private _release(channel: DocumentChannel): void {
     const { path } = channel.doc;
@@ -251,19 +246,25 @@ export class CollabProject implements Disposable {
       if (this._channels.get(doc.path) !== channel)
         throw new RpcError('NOT_FOUND', `${doc.path} is no longer shared here`);
       if (!doc.dirty) return;
-      const { text, saved } = doc.snapshot();
+      const { text, saved } = doc.save();
       try {
-        const { hash } = await this.project.fs.write(doc.path, text, {
+        await this.project.fs.write(doc.path, text, {
           expectedHash: doc.hash,
           createParents: false,
         });
-        saved(hash);
-        return;
       } catch (error) {
         if (!RpcError.is(error, 'CONFLICT') || attempt === SAVE_ATTEMPTS) throw error;
         if (!(await this._mergeDisk(channel)))
           throw new RpcError('NOT_FOUND', `${doc.path} was deleted on disk`);
+        continue;
       }
+      try {
+        saved();
+      } catch (error) {
+        /** The file is written, and the store knew of it before. */
+        this._logger.error(`Could not store that ${doc.path} was saved`, error);
+      }
+      return;
     }
   }
 
@@ -279,7 +280,7 @@ export class CollabProject implements Disposable {
     this._run(async () => {
       if (this._channels.get(path) !== channel || (await this._mergeDisk(channel))) return;
       if (missing) {
-        this._drop(path);
+        this._docs.drop(path);
         this._close(path, () => ({ type: 'deleted', author: null }));
         return;
       }
@@ -291,64 +292,21 @@ export class CollabProject implements Disposable {
     }).catch((error: unknown) => {
       if (!RpcError.is(error)) this._logger.error(`Could not read ${path} again`, error);
       const reason = RpcError.is(error) ? error : new RpcError('INTERNAL', `Cannot read ${path}`);
-      for (const member of [...channel.members]) member.sink.error(reason);
+      this._end(channel, reason);
     });
   }
 
   /** Merges the file's text into its doc when it changed. False when there is no file. */
   private async _mergeDisk(channel: DocumentChannel): Promise<boolean> {
     const { doc } = channel;
-    const disk = await this._read(doc.path, doc.hash);
+    const disk = await this._docs.read(doc.path, doc.hash);
     if (!disk) return disk === null;
-    const update = doc.merge(disk);
+    const update = this._orReload(channel, () => doc.merge(disk));
     if (update) {
       this._emit(channel, { type: 'update', update, author: null });
       this._emit(channel, { type: 'merged', hash: disk.hash });
     } else this._emit(channel, { type: 'saved', hash: disk.hash, author: null, request: null });
     return true;
-  }
-
-  /** The text of a file: null when its hash is still `known`, undefined when there is no file. */
-  private async _read(path: string, known?: string): Promise<DiskText | null | undefined> {
-    let file;
-    try {
-      file = await this.project.fs.read(path);
-    } catch (error) {
-      if (RpcError.is(error, 'NOT_FOUND')) return undefined;
-      throw error;
-    }
-    if (file.hash === known) return null;
-    /** Half of a stored doc, so there is room for edits. */
-    if (file.content.length > MAX_DOC_BYTES / 2)
-      throw new RpcError('PAYLOAD_TOO_LARGE', `${path} is too large to be shared`);
-    try {
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.content);
-      return { text, hash: file.hash };
-    } catch {
-      throw new RpcError('BAD_REQUEST', `${path} is not a text file`);
-    }
-  }
-
-  private async _load(path: string): Promise<DocumentChannel> {
-    await this.project.fs.assertWritable(path);
-    const disk = await this._read(path);
-    if (!disk) {
-      this._drop(path);
-      throw new RpcError('NOT_FOUND', `No such file or directory: ${path}`);
-    }
-    return { doc: this._loadDoc(path, disk), members: new Set(), saving: 0 };
-  }
-
-  private _loadDoc(path: string, disk: DiskText): SharedDoc {
-    try {
-      return SharedDoc.load(this._store, path, disk);
-    } catch (error) {
-      if (!(error instanceof UnreadableDocError)) throw error;
-      /** Lost state: a new generation, never a merge with what clients still have. */
-      this._logger.error(`The stored doc of ${path} was lost, starting a new one`, error);
-      this._store.setAside(path);
-      return SharedDoc.load(this._store, path, disk);
-    }
   }
 
   /** Ends the channels at a path and under it, with a last event. */
@@ -358,34 +316,6 @@ export class CollabProject implements Disposable {
       this._channels.delete(channel.doc.path);
       this._emit(channel, event(channel.doc.path));
       for (const member of [...channel.members]) member.sink.end();
-    }
-  }
-
-  /** Forgets the docs of files that are gone, keeping their unsaved text. */
-  private _drop(path: string): void {
-    this._keepUnsaved(path);
-    this._store.remove(path);
-  }
-
-  private _keepUnsaved(path: string): void {
-    for (const each of this._store.list(path)) {
-      try {
-        const stored = this._store.read(each);
-        const text = stored && SharedDoc.unsavedText(each, stored);
-        if (text !== undefined) this._store.keepUnsaved(each, text);
-      } catch (error) {
-        if (!(error instanceof UnreadableDocError)) throw error;
-        this._logger.error(`The unsaved text of ${each} was lost`, error);
-      }
-    }
-  }
-
-  /** The files already changed: a failure to follow in the store must not fail the change. */
-  private _stored(follow: () => void): void {
-    try {
-      follow();
-    } catch (error) {
-      this._logger.error(`The shared docs of ${this.project.name} could not follow`, error);
     }
   }
 }
