@@ -60,7 +60,9 @@
     </label>
     {#if error}<p id="join-error" class="error" role="alert">{error}</p>{/if}
     <div class="buttons">
-      <Button variant="primary" type="submit" aria-disabled={busy}>Join</Button>
+      <Button variant="primary" type="submit" aria-disabled={busy}
+        >{busy ? 'Joining…' : 'Join'}</Button
+      >
     </div>
   </form>
 </main>

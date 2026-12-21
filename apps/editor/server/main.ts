@@ -42,9 +42,9 @@ const editor = createEditorServer({
   },
   version: pkg.version,
   ...(process.env.EDITOR_NO_STATIC ? {} : { staticDir }),
-  /** A share opens the editor on every address too, on a free port, until it stops. */
-  listenOnLan: () => {
-    const lan = Bun.serve<SocketData>({ ...handlers, hostname: '0.0.0.0', port: 0 });
+  /** A share opens the editor on its LAN address too, on a free port, until it stops. */
+  listenOnLan: (hostname) => {
+    const lan = Bun.serve<SocketData>({ ...handlers, hostname, port: 0 });
     return { port: lan.port!, stop: () => void lan.stop(true) };
   },
 });
