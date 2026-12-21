@@ -2,7 +2,6 @@ import { networkInterfaces } from 'node:os';
 
 import { openProject, resetLayout } from './helpers';
 import { expect, test } from './test';
-import { PONG } from './workspace';
 
 /**
  * Sharing a project on the LAN (ADR 0008) on the built server: its second listener, the host and a
@@ -23,7 +22,8 @@ test.afterEach(async ({ page }) => {
 });
 
 test('a guest joins a shared project with a name', async ({ page, browser }) => {
-  await openProject(page, PONG);
+  await openProject(page, 'pong');
+  await page.waitForURL(/\/project\//);
   await resetLayout(page);
 
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
