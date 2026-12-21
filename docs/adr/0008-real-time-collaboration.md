@@ -84,15 +84,18 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     session.
   - As built (#365): the host starts a share from _File › Share this project on the LAN…_ in a
     project's window, after a warning. The server (`LanShare`, `packages/server-core/src/share`)
-    then opens a second listener on `0.0.0.0`, on a free port, and the main one stays where it
-    was. Until a share starts, every session has full rights; the session that shares, or that
+    then opens a second listener on the computer's first private LAN address (192.168, then 10,
+    then 172.16/12; never a public one), on a free port, and the main one stays where it was. Until a share starts, every session has full rights; the session that shares, or that
     opened the host link (`?host=<secret>`, printed at start), is the host, and while the share is
     on every other session is a guest. A second shared project joins the same share; unsharing one
     project is not built. A guest picks a display name (1 to 40 characters) before anything works,
     and `ProjectRegistry.get` lets it reach shared projects only. Opening or locating a folder,
     trusting, creating projects, git writes, reveal, the user plugin folder and share start and
-    stop are host-only (`requireHost`). Why the second listener rather than a non-loopback `HOST`:
-    not recorded, ask the team.
+    stop are host-only (`requireHost`). Guest status is decided at the gate, for the request
+    (a share that stops while its body comes in leaves it a guest), and sockets opened before
+    the share close when it starts, like guests' when it stops. The second listener rather than
+    a non-loopback `HOST`: the user chose, for #365, a share started from the editor's UI, with
+    no restart.
 - **Identity.**
   - ONLINE uses the API user (`id`, `name`). In LOCAL, the host is the OS user, and a guest picks a
     display name when it joins, kept in its session.

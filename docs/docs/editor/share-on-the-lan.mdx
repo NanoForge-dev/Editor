@@ -20,7 +20,7 @@ A local editor can share an open project with other people on the same network (
 3. A notification shows the link and stays until you close it. **Copy link** copies it, and **Stop sharing** ends the share.
 4. Send the link to your guests.
 
-The editor then also listens on every address of your computer, on a free port. Its usual address does not change. The link uses your first private LAN address (`192.168.x.x`, then `10.x.x.x`). A computer without a LAN address can't share.
+The editor then also listens on your first private LAN address (`192.168.x.x`, then `10.x.x.x`, then `172.16.x.x` to `172.31.x.x`), on a free port, and the link uses it. Its usual address does not change, and a public address is never used. A computer without a private LAN address can't share. Other browsers that had the editor open lose their connection: they come back as guests, with the link.
 
 To share another project, open it and do the same: it joins the same share, with the same link host and token. There is no way to unshare a single project: **Stop sharing** ends everything.
 
@@ -49,7 +49,7 @@ Until you share, every session of your editor has full rights, as always. The br
 Host link, to keep every right while the editor is shared on the LAN: http://localhost:…/?host=…
 ```
 
-Open it in a second browser or after a restart to be the host again. While a share is on, every other browser that reaches the editor is a guest, including one on your own computer. Keep the host link private: it gives every right.
+Open it on your own computer, in a second browser or after a restart, to be the host again: it does nothing through the shared link's address. While a share is on, every other browser that reaches the editor is a guest, including one on your own computer. Keep the host link private: it gives every right.
 
 ## Stop sharing
 
