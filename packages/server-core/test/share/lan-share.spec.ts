@@ -7,15 +7,20 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   FsContract,
   GitContract,
+  PluginsContract,
   ProjectsContract,
+  RuntimeContract,
   SessionContract,
   ShareContract,
 } from '@nanoforge-dev/editor-protocol';
 import { RPC_WS_PATH, type RpcClient } from '@nanoforge-dev/editor-rpc';
 
+import type { EditorEnv } from '../../src/env/editor-env.type';
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer, ServerSocket, SocketData } from '../../src/server/editor-server.type';
+import type { Session, SessionStore } from '../../src/session/session-store';
+import { LanShare, lanAddresses } from '../../src/share/lan-share';
 import { TEST_ORIGIN, createLoopbackClient } from '../../src/testing';
 
 vi.mock('node:os', async (original) => ({
@@ -23,6 +28,7 @@ vi.mock('node:os', async (original) => ({
   networkInterfaces: () => ({
     docker0: [{ family: 'IPv4', internal: false, address: '172.17.0.1' }],
     lo: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+    vpn0: [{ family: 'IPv4', internal: false, address: '203.0.113.7' }],
     wlan0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' }],
   }),
 }));
@@ -124,7 +130,17 @@ describe('a local editor shared on the LAN', () => {
   });
 
   it('shares a project and makes the sharing session the host', async () => {
+    const before = await socketOf(TEST_ORIGIN, '');
+    const hostSession = cookieOf(
+      await visit(editor.share.hostLink(TEST_ORIGIN)),
+      'nf_editor_session',
+    );
+    const hostTab = await socketOf(TEST_ORIGIN, hostSession);
     ({ link } = await host.api(ShareContract).start({ project: pong }));
+    /** A socket opened before the share never went through the guest gate: it closes. */
+    expect(before.close).toHaveBeenCalled();
+    expect(before.data.session).toMatchObject({ guest: true, user: null });
+    expect(hostTab.close).not.toHaveBeenCalled();
     expect(link).toMatch(
       new RegExp(`^${LAN}/project/${pong}\\?token=[\\w-]{32}$`.replaceAll('.', '\\.')),
     );
@@ -187,6 +203,20 @@ describe('a local editor shared on the LAN', () => {
     await expect(rpc.api(ShareContract).start({ project: pong })).rejects.toMatchObject(refused);
     await expect(rpc.api(ShareContract).stop(null)).rejects.toMatchObject(refused);
     expect((await visit(`${LAN}/files/${other}/package.json`, ''))?.status).toBe(401);
+    await expect(
+      rpc.api(RuntimeContract).env({ project: pong, app: 'server' }),
+    ).rejects.toMatchObject(refused);
+    const sync = vi.spyOn(editor.serverPlugins, 'syncProject');
+    await expect(
+      rpc.api(PluginsContract).runProjectServers({ project: null, names: [] }),
+    ).resolves.toBeNull();
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('keeps the links it redirects to on this editor', async () => {
+    const token = new URL(link).searchParams.get('token')!;
+    const opened = await visit(`${LAN}//evil.example/?token=${token}`);
+    expect(opened?.headers.get('location')).toBe('/evil.example/');
   });
 
   it('makes the session that opens the host link the host', async () => {
@@ -205,6 +235,48 @@ describe('a local editor shared on the LAN', () => {
     expect(
       (await visit(editor.share.hostLink(TEST_ORIGIN).replace(/host=.*/, 'host=no')))?.status,
     ).toBe(401);
+    /** The LAN listener is for guests: the host link does nothing there. */
+    expect((await visit(editor.share.hostLink(LAN)))?.status).toBe(401);
+    const { token } = await guestOf(link);
+    const joined = await call(LAN, 'session.join', { name: 'Ada' }, token);
+    const guestSession = cookieOf(joined, 'nf_editor_session');
+    await visit(editor.share.hostLink(TEST_ORIGIN), guestSession);
+    expect(await client(guestSession).api(SessionContract).info(null)).toMatchObject({
+      guest: false,
+      user: { id: 'local' },
+    });
+  });
+
+  it('keeps a guest a guest when the share stops while its request comes in', async () => {
+    const { token } = await guestOf(link);
+    let pulled!: () => void;
+    const reading = new Promise<void>((resolve) => (pulled = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const body = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        pulled();
+        await held;
+        controller.enqueue(new TextEncoder().encode(JSON.stringify({ project: pong })));
+        controller.close();
+      },
+    });
+    const pending = editor.fetch(
+      new Request(`${LAN}/rpc/share.start`, {
+        method: 'POST',
+        headers: { origin: LAN, cookie: token, 'content-type': 'application/json' },
+        body,
+        duplex: 'half',
+      } as RequestInit),
+    );
+    await reading;
+    await host.api(ShareContract).stop(null);
+    release();
+    /** A guest without a name, not the local user with every right: it must join first. */
+    expect((await pending)?.status).toBe(401);
+    expect(editor.share.active).toBe(false);
+    ({ link } = await host.api(ShareContract).start({ project: pong }));
+    listener.stop.mockClear();
   });
 
   it('closes the guests’ sockets on stop, keeps the host’s, and needs a new link after', async () => {
@@ -236,5 +308,43 @@ describe('a local editor shared on the LAN', () => {
     );
     expect((await call(LAN, 'session.info', null, guestCookies))?.status).toBe(401);
     await host.api(ShareContract).stop(null);
+  });
+});
+
+describe('LanShare', () => {
+  const env = { mode: 'OFFLINE' } as EditorEnv;
+  const sessions = {} as SessionStore;
+  const hostSession = () => ({ mode: 'OFFLINE', user: null }) as unknown as Session;
+
+  it('links only to a private address, 192.168 first', () => {
+    expect(lanAddresses()).toEqual(['192.168.1.20', '172.17.0.1']);
+  });
+
+  it('stays stopped when it stops while its listener opens', async () => {
+    const stop = vi.fn();
+    let open!: () => void;
+    const share = new LanShare({
+      env,
+      sessions,
+      listen: () => new Promise((resolve) => (open = () => resolve({ port: 5000, stop }))),
+    });
+    const starting = share.start(hostSession(), 'pong');
+    await vi.waitFor(() => expect(open).toBeTypeOf('function'));
+    share.stop();
+    open();
+    await expect(starting).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(share.active).toBe(false);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it('opens one listener for two shares at once', async () => {
+    const listen = vi.fn(() => ({ port: 5000, stop: vi.fn() }));
+    const share = new LanShare({ env, sessions, listen });
+    const session = hostSession();
+    const [a, b] = await Promise.all([share.start(session, 'a'), share.start(session, 'b')]);
+    expect(listen).toHaveBeenCalledOnce();
+    expect(listen).toHaveBeenCalledWith('192.168.1.20');
+    expect(new URL(a.link).search).toBe(new URL(b.link).search);
+    share.stop();
   });
 });

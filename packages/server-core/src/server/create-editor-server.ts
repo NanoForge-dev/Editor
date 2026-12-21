@@ -152,7 +152,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     const cookie = request.headers.get('cookie');
     const before = parseCookies(cookie)[ACCESS_TOKEN_COOKIE];
     const { session, setCookies } = await sessions.resolve(cookie);
-    share.admit(session);
+    share.admit(session, request);
     const context: RequestContext = { session, responseCookies: [] };
     const result = await router.handle(path, body, context, request.signal);
     const response = new Response(result.body, {
@@ -184,7 +184,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
 
   const handlePlugin = async (request: Request, pathname: string): Promise<Response> => {
     const { session } = await sessions.resolve(request.headers.get('cookie'), { create: false });
-    share.admit(session);
+    share.admit(session, request);
     const resolved = await plugins.resolveFile(pathname, (projectId) =>
       mayLoadProjectPlugins(session, projectId),
     );
@@ -222,7 +222,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     if (!projectId || !appSegment || !rest.length || env.mode !== 'OFFLINE')
       return json(404, { error: 'Not found' });
     const { session } = await sessions.resolve(request.headers.get('cookie'), { create: false });
-    share.admit(session);
+    share.admit(session, request);
     let file: string | undefined;
     let output: BuildOutput;
     try {
@@ -256,7 +256,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     const [projectId, ...rest] = url.pathname.slice('/files/'.length).split('/');
     if (!projectId) return json(404, { error: 'Not found' });
     const { session } = await sessions.resolve(request.headers.get('cookie'), { create: false });
-    share.admit(session);
+    share.admit(session, request);
     const download = url.searchParams.has('download');
     try {
       const path = rest.map(decodeURIComponent).join('/');
@@ -382,7 +382,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
         if (shared) return shared;
         if (pathname === RPC_WS_PATH) {
           const { session, setCookies } = await sessions.resolve(request.headers.get('cookie'));
-          share.admit(session);
+          share.admit(session, request);
           const headers = new Headers();
           for (const cookie of setCookies) headers.append('set-cookie', cookie);
           if (upgrade?.(request, { data: { session }, headers })) return undefined;

@@ -29,7 +29,19 @@ export const linkWithToken = (base: string, token: string): string => {
  * passes (undefined). A link with the token sets the cookie and goes to the same page without it;
  * anything else is refused, a page saying which link to open.
  */
-export const launchTokenCheck = (token: string, request: Request): Response | undefined => {
+/** Where a link goes once its secret is taken off: a path of this editor, never `//another.host`. */
+export const pathWithin = (url: URL): string => `/${url.pathname.replace(/^\/+/, '')}${url.search}`;
+
+const PRINTED_LINK = {
+  page: 'This editor asks for its link: open the one it printed when it started (it ends with <code>?token=…</code>).',
+  error: 'Open the link the editor printed when it started',
+};
+
+export const launchTokenCheck = (
+  token: string,
+  request: Request,
+  refusal: { page: string; error: string } = PRINTED_LINK,
+): Response | undefined => {
   const url = new URL(request.url);
   const name = cookieName(url);
   const cookie = parseCookies(request.headers.get('cookie'))[name];
@@ -40,7 +52,7 @@ export const launchTokenCheck = (token: string, request: Request): Response | un
     return new Response(null, {
       status: 303,
       headers: {
-        location: `${url.pathname}${url.search}`,
+        location: pathWithin(url),
         'set-cookie': serializeCookie(name, token, { sameSite: 'Strict' }),
         'cache-control': 'no-store',
       },
@@ -49,13 +61,13 @@ export const launchTokenCheck = (token: string, request: Request): Response | un
   const page = (request.headers.get('accept') ?? '').includes('text/html');
   return page
     ? new Response(
-        '<!doctype html><meta charset="utf-8"><title>NanoForge editor</title><p>This editor asks for its link: open the one it printed when it started (it ends with <code>?token=…</code>).</p>',
+        `<!doctype html><meta charset="utf-8"><title>NanoForge editor</title><p>${refusal.page}</p>`,
         {
           status: 401,
           headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
         },
       )
-    : new Response(JSON.stringify({ error: 'Open the link the editor printed when it started' }), {
+    : new Response(JSON.stringify({ error: refusal.error }), {
         status: 401,
         headers: { 'content-type': 'application/json' },
       });

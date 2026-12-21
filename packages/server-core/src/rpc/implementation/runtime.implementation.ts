@@ -36,8 +36,12 @@ export const implementRuntimeRpc = (
       },
       manifest: ({ project, app }, { session }) =>
         runnable(projects.get(session, project), 'Playing').manifest(app),
-      env: ({ project, app, overrides }, { session }) =>
-        runtimeOf(projects.get(session, project)).env(app, overrides),
+      env: ({ project, app, overrides }, { session }) => {
+        const open = projects.get(session, project);
+        /** The server side holds the host's `NANOFORGE_` variables: a guest may run the game. */
+        if (deps.share.isGuest(session)) projects.assertTrusted(open, 'Reading the game settings');
+        return runtimeOf(open).env(app, overrides);
+      },
       startServer: async ({ project, app, overrides }, { session }) => {
         await runnable(projects.get(session, project), 'Playing').startServer(app, overrides);
         return null;

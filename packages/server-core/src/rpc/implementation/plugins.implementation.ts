@@ -23,6 +23,8 @@ export const implementPluginsRpc = (
             'FORBIDDEN',
             "A hosted editor never runs a project plugin's server entry",
           );
+        /** The host's editor runs the project servers: a guest's would stop those of the others. */
+        if (deps.share.isGuest(session)) return null;
         const project = id ? projects.get(session, id) : undefined;
         if (project && names.length)
           projects.assertTrusted(project, "Running the project's plugins");

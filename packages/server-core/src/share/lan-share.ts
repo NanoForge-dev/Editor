@@ -5,7 +5,7 @@ import type { User } from '@nanoforge-dev/editor-protocol';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
 import type { EditorEnv } from '../env/editor-env.type';
-import { launchTokenCheck, linkWithToken, sameToken } from '../server/launch-token';
+import { launchTokenCheck, linkWithToken, pathWithin, sameToken } from '../server/launch-token';
 import type { Session, SessionStore } from '../session/session-store';
 
 /** A listener the editor opened on the LAN for a share. */
@@ -14,8 +14,11 @@ export interface LanListener {
   stop(): void;
 }
 
-/** Opens the editor on every address, on a free port (`apps/editor/server/main.ts` gives Bun's). */
-export type ListenOnLan = () => LanListener | Promise<LanListener>;
+/**
+ * Opens the editor on `hostname`, the LAN address the share chose, on a free port
+ * (`apps/editor/server/main.ts` gives Bun's).
+ */
+export type ListenOnLan = (hostname: string) => LanListener | Promise<LanListener>;
 
 /** The part of a WebSocket a share closes. */
 export interface ShareSocket {
@@ -30,10 +33,19 @@ export interface LanShareOptions {
 }
 
 const HOST_PARAM = 'host';
+const NO_NAMES: readonly string[] = [];
+/** 10/8, 172.16/12 and 192.168/16: a share never goes out on a public address. */
+const PRIVATE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+
+/** What a request without the guest token gets: the link to ask for is the host's. */
+const GUEST_LINK = {
+  page: 'This editor is shared: open the link its host gave you (it ends with <code>?token=…</code>).',
+  error: 'Open the link the host of this shared editor gave you',
+};
 
 /**
- * The IPv4 addresses of this machine's network interfaces, private LAN ranges first (a Docker
- * bridge, also private, comes after 192.168 and 10).
+ * The private IPv4 addresses of this machine's network interfaces, 192.168 first, then 10, then
+ * 172.16/12 (a Docker bridge lives there).
  * shortcut: IPv6 addresses are left out, add them when a LAN without IPv4 asks for it.
  */
 export const lanAddresses = (): string[] => {
@@ -41,7 +53,7 @@ export const lanAddresses = (): string[] => {
     address.startsWith('192.168.') ? 0 : address.startsWith('10.') ? 1 : 2;
   return Object.values(networkInterfaces())
     .flatMap((entries) => entries ?? [])
-    .filter((entry) => entry.family === 'IPv4' && !entry.internal)
+    .filter((entry) => entry.family === 'IPv4' && !entry.internal && PRIVATE.test(entry.address))
     .map((entry) => entry.address)
     .sort((a, b) => rank(a) - rank(b));
 };
@@ -58,12 +70,17 @@ export class LanShare {
   /** The secret of the host link. */
   private readonly _hostSecret = randomBytes(24).toString('base64url');
   private _token: string | undefined;
+  /** The LAN address the share listens on and links to. */
+  private _address: string | undefined;
   private _listener: LanListener | undefined;
   private _opening: Promise<LanListener> | undefined;
-  /** Where guests reach the editor, best first: set while a share is on. */
-  private _addresses: string[] = [];
   private readonly _projects = new Set<string>();
   private readonly _sockets = new Set<ShareSocket>();
+  /**
+   * Requests that passed the guest gate: their session is a guest's even when the share stops
+   * before they resolve it (a body still coming in), or it would get the local user's rights.
+   */
+  private readonly _guestRequests = new WeakSet<Request>();
 
   constructor(private readonly _options: LanShareOptions) {}
 
@@ -74,7 +91,7 @@ export class LanShare {
 
   /** The host names guests send while the editor is shared (the DNS rebinding guard's list). */
   get hostNames(): readonly string[] {
-    return this.active ? this._addresses : [];
+    return this.active && this._address ? [this._address] : NO_NAMES;
   }
 
   /** `base` with the host link's secret: what the editor prints when it starts. */
@@ -103,10 +120,11 @@ export class LanShare {
 
   /**
    * Marks a guest's session as one: it loses the local user (a guest is never the OS user) and
-   * stays a guest after the share. Call it on every session a request resolves.
+   * stays a guest after the share. Call it on every session a request resolves, with the request.
    */
-  admit(session: Session): void {
-    if (session.guest || !this.isGuest(session)) return;
+  admit(session: Session, request?: Request): void {
+    if (session.guest || session.mode !== 'OFFLINE') return;
+    if (!this.isGuest(session) && !(request && this._guestRequests.has(request))) return;
     session.guest = true;
     session.user = null;
   }
@@ -122,26 +140,29 @@ export class LanShare {
 
   /**
    * The gate of a shared editor, after the host guard and the launch token. The host link makes
-   * the session the host and goes to the page without the secret. While a share is on, a request
-   * of another session needs the guest token, as the launch token is checked (cookie, or a link
-   * that sets it).
+   * the session the host and goes to the page without the secret; it is not taken on the LAN
+   * listener, which only guests need. While a share is on, a request of another session needs
+   * the guest token, as the launch token is checked (cookie, or a link that sets it).
    */
   async check(request: Request): Promise<Response | undefined> {
     if (this._options.env.mode !== 'OFFLINE') return undefined;
+    if (!this._token && !request.url.includes(`${HOST_PARAM}=`)) return undefined;
     const url = new URL(request.url);
     const secret = url.searchParams.get(HOST_PARAM);
-    if (secret && request.method === 'GET' && sameToken(secret, this._hostSecret)) {
+    if (
+      secret &&
+      request.method === 'GET' &&
+      !this._onLan(url) &&
+      sameToken(secret, this._hostSecret)
+    ) {
       const { session, setCookies } = await this._options.sessions.resolve(
         request.headers.get('cookie'),
       );
       session.host = true;
       session.guest = false;
-      session.user ??= this._options.sessions.localUser();
+      session.user = this._options.sessions.localUser();
       url.searchParams.delete(HOST_PARAM);
-      const headers = new Headers({
-        location: `${url.pathname}${url.search}`,
-        'cache-control': 'no-store',
-      });
+      const headers = new Headers({ location: pathWithin(url), 'cache-control': 'no-store' });
       for (const cookie of setCookies) headers.append('set-cookie', cookie);
       return new Response(null, { status: 303, headers });
     }
@@ -150,7 +171,9 @@ export class LanShare {
       create: false,
     });
     if (session.host) return undefined;
-    return launchTokenCheck(this._token, request);
+    const refused = launchTokenCheck(this._token, request, GUEST_LINK);
+    if (!refused) this._guestRequests.add(request);
+    return refused;
   }
 
   /**
@@ -163,37 +186,47 @@ export class LanShare {
 
   /**
    * Shares an open project. The first share opens the editor on the LAN with a new guest token,
-   * and the session that shares becomes the host. Resolves with the guests' link.
+   * and closes the sockets of every other session, opened before the share: they come back
+   * through the guest gate. The session that shares becomes the host. Resolves with the guests'
+   * link.
    */
   async start(session: Session, projectId: string): Promise<{ link: string }> {
     this.requireHost(session, 'Sharing');
     const { listen } = this._options;
     if (!listen)
       throw new RpcError('PRECONDITION_FAILED', 'This editor cannot open itself on the LAN');
+    session.host = true;
     if (!this._opening) {
-      const found = lanAddresses();
-      if (!found.length)
+      const [address] = lanAddresses();
+      if (!address)
         throw new RpcError(
           'PRECONDITION_FAILED',
-          'This computer has no LAN address: connect it to a network, then share again',
+          'This computer has no private LAN address: connect it to a network, then share again',
         );
-      this._opening = Promise.resolve(listen());
+      /** The token first: the new listener checks it from its first request. */
+      this._token = randomBytes(24).toString('base64url');
+      this._address = address;
+      for (const socket of this._guestSockets()) socket.close();
+      const opening = Promise.resolve().then(() => listen(address));
+      this._opening = opening;
       try {
-        this._listener = await this._opening;
+        const listener = await opening;
+        if (this._opening !== opening) listener.stop();
+        else this._listener = listener;
       } catch (error) {
-        this._opening = undefined;
+        if (this._opening === opening) this.stop();
         throw error;
       }
-      this._addresses = found;
-      this._token = randomBytes(24).toString('base64url');
     }
-    const listener = await this._opening;
-    session.host = true;
+    const pending = this._opening;
+    const listener = await pending;
+    if (!listener || this._opening !== pending || !this._token || !this._address)
+      throw new RpcError('CONFLICT', 'Sharing stopped while it started: share again');
     this._projects.add(projectId);
     return {
       link: linkWithToken(
-        `http://${this._addresses[0]}:${listener.port}/project/${encodeURIComponent(projectId)}`,
-        this._token!,
+        `http://${this._address}:${listener.port}/project/${encodeURIComponent(projectId)}`,
+        this._token,
       ),
     };
   }
@@ -204,10 +237,9 @@ export class LanShare {
    * host keeps its session.
    */
   stop(): void {
-    const guests = [...this._sockets].filter((socket) => this.isGuest(socket.data.session));
-    for (const socket of guests) this.admit(socket.data.session);
+    const guests = this._guestSockets();
     this._token = undefined;
-    this._addresses = [];
+    this._address = undefined;
     this._projects.clear();
     this._listener?.stop();
     this._listener = undefined;
@@ -215,12 +247,28 @@ export class LanShare {
     for (const socket of guests) socket.close();
   }
 
-  /** Follows an open WebSocket, so a stop can close it. */
+  /** Follows an open WebSocket, so a share can close it. */
   track(socket: ShareSocket): void {
     this._sockets.add(socket);
   }
 
   untrack(socket: ShareSocket): void {
     this._sockets.delete(socket);
+  }
+
+  /** The open sockets of guests, their sessions marked as guests'. */
+  private _guestSockets(): ShareSocket[] {
+    const guests = [...this._sockets].filter((socket) => this.isGuest(socket.data.session));
+    for (const socket of guests) this.admit(socket.data.session);
+    return guests;
+  }
+
+  /** Whether a request came through the LAN listener. */
+  private _onLan(url: URL): boolean {
+    return (
+      this._listener !== undefined &&
+      url.hostname === this._address &&
+      Number(url.port) === this._listener.port
+    );
   }
 }
