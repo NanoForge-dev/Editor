@@ -352,6 +352,29 @@ describe('LanShare', () => {
     expect(stop).toHaveBeenCalledOnce();
   });
 
+  it('keeps a start the share outran out of the next share', async () => {
+    const opens: (() => void)[] = [];
+    const share = new LanShare({
+      env,
+      sessions,
+      listen: () =>
+        new Promise((resolve) => opens.push(() => resolve({ port: 5000, stop: vi.fn() }))),
+    });
+    const stale = share.start(hostSession(), 'unshared');
+    await vi.waitFor(() => expect(opens).toHaveLength(1));
+    share.stop();
+    const fresh = share.start(hostSession(), 'pong');
+    await vi.waitFor(() => expect(opens).toHaveLength(2));
+    opens[1]!();
+    await expect(fresh).resolves.toBeTruthy();
+    opens[0]!();
+    await expect(stale).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(
+      share.mayEnter({ mode: 'OFFLINE', user: { id: 'g', name: 'G' } } as Session, 'unshared'),
+    ).toBe(false);
+    share.stop();
+  });
+
   it('opens one listener for two shares at once', async () => {
     const listen = vi.fn(() => ({ port: 5000, stop: vi.fn() }));
     const share = new LanShare({ env, sessions, listen });

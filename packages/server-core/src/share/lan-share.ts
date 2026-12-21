@@ -38,6 +38,7 @@ export interface LanShareOptions {
 
 const HOST_PARAM = 'host';
 const NO_NAMES: readonly string[] = [];
+const STOPPED_WHILE_STARTING = 'Sharing stopped while it started: share again';
 /** 10/8, 172.16/12 and 192.168/16: a share never goes out on a public address. */
 const PRIVATE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
 
@@ -219,8 +220,11 @@ export class LanShare {
       this._opening = opening;
       try {
         const listener = await opening;
-        if (this._opening !== opening) listener.stop();
-        else this._listener = listener;
+        if (this._opening !== opening) {
+          listener.stop();
+          throw new RpcError('CONFLICT', STOPPED_WHILE_STARTING);
+        }
+        this._listener = listener;
       } catch (error) {
         if (this._opening === opening) this.stop();
         throw error;
@@ -229,7 +233,7 @@ export class LanShare {
     const pending = this._opening;
     const listener = await pending;
     if (!listener || this._opening !== pending || !this._token || !this._address)
-      throw new RpcError('CONFLICT', 'Sharing stopped while it started: share again');
+      throw new RpcError('CONFLICT', STOPPED_WHILE_STARTING);
     this._projects.add(projectId);
     return {
       link: linkWithToken(
