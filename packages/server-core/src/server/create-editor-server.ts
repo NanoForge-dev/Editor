@@ -407,11 +407,12 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     websocket: {
       open(socket) {
         socket.data.session.sockets++;
-        share.track(socket);
         socket.data.rpc = router.createSession(
           { session: socket.data.session, responseCookies: [] },
           (message) => socket.send(message) > 0,
         );
+        /** Last: a share may close the socket here, and its close disposes the session above. */
+        share.track(socket);
       },
       message(socket, message) {
         socket.data.rpc
