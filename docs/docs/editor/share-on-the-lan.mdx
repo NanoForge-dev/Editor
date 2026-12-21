@@ -1,0 +1,66 @@
+---
+title: 'Share a project on the LAN'
+icon: 'share-nodes'
+description: 'Let people on your network edit a project of your local editor with you'
+---
+
+A local editor can share an open project with other people on the same network (the LAN). They open a link in their browser, pick a name, and edit the project's files with you, live.
+
+<Warning>
+  Anyone with the link can edit the project and run its code on your computer (**Play**, package
+  installs). The link travels in clear on the LAN: anyone listening there can use it too. A guest's
+  name is only what they typed: one guest can pose as another. Share only with people and on
+  networks you trust, and stop sharing when you are done.
+</Warning>
+
+## Share a project
+
+1. Open the project in your editor.
+2. _File › Share this project on the LAN…_ The editor shows the warning above first. Choose **Share**.
+3. A notification shows the link and stays until you close it. **Copy link** copies it, and **Stop sharing** ends the share.
+4. Send the link to your guests.
+
+The editor then also listens on every address of your computer, on a free port. Its usual address does not change. The link uses your first private LAN address (`192.168.x.x`, then `10.x.x.x`). A computer without a LAN address can't share.
+
+To share another project, open it and do the same: it joins the same share, with the same link host and token. There is no way to unshare a single project: **Stop sharing** ends everything.
+
+## What guests can do
+
+A guest opens the link, picks a name (1 to 40 characters, no control characters), and works in the shared projects only. They can:
+
+- open, edit and save the shared project's files;
+- use the panels, **Play** and package installs of a shared project;
+- read the project's Git state (changes, history, branches).
+
+A guest can't:
+
+- reach a project you did not share;
+- open or locate another folder, **Trust this folder**, or create a project;
+- change the Git repository or call a remote (commit, pull, push, branches, stashes), reveal a file in your file manager, or change the plugins of your computer;
+- start or stop a share.
+
+Those stay with you, the host. A session that was a guest stays a guest, even after the share ends.
+
+## Who is the host
+
+Until you share, every session of your editor has full rights, as always. The browser that clicks **Share** is the host. So is a browser that opens the **host link** the editor prints when it starts:
+
+```text
+Host link, to keep every right while the editor is shared on the LAN: http://localhost:…/?host=…
+```
+
+Open it in a second browser or after a restart to be the host again. While a share is on, every other browser that reaches the editor is a guest, including one on your own computer. Keep the host link private: it gives every right.
+
+## Stop sharing
+
+_File › Stop sharing_, or **Stop sharing** in the notification. The editor:
+
+- replaces the guest token, so the old link stops working (sharing again makes a new link);
+- closes the guests' connections;
+- stops listening on the LAN.
+
+You keep your session and your open projects.
+
+## Run the editor for others from the start
+
+Sharing from the editor's menu needs no setting. To start the editor listening on a non-loopback `HOST` yourself, set `ALLOW_REMOTE_OFFLINE=1` and also `EDITOR_TOKEN` (`random` makes one per start): the editor refuses to start without it. See [Create your first project](../getting-started/create-your-first-project#on-a-shared-computer) for the token.
