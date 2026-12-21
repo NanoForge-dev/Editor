@@ -375,7 +375,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
         if (!originAllowed(env, request)) return json(403, { error: 'Forbidden origin' });
         /** A guest on the LAN has the share's token, never the launch token. */
         if (env.launchToken && !share.carriesToken(request)) {
-          const refused = launchTokenCheck(env.launchToken, request);
+          const refused = launchTokenCheck(env.launchToken, request, share.refusalFor(request));
           if (refused) return refused;
         }
         const shared = await share.check(request);

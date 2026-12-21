@@ -5,7 +5,13 @@ import type { User } from '@nanoforge-dev/editor-protocol';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
 import type { EditorEnv } from '../env/editor-env.type';
-import { launchTokenCheck, linkWithToken, pathWithin, sameToken } from '../server/launch-token';
+import {
+  type LinkRefusal,
+  launchTokenCheck,
+  linkWithToken,
+  pathWithin,
+  sameToken,
+} from '../server/launch-token';
 import type { Session, SessionStore } from '../session/session-store';
 
 /** A listener the editor opened on the LAN for a share. */
@@ -43,7 +49,7 @@ const STOPPED_WHILE_STARTING = 'Sharing stopped while it started: share again';
 const PRIVATE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
 
 /** What a request without the guest token gets: the link to ask for is the host's. */
-const GUEST_LINK = {
+const GUEST_LINK: LinkRefusal = {
   page: 'This editor is shared: open the link its host gave you (it ends with <code>?token=…</code>).',
   error: 'Open the link the host of this shared editor gave you',
 };
@@ -213,7 +219,6 @@ export class LanShare {
       /** The token first: the new listener checks it from its first request. */
       this._token = randomBytes(24).toString('base64url');
       this._address = address;
-      for (const socket of this._guestSockets()) socket.close();
       const opening = Promise.resolve().then(() =>
         listen(address, (request) => this._lanRequests.add(request)),
       );
@@ -226,9 +231,11 @@ export class LanShare {
         }
         this._listener = listener;
       } catch (error) {
-        if (this._opening === opening) this.stop();
+        if (this._opening === opening) this._reset();
         throw error;
       }
+      /** Once the share is open: a failed one leaves the other sessions as they were. */
+      for (const socket of this._guestSockets()) socket.close();
     }
     const pending = this._opening;
     const listener = await pending;
@@ -250,22 +257,39 @@ export class LanShare {
    */
   stop(): void {
     const guests = this._guestSockets();
+    this._reset();
+    for (const socket of guests) socket.close();
+  }
+
+  /**
+   * Follows an open WebSocket, so a share can close it. One whose upgrade passed before a share
+   * started, and opens after, closes at once: it comes back through the guest gate.
+   */
+  track(socket: ShareSocket): void {
+    this._sockets.add(socket);
+    const { session } = socket.data;
+    if (session.guest || !this.isGuest(session)) return;
+    this.admit(session);
+    socket.close();
+  }
+
+  /** What a request without the right token is told: guests on the LAN, the host's link. */
+  refusalFor(request: Request): LinkRefusal | undefined {
+    return this._lanRequests.has(request) ? GUEST_LINK : undefined;
+  }
+
+  untrack(socket: ShareSocket): void {
+    this._sockets.delete(socket);
+  }
+
+  /** Back to no share, the sockets left as they are. */
+  private _reset(): void {
     this._token = undefined;
     this._address = undefined;
     this._projects.clear();
     this._listener?.stop();
     this._listener = undefined;
     this._opening = undefined;
-    for (const socket of guests) socket.close();
-  }
-
-  /** Follows an open WebSocket, so a share can close it. */
-  track(socket: ShareSocket): void {
-    this._sockets.add(socket);
-  }
-
-  untrack(socket: ShareSocket): void {
-    this._sockets.delete(socket);
   }
 
   /** The open sockets of guests, their sessions marked as guests'. */

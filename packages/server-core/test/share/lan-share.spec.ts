@@ -385,4 +385,50 @@ describe('LanShare', () => {
     expect(new URL(a.link).search).toBe(new URL(b.link).search);
     share.stop();
   });
+
+  it('leaves the other sessions as they were when the listener fails to open', async () => {
+    const share = new LanShare({
+      env,
+      sessions,
+      listen: () => {
+        throw new Error('EADDRNOTAVAIL');
+      },
+    });
+    const other = { mode: 'OFFLINE', user: { id: 'local', name: 'me' } } as Session;
+    const socket = { data: { session: other }, close: vi.fn() };
+    share.track(socket);
+    await expect(share.start(hostSession(), 'pong')).rejects.toThrow('EADDRNOTAVAIL');
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(other.guest).toBeUndefined();
+    expect(share.active).toBe(false);
+  });
+
+  it('closes a socket whose upgrade passed before the share and opens after it', async () => {
+    const share = new LanShare({ env, sessions, listen: () => ({ port: 5000, stop: vi.fn() }) });
+    await share.start(hostSession(), 'pong');
+    const late = { mode: 'OFFLINE', user: { id: 'local', name: 'me' } } as Session;
+    const socket = { data: { session: late }, close: vi.fn() };
+    share.track(socket);
+    expect(socket.close).toHaveBeenCalled();
+    expect(late).toMatchObject({ guest: true, user: null });
+    share.stop();
+  });
+
+  it('tells a request of the LAN listener to ask the host for the link', async () => {
+    let fromLan: (request: Request) => void = () => undefined;
+    const share = new LanShare({
+      env,
+      sessions,
+      listen: (_hostname, mark) => {
+        fromLan = mark;
+        return { port: 5000, stop: vi.fn() };
+      },
+    });
+    await share.start(hostSession(), 'pong');
+    const lan = new Request('http://192.168.1.20:5000/');
+    fromLan(lan);
+    expect(share.refusalFor(lan)?.error).toMatch(/host of this shared editor/);
+    expect(share.refusalFor(new Request('http://127.0.0.1:3000/'))).toBeUndefined();
+    share.stop();
+  });
 });

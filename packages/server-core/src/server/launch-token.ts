@@ -24,23 +24,29 @@ export const linkWithToken = (base: string, token: string): string => {
   return url.href;
 };
 
+/** Where a link goes once its secret is taken off: a path of this editor, never `//another.host`. */
+export const pathWithin = (url: URL): string => `/${url.pathname.replace(/^\/+/, '')}${url.search}`;
+
+/** What a refused request is told to open. */
+export interface LinkRefusal {
+  readonly page: string;
+  readonly error: string;
+}
+
+const PRINTED_LINK: LinkRefusal = {
+  page: 'This editor asks for its link: open the one it printed when it started (it ends with <code>?token=…</code>).',
+  error: 'Open the link the editor printed when it started',
+};
+
 /**
  * Checks a request against the launch token (`EDITOR_TOKEN`). A request with the token cookie
  * passes (undefined). A link with the token sets the cookie and goes to the same page without it;
  * anything else is refused, a page saying which link to open.
  */
-/** Where a link goes once its secret is taken off: a path of this editor, never `//another.host`. */
-export const pathWithin = (url: URL): string => `/${url.pathname.replace(/^\/+/, '')}${url.search}`;
-
-const PRINTED_LINK = {
-  page: 'This editor asks for its link: open the one it printed when it started (it ends with <code>?token=…</code>).',
-  error: 'Open the link the editor printed when it started',
-};
-
 export const launchTokenCheck = (
   token: string,
   request: Request,
-  refusal: { page: string; error: string } = PRINTED_LINK,
+  refusal: LinkRefusal = PRINTED_LINK,
 ): Response | undefined => {
   const url = new URL(request.url);
   const name = cookieName(url);
