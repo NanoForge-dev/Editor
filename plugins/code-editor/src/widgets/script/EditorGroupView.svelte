@@ -219,6 +219,7 @@
         title={path}
         onclick={() => select(path)}
         onauxclick={(event) => event.button === 1 && requestClose(path)}
+        onmouseup={(event) => event.button === 1 && event.preventDefault()}
         aria-keyshortcuts="Delete"
         onkeydown={(event) => {
           if (moveTabFocus(event)) return;
