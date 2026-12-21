@@ -16,9 +16,13 @@ export interface LanListener {
 
 /**
  * Opens the editor on `hostname`, the LAN address the share chose, on a free port
- * (`apps/editor/server/main.ts` gives Bun's).
+ * (`apps/editor/server/main.ts` gives Bun's), and hands each request it takes to `fromLan` before
+ * the editor's `fetch`: its URL comes from the Host header, so it can't say which listener it is.
  */
-export type ListenOnLan = (hostname: string) => LanListener | Promise<LanListener>;
+export type ListenOnLan = (
+  hostname: string,
+  fromLan: (request: Request) => void,
+) => LanListener | Promise<LanListener>;
 
 /** The part of a WebSocket a share closes. */
 export interface ShareSocket {
@@ -81,6 +85,8 @@ export class LanShare {
    * before they resolve it (a body still coming in), or it would get the local user's rights.
    */
   private readonly _guestRequests = new WeakSet<Request>();
+  /** Requests the LAN listener took. */
+  private readonly _lanRequests = new WeakSet<Request>();
 
   constructor(private readonly _options: LanShareOptions) {}
 
@@ -152,7 +158,7 @@ export class LanShare {
     if (
       secret &&
       request.method === 'GET' &&
-      !this._onLan(url) &&
+      !this._lanRequests.has(request) &&
       sameToken(secret, this._hostSecret)
     ) {
       const { session, setCookies } = await this._options.sessions.resolve(
@@ -207,7 +213,9 @@ export class LanShare {
       this._token = randomBytes(24).toString('base64url');
       this._address = address;
       for (const socket of this._guestSockets()) socket.close();
-      const opening = Promise.resolve().then(() => listen(address));
+      const opening = Promise.resolve().then(() =>
+        listen(address, (request) => this._lanRequests.add(request)),
+      );
       this._opening = opening;
       try {
         const listener = await opening;
@@ -261,14 +269,5 @@ export class LanShare {
     const guests = [...this._sockets].filter((socket) => this.isGuest(socket.data.session));
     for (const socket of guests) this.admit(socket.data.session);
     return guests;
-  }
-
-  /** Whether a request came through the LAN listener. */
-  private _onLan(url: URL): boolean {
-    return (
-      this._listener !== undefined &&
-      url.hostname === this._address &&
-      Number(url.port) === this._listener.port
-    );
   }
 }

@@ -40,6 +40,8 @@ let workspace: string;
 let editor: EditorServer;
 let host: RpcClient;
 const listener = { port: 4999, stop: vi.fn() };
+/** Marks a request as the LAN listener's, as `apps/editor/server/main.ts` does. */
+let viaLan: (request: Request) => void = () => undefined;
 const clients: RpcClient[] = [];
 
 /** The cookie a response sets, as a request sends it back. */
@@ -102,7 +104,14 @@ beforeAll(() => {
     },
     workspace,
   );
-  editor = createEditorServer({ env, version: '0.0.0-test', listenOnLan: () => listener });
+  editor = createEditorServer({
+    env,
+    version: '0.0.0-test',
+    listenOnLan: (_hostname, fromLan) => {
+      viaLan = fromLan;
+      return listener;
+    },
+  });
   host = client();
 });
 
@@ -235,8 +244,14 @@ describe('a local editor shared on the LAN', () => {
     expect(
       (await visit(editor.share.hostLink(TEST_ORIGIN).replace(/host=.*/, 'host=no')))?.status,
     ).toBe(401);
-    /** The LAN listener is for guests: the host link does nothing there. */
-    expect((await visit(editor.share.hostLink(LAN)))?.status).toBe(401);
+    /** The LAN listener is for guests: the host link does nothing there, whatever Host it names. */
+    for (const base of [LAN, TEST_ORIGIN]) {
+      const request = new Request(editor.share.hostLink(base), {
+        headers: { accept: 'text/html' },
+      });
+      viaLan(request);
+      expect((await editor.fetch(request))?.status).toBe(401);
+    }
     const { token } = await guestOf(link);
     const joined = await call(LAN, 'session.join', { name: 'Ada' }, token);
     const guestSession = cookieOf(joined, 'nf_editor_session');
@@ -343,7 +358,7 @@ describe('LanShare', () => {
     const session = hostSession();
     const [a, b] = await Promise.all([share.start(session, 'a'), share.start(session, 'b')]);
     expect(listen).toHaveBeenCalledOnce();
-    expect(listen).toHaveBeenCalledWith('192.168.1.20');
+    expect(listen).toHaveBeenCalledWith('192.168.1.20', expect.any(Function));
     expect(new URL(a.link).search).toBe(new URL(b.link).search);
     share.stop();
   });
