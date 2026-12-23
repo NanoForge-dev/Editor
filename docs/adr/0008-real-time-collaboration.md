@@ -215,7 +215,7 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - **Markers:** Files rows (tree and grid) and ECS Hierarchy rows show a colored initial with an
     accessible label ("open by ada", "edited by ada", "... in another of your tabs").
   - **Limits:** positions are line and column until #231 (follow-up #420); local editors only;
-    every local session is one user until #365.
+    the host's own sessions are one user, LAN guests (#365) each have their name.
 - **Colors** come from a fixed palette, checked against both themes' editor and panel backgrounds.
 - **Accessibility.**
   - A name always goes with a color.
