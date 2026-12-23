@@ -64,6 +64,13 @@
   const selection = $derived(service?.selection);
   const folder = $derived(service?.folder);
   const pendingDelete = $derived(service?.pendingDelete);
+  /** What a delete loses: unsaved shared text goes to the trash with the file, not to the disk. */
+  const deleteDescription = (paths: readonly string[]) => {
+    const unsaved = service?.unsavedShared(paths).length ?? 0;
+    const trash = 'They go to the project trash. Undo (Ctrl+Z) brings them back.';
+    if (!unsaved) return trash;
+    return `${unsaved === 1 ? 'A file has' : `${unsaved} files have`} unsaved shared changes, made by you or others. ${trash}`;
+  };
 
   let revision = $state(0);
   let query = $state('');
@@ -283,9 +290,11 @@
   <Dialog
     open={!!$pendingDelete}
     title={$pendingDelete?.length === 1
-      ? `Delete ${basename($pendingDelete[0] ?? '')} and everything in it?`
+      ? service.entry($pendingDelete[0] ?? '')?.kind === 'file'
+        ? `Delete ${basename($pendingDelete[0] ?? '')}?`
+        : `Delete ${basename($pendingDelete[0] ?? '')} and everything in it?`
       : `Delete ${$pendingDelete?.length ?? 0} items?`}
-    description="They go to the project trash. Undo (Ctrl+Z) brings them back."
+    description={deleteDescription($pendingDelete ?? [])}
     onclose={() => void service.confirmDelete(false)}
   >
     {#snippet footer()}

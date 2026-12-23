@@ -754,6 +754,11 @@ describe('shared docs of a hosted editor', () => {
     await until(() => seen.state.error);
     expect(seen.state.error).toMatchObject({ code: 'FORBIDDEN' });
     seen.close();
+    let filesError: RpcError | undefined;
+    ada.subscribe(CollabContract, 'files', { project }, () => undefined, {
+      onError: (error) => (filesError = error),
+    });
+    expect(await until(() => filesError)).toMatchObject({ code: 'FORBIDDEN' });
     /** Without the grant, the answer does not say that the project is there. */
     expect((await tab(eve, project)).error).toMatchObject({ code: 'NOT_FOUND' });
 

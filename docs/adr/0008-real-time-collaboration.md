@@ -181,6 +181,10 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - A delete of a file whose doc has unsaved changes warns first.
   - A file deleted on disk (a git checkout, a hand delete) has no trash entry and gives no warning.
     Its doc's unsaved text is then kept as a recoverable "deleted on disk" entry.
+    As built (#231), `collab.files` lists the paths whose doc is open in a session and those with
+    unsaved shared text, open or not: the Files panel marks the latter, the file manager asks before
+    deleting them, and `DocumentService` edits a file it lists through its doc, then has the server
+    save it, as a write through the backend did.
     As built (#230), such entries are listed by `collab.unsavedTexts`, written back by
     `collab.recoverText` (`CONFLICT` when a file is at that path again), and kept for 30 days, the
     trash's time. The text of a save the server only guesses to be done (above) is listed there
@@ -311,8 +315,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Storage.** `DATA_DIR` grows with the shared docs. Saving compacts them, and deleting a file
   removes its doc, except that unsaved changes are kept (with the trash entry, or as a "deleted on
   disk" entry).
-- **Local only for now (#230):** a hosted editor refuses `collab.document` and `collab.awareness`
-  with `FORBIDDEN`, so #231 does not subscribe there and keeps opening files as before. It turns on
+- **Local only for now (#230):** a hosted editor refuses `collab.document`, `collab.awareness`
+  and `collab.files` with `FORBIDDEN`, so #231 does not subscribe there and keeps opening files as
+  before. It turns on
   once updates are applied in a worker with a time limit: today one doc's edits run on the thread
   that serves everyone.
 - **Hosted disk:** the hosted editor declares no volume (`nanoforge.yaml`). `DATA_DIR` and the

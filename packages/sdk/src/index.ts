@@ -151,6 +151,8 @@ export {
 
 export { SessionContract, type SessionInfo } from '@nanoforge-dev/editor-protocol';
 
+export { type TextHunk, textHunks } from '@nanoforge-dev/editor-protocol';
+
 export {
   type InstalledPackage,
   type PluginScope,
@@ -184,11 +186,18 @@ export {
   DocumentServiceToken,
   type NodeRef,
   type OpenDocument,
+  type SharedDocument,
+  type SharedDocuments,
+  type SharedJoin,
+  type SharedLease,
+  type SharedTextChange,
   JSON_SCHEMAS,
   type JsonSchemaContribution,
   documentHistoryId,
   editorsFor,
+  fingerprint,
   matchesGlob,
+  offsetAfter,
   selectTarget,
 } from '@nanoforge-dev/editor-code';
 

@@ -9,6 +9,7 @@ import { KeyedMutex } from '../util/keyed-mutex';
 import { CollabProject, type DocumentSink } from './collab-project';
 import { DocStore } from './doc-store';
 import type { PresenceSink } from './presence-channel';
+import type { FilesSink } from './shared-files';
 
 export interface CollabServiceOptions {
   readonly dataDir: string;
@@ -69,6 +70,10 @@ export class CollabService implements Disposable {
 
   joinPresence(session: Session, project: string, sink: PresenceSink): () => void {
     return this._shared(session, project).presence.join(session, sink);
+  }
+
+  watchFiles(session: Session, project: string, sink: FilesSink): () => void {
+    return this._shared(session, project).files.join(session, sink);
   }
 
   dispose(): void {

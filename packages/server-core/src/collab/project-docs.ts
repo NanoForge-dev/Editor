@@ -107,6 +107,20 @@ export class ProjectDocs {
     return this._store.unsaved();
   }
 
+  /** Paths of the stored docs whose text has changes their file does not have. */
+  unsavedPaths(): Set<string> {
+    const found = new Set<string>();
+    for (const path of this._store.list('')) {
+      try {
+        const stored = this._store.read(path);
+        if (stored && SharedDoc.unsavedText(path, stored) !== undefined) found.add(path);
+      } catch (error) {
+        this._logger.error(`Could not read the stored doc of ${path}`, error);
+      }
+    }
+    return found;
+  }
+
   async recoverText(id: string): Promise<FileEntry> {
     const kept = this._store.readUnsaved(id);
     if (!kept) throw new RpcError('NOT_FOUND', 'This text is no longer kept');

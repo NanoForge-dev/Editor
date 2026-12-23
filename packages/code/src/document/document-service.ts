@@ -17,6 +17,8 @@ import {
 } from '@nanoforge-dev/editor-kernel';
 import type { ProjectFs } from '@nanoforge-dev/editor-project';
 
+import type { SharedDocument } from '../collab/shared-document';
+import type { SharedDocuments } from '../collab/shared-documents';
 import { DOCUMENT_EDITS } from './document-contributions';
 import { previewOf } from './document-preview';
 import type { DocumentBackend, DocumentChange, OpenDocument } from './document.type';
@@ -40,7 +42,9 @@ export const fingerprint = (text: string): string => {
 
 /**
  * The single path for editing documents: edits go to the open document when there is one
- * (the editor stays in sync, no dirty-buffer conflicts), otherwise to the backend (files).
+ * (the editor stays in sync, no dirty-buffer conflicts), else to the file's shared doc when one
+ * exists in a local editor (ADR 0008: another session has the file open, or it has unsaved
+ * shared text), otherwise to the backend (files).
  */
 export class DocumentService implements Disposable {
   private readonly _open = new Map<string, OpenDocument>();
@@ -62,6 +66,8 @@ export class DocumentService implements Disposable {
     private readonly _backend: DocumentBackend,
     /** Gives each document an undo context (`file:<uri>`) for `edit`. */
     private readonly _history?: HistoryService,
+    /** The shared docs of the project, in a local editor. */
+    readonly shared?: SharedDocuments,
   ) {
     this._store.add(_backend.onDidChange((uris) => void this._checkExternal(uris)));
   }
@@ -114,7 +120,10 @@ export class DocumentService implements Disposable {
   }
 
   async getText(uri: string): Promise<string> {
-    return this._open.get(uri)?.getText() ?? (await this._backend.read(uri)).text;
+    const open = this._open.get(uri);
+    if (open) return open.getText();
+    const shared = await this._withShared(uri, (document) => document.text);
+    return shared ?? (await this._backend.read(uri)).text;
   }
 
   /** Applies edits once (not undoable); returns their inverse. */
@@ -126,6 +135,16 @@ export class DocumentService implements Disposable {
     if (!edits.length) return [];
     const open = this._open.get(uri);
     if (open) return open.applyEdits(edits, origin);
+    const shared = await this._withShared(uri, async (document) => {
+      const inverse = document.applyEdits(edits, origin);
+      /** As a write through the backend: the file has the edit, and everyone's text with it. */
+      await document.save();
+      return inverse;
+    });
+    if (shared) {
+      this._onDidChange.fire({ uri, edits, origin });
+      return shared;
+    }
     const current = await this._backend.read(uri);
     const { text, inverse } = applyTextEdits(current.text, edits);
     const { hash } = await this._backend.write(uri, text, current.hash);
@@ -148,11 +167,14 @@ export class DocumentService implements Disposable {
     return context;
   }
 
-  /** Applies edits as one undo step of the document's history context. */
+  /**
+   * Applies edits as one undo step of the document's history context. With `basedOn` (as in
+   * `editCommand`), it fails when the text changed since the edits were computed.
+   */
   async edit(
     uri: string,
     edits: readonly TextEdit[],
-    options: { label: string; origin?: CommandOrigin; mergeKey?: string },
+    options: { label: string; origin?: CommandOrigin; mergeKey?: string; basedOn?: string },
   ): Promise<void> {
     const context = this.historyContext(uri);
     const command = this.editCommand(uri, edits, options);
@@ -246,6 +268,27 @@ export class DocumentService implements Disposable {
       serialize: () => ({ type: DOCUMENT_EDITS, label: options.label, data: { ...state } }),
     };
     return command;
+  }
+
+  /**
+   * Runs on the file's shared doc when one exists; undefined when there is none, or when the
+   * server does not share the file (it is then written through the backend).
+   */
+  private async _withShared<T>(
+    uri: string,
+    run: (document: SharedDocument) => T | Promise<T>,
+  ): Promise<T | undefined> {
+    if (!this.shared?.exists(uri)) return undefined;
+    const lease = this.shared.acquire(uri);
+    try {
+      const joined = await lease.document.ready.then(
+        () => true,
+        () => false,
+      );
+      return joined ? await run(lease.document) : undefined;
+    } finally {
+      lease.dispose();
+    }
   }
 
   private async _checkExternal(uris: readonly string[]): Promise<void> {
