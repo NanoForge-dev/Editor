@@ -24,9 +24,10 @@ class LoopbackSocket implements SocketLike {
     private readonly _editor: EditorServer,
     url: string,
     cookie: () => string,
+    origin: string,
   ) {
     const request = new Request(url.replace(/^ws/, 'http'), {
-      headers: { origin: TEST_ORIGIN, cookie: cookie() },
+      headers: { origin, cookie: cookie() },
     });
     void _editor
       .fetch(request, (_request, { data }) => {
@@ -71,33 +72,38 @@ class LoopbackSocket implements SocketLike {
 /**
  * An RpcClient whose HTTP calls and WebSocket go straight to `editor` (cookies included).
  * `cookies`: sent with every request too, e.g. the NanoForge website's tokens of a signed-in user
- * (`accessToken=…; refreshToken=…`) for a hosted editor; a function when they change.
+ * (`accessToken=…; refreshToken=…`) for a hosted editor; a function when they change. `origin`:
+ * where the page is, e.g. a shared editor's LAN address for a guest.
  */
 export const createLoopbackClient = (
   editor: EditorServer,
   cookies: string | (() => string) = '',
+  origin = TEST_ORIGIN,
 ): RpcClient => {
-  let session = '';
+  /** The cookies the server set, by name. */
+  const jar = new Map<string, string>();
   const cookie = () =>
-    [session, typeof cookies === 'string' ? cookies : cookies()].filter(Boolean).join('; ');
+    [...jar.values(), typeof cookies === 'string' ? cookies : cookies()].filter(Boolean).join('; ');
   return new RpcClient({
-    baseUrl: TEST_ORIGIN,
+    baseUrl: origin,
     reconnectDelays: [10],
     fetch: async (url, init) => {
       const request = new Request(String(url), {
         ...init,
         headers: {
           ...(init?.headers as Record<string, string>),
-          origin: TEST_ORIGIN,
+          origin,
           cookie: cookie(),
         },
       });
       const response = (await editor.fetch(request))!;
-      const setCookie = response.headers.get('set-cookie');
-      if (setCookie) session = setCookie.split(';')[0]!;
+      for (const set of response.headers.getSetCookie()) {
+        const pair = set.split(';')[0]!;
+        jar.set(pair.slice(0, pair.indexOf('=')), pair);
+      }
       return response;
     },
-    createSocket: (url) => new LoopbackSocket(editor, url, cookie),
+    createSocket: (url) => new LoopbackSocket(editor, url, cookie, origin),
   });
 };
 

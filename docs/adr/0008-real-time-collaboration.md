@@ -82,6 +82,20 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - Stopping the share replaces the guest token and closes the guests' open sockets. The token is
     checked only before the WebSocket upgrade, so the server closes them itself. The host keeps its
     session.
+  - As built (#365): the host starts a share from _File › Share this project on the LAN…_ in a
+    project's window, after a warning. The server (`LanShare`, `packages/server-core/src/share`)
+    then opens a second listener on the computer's first private LAN address (192.168, then 10,
+    then 172.16/12; never a public one), on a free port, and the main one stays where it was. Until a share starts, every session has full rights; the session that shares, or that
+    opened the host link (`?host=<secret>`, printed at start), is the host, and while the share is
+    on every other session is a guest. A second shared project joins the same share; unsharing one
+    project is not built. A guest picks a display name (1 to 40 characters) before anything works,
+    and `ProjectRegistry.get` lets it reach shared projects only. Opening or locating a folder,
+    trusting, creating projects, git writes, reveal, the user plugin folder and share start and
+    stop are host-only (`requireHost`). Guest status is decided at the gate, for the request
+    (a share that stops while its body comes in leaves it a guest), and sockets opened before
+    the share close when it starts, like guests' when it stops. The second listener rather than
+    a non-loopback `HOST`: the user chose, for #365, a share started from the editor's UI, with
+    no restart.
 - **Identity.**
   - ONLINE uses the API user (`id`, `name`). In LOCAL, the host is the OS user, and a guest picks a
     display name when it joins, kept in its session.
@@ -217,8 +231,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 
 - **ONLINE:** joining a document or presence channel goes through `ProjectRegistry.get`, so a
   session can't join a project it holds no grant for. Leaving follows the grant.
-- **LOCAL:** today, every OFFLINE session reaches every project under `FS_ROOT`. Under this
-  decision, guests reach only shared projects, and they can't open folders, trust them or run git
+- **LOCAL:** before a share, every OFFLINE session reaches every project under `FS_ROOT`. Under
+  this decision, guests reach only shared projects, and they can't open folders, trust them or run git
   (#365).
   - A guest can still run a shared, trusted project's code (Play, installs) on the host's machine.
     The share flow says so before it shows the link.

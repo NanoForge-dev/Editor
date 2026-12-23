@@ -96,7 +96,8 @@ export const EnvSchema = z
     EDITOR_TOKEN: optionalString,
     /**
      * Lets a local (OFFLINE) editor listen on a non-loopback `HOST`. It has no sign-in and runs
-     * project code: only set it behind something that restricts who can connect.
+     * project code: only set it behind something that restricts who can connect. It needs
+     * `EDITOR_TOKEN`.
      */
     ALLOW_REMOTE_OFFLINE: z
       .string()
@@ -122,7 +123,15 @@ export const EnvSchema = z
       context.addIssue({
         code: 'custom',
         path: ['HOST'],
-        message: `a local (OFFLINE) editor has no sign-in and runs project code: it only listens on a loopback address, not "${env.HOST}". Set PUBLIC_MODE=ONLINE for a hosted editor, or ALLOW_REMOTE_OFFLINE=1 behind something that restricts who can connect`,
+        message: `a local (OFFLINE) editor has no sign-in and runs project code: it only listens on a loopback address, not "${env.HOST}". Set PUBLIC_MODE=ONLINE for a hosted editor, or ALLOW_REMOTE_OFFLINE=1 with EDITOR_TOKEN behind something that restricts who can connect`,
+      });
+    }
+    if (env.PUBLIC_MODE === 'OFFLINE' && env.ALLOW_REMOTE_OFFLINE && !env.EDITOR_TOKEN) {
+      context.addIssue({
+        code: 'custom',
+        path: ['EDITOR_TOKEN'],
+        message:
+          'required with ALLOW_REMOTE_OFFLINE: without it, anyone who reaches the editor can open, trust and run any folder under FS_ROOT. Set EDITOR_TOKEN=random for a new one at each start',
       });
     }
     if (env.EDITOR_TOKEN && env.EDITOR_TOKEN !== 'random' && env.EDITOR_TOKEN.length < 16) {

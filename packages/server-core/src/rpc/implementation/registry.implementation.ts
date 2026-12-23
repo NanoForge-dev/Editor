@@ -74,7 +74,10 @@ export const implementRegistryRpc = (
     what: string,
   ) => {
     localOnly();
-    if (target.scope === 'user') return join(deps.plugins.installedDir, ...target.name.split('/'));
+    if (target.scope === 'user') {
+      deps.share.requireHost(session, "Changing this computer's plugins");
+      return join(deps.plugins.installedDir, ...target.name.split('/'));
+    }
     if (!target.project) throw new RpcError('BAD_REQUEST', 'A project is needed for this scope');
     const open = projects.get(session, target.project);
     projects.assertTrusted(open, what);
