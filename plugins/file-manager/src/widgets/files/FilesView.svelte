@@ -4,6 +4,9 @@
   import {
     EditorServices,
     type FileEntry,
+    ObservableValue,
+    PresenceToken,
+    type PresenceUser,
     SettingsServiceToken,
     basename,
     dirname,
@@ -19,6 +22,7 @@
     Input,
     Menu,
     Tree,
+    type TreeMark,
     type WidgetInstance,
     isKeyboardMenu,
   } from '@nanoforge-dev/editor-sdk/ui';
@@ -35,6 +39,7 @@
   } from './file-tree';
   import { FileFilter, PACKAGES } from '../../filter/file-filter';
   import { fileMenu, newEntries } from '../../menu/file-menu';
+  import { presenceMarks } from '../../presence/presence-marks';
   import { current } from '../../session/file-manager-session';
   import { SETTING } from '../../settings/file-manager-settings.const';
 
@@ -45,6 +50,10 @@
   const extensions = services.get(EditorServices.Extensions);
   const contextKeys = services.get(EditorServices.ContextKeys);
   const commands = services.get(EditorServices.Commands);
+  const presence = services.tryGet(PresenceToken);
+  /** Nobody else in a hosted editor: it has no presence yet. */
+  const others = presence?.users ?? new ObservableValue<readonly PresenceUser[]>([]);
+  const own = presence?.client ?? new ObservableValue(0);
 
   const exclude = settings.observe<string[]>(SETTING.exclude);
   const showHidden = settings.observe<boolean>(SETTING.showHidden);
@@ -87,6 +96,9 @@
     }
     return undefined;
   };
+  const markKey = $derived(presenceMarks($others, $own));
+  const fileMarks = $derived(new Map<string, TreeMark[]>(JSON.parse(markKey)));
+  const marks = (entry: FileEntry) => (entry.kind === 'file' && fileMarks.get(entry.path)) || [];
   $effect(() => {
     const paths = [...selected];
     untrack(() => service?.select(paths));
@@ -102,7 +114,7 @@
 
   const filter = $derived(new FileFilter($exclude ?? []));
   const tree = $derived<FileTreeContext | undefined>(
-    service && { service, filter, showHidden: !!$showHidden, expanded, decorate },
+    service && { service, filter, showHidden: !!$showHidden, expanded, decorate, marks },
   );
 
   const nodes = $derived.by(() => {
@@ -258,6 +270,7 @@
               selection={$selection ?? []}
               size={$gridSize ?? 96}
               {decorate}
+              {marks}
               oncontext={(path) => (menuTarget = path ? [...($selection ?? [path])] : [])}
               onimport={(target, files) => void service.importFiles(target, files)}
             />

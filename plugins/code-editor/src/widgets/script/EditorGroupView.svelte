@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** The group that told the others last: only it clears what it told. */
+  let teller: object | undefined;
+</script>
+
 <script lang="ts">
   import type { editor as MonacoEditor } from 'monaco-editor';
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -18,6 +23,8 @@
   import { SETTING } from '../../service/code-editor-settings.const';
   import { disposeDiffEditor } from '../../monaco/dispose-diff-editor';
   import type { Monaco } from '../../monaco/monaco';
+  import { followRemoteCursors, selectionOf } from '../../presence/remote-cursors';
+  import { presence } from '../../session/code-editor-session';
 
   interface Props {
     service: CodeEditorService;
@@ -118,6 +125,39 @@
     return () => {
       settings.forEach((unsubscribe) => unsubscribe());
       reveal.dispose();
+    };
+  });
+
+  /** The other tabs' cursors on the file shown here. */
+  $effect(() => {
+    const others = $presence;
+    if (!others || !editor) return;
+    /** `active`, not `shown`: the editor tells its new model before `shown` follows. */
+    const follower = followRemoteCursors(editor, monaco, others, () => active?.uri);
+    return () => follower.dispose();
+  });
+
+  /** The focused group tells the others which file this tab shows and where its cursor is. */
+  $effect(() => {
+    const others = $presence;
+    const view = editor;
+    if (!others || !view || !focused) return;
+    const me = {};
+    const tell = () => {
+      teller = me;
+      const file = untrack(() => active?.uri);
+      others.update({ file: file ?? null, selection: file ? selectionOf(view) : null });
+    };
+    tell();
+    const selection = view.onDidChangeCursorSelection(tell);
+    const model = view.onDidChangeModel(tell);
+    return () => {
+      selection.dispose();
+      model.dispose();
+      /** A group on the left that takes the focus tells before this one is cleaned up. */
+      if (teller !== me) return;
+      teller = undefined;
+      others.update({ file: null, selection: null });
     };
   });
 
