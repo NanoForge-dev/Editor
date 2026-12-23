@@ -13,6 +13,7 @@ import type {
   AccountSettingsBackend,
   ProjectLocalSettingsStore,
 } from '../settings/account-backends';
+import type { LanShare } from '../share/lan-share';
 
 export interface CoreRpcDependencies {
   readonly env: EditorEnv;
@@ -34,6 +35,8 @@ export interface CoreRpcDependencies {
   readonly git: GitService;
   /** The shared docs and presence of the open projects. */
   readonly collab: CollabService;
+  /** The LAN share of a local editor: guests, and what stays with the host. */
+  readonly share: LanShare;
   /** The templates offered by New project and a hosted project's setup page. */
   readonly templates: TemplateCatalog;
   /** Sets up hosted projects whose repository was never pushed. */

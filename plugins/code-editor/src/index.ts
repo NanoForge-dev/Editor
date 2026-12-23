@@ -7,6 +7,7 @@ import {
   EditorServices,
   JSON_SCHEMAS,
   type JsonSchemaContribution,
+  PresenceToken,
   ProjectServiceToken,
   SettingsServiceToken,
   definePlugin,
@@ -22,9 +23,10 @@ import {
 } from '@nanoforge-dev/editor-sdk/ui';
 
 import { setupMonaco } from './monaco/monaco';
+import { presenceCss } from './presence/remote-cursors';
 import { CodeEditorService } from './service/code-editor-service';
 import type { Comparison, OpenOptions } from './service/code-editor.type';
-import { current, sidePanelRequest } from './session/code-editor-session';
+import { current, presence, sidePanelRequest } from './session/code-editor-session';
 import ScriptScreen from './widgets/script/ScriptScreen.svelte';
 
 export const SCRIPT_SCREEN = 'code-editor.script';
@@ -38,6 +40,11 @@ export default definePlugin({
       response.ok ? response.text() : '',
     );
     context.subscriptions.add(services.get(StyleServiceToken).inject(context.name, css));
+    context.subscriptions.add(
+      services.get(StyleServiceToken).inject(`${context.name}/presence`, presenceCss()),
+    );
+    presence.set(services.tryGet(PresenceToken));
+    context.subscriptions.add({ dispose: () => presence.set(undefined) });
 
     context.subscriptions.add(
       context.contribute(WIDGET_VIEWS, {

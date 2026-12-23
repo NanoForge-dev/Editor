@@ -82,6 +82,20 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - Stopping the share replaces the guest token and closes the guests' open sockets. The token is
     checked only before the WebSocket upgrade, so the server closes them itself. The host keeps its
     session.
+  - As built (#365): the host starts a share from _File › Share this project on the LAN…_ in a
+    project's window, after a warning. The server (`LanShare`, `packages/server-core/src/share`)
+    then opens a second listener on the computer's first private LAN address (192.168, then 10,
+    then 172.16/12; never a public one), on a free port, and the main one stays where it was. Until a share starts, every session has full rights; the session that shares, or that
+    opened the host link (`?host=<secret>`, printed at start), is the host, and while the share is
+    on every other session is a guest. A second shared project joins the same share; unsharing one
+    project is not built. A guest picks a display name (1 to 40 characters) before anything works,
+    and `ProjectRegistry.get` lets it reach shared projects only. Opening or locating a folder,
+    trusting, creating projects, git writes, reveal, the user plugin folder and share start and
+    stop are host-only (`requireHost`). Guest status is decided at the gate, for the request
+    (a share that stops while its body comes in leaves it a guest), and sockets opened before
+    the share close when it starts, like guests' when it stops. The second listener rather than
+    a non-loopback `HOST`: the user chose, for #365, a share started from the editor's UI, with
+    no restart.
 - **Identity.**
   - ONLINE uses the API user (`id`, `name`). In LOCAL, the host is the OS user, and a guest picks a
     display name when it joins, kept in its session.
@@ -191,12 +205,30 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Yjs awareness, per project:** user (stamped by the server), color, open file, selection, and
   the entity being edited. It is never stored, and its rate is throttled (set in #233). An entry
   goes when its tab's socket closes.
+- **As built (#233).**
+  - **Client:** `PresenceService` (`packages/project/src/presence`, imported from the subpath
+    `@nanoforge-dev/editor-project/presence-service` so Yjs stays out of the first chunk), state
+    schema in `packages/protocol/src/collab/presence.schema.ts`. Sends are throttled to 100 ms,
+    leading and trailing (`PRESENCE_THROTTLE_MS`).
+  - **Join:** the relay greets each member on join, even alone; a client sends its state only
+    after that first event, since a message sent right after subscribing is lost.
+  - **Colors:** `PRESENCE_PALETTE`, 8 colors, one per tab; collisions are resolved by client id
+    (the higher id moves). Each stands 3:1 on both themes' backgrounds and white text 4.5:1
+    (`packages/ui/test/theme`).
+  - **Entity:** `{ file, name }`, the file that defines it, not its app.
+  - **Markers:** Files rows (tree and grid) and ECS Hierarchy rows show a colored initial with an
+    accessible label ("open by ada", "edited by ada", "... in another of your tabs").
+  - **Limits:** positions are line and column until #231 (follow-up #420); local editors only;
+    the host's own sessions are one user, LAN guests (#365) each have their name.
 - **Colors** come from a fixed palette, checked against both themes' editor and panel backgrounds.
 - **Accessibility.**
   - A name always goes with a color.
   - The presence list is text with accessible names.
   - Joins and leaves are announced in a polite live region, throttled, never on cursor moves.
-  - Remote cursor labels can be read as text. #233 picks the mechanism.
+  - Remote cursor labels are Monaco content widgets with the name, hidden from assistive tech
+    (`aria-hidden`). The presence list gives the same as text (file, line, entity) for each tab.
+  - Joins and leaves are announced 3 s after the users change, against what was told last: a
+    reload or a reconnection shorter than that says nothing.
   - A disk merge is a notification. Remote typing is not announced.
 
 ### Undo and history
@@ -221,8 +253,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 
 - **ONLINE:** joining a document or presence channel goes through `ProjectRegistry.get`, so a
   session can't join a project it holds no grant for. Leaving follows the grant.
-- **LOCAL:** today, every OFFLINE session reaches every project under `FS_ROOT`. Under this
-  decision, guests reach only shared projects, and they can't open folders, trust them or run git
+- **LOCAL:** before a share, every OFFLINE session reaches every project under `FS_ROOT`. Under
+  this decision, guests reach only shared projects, and they can't open folders, trust them or run git
   (#365).
   - A guest can still run a shared, trusted project's code (Play, installs) on the host's machine.
     The share flow says so before it shows the link.

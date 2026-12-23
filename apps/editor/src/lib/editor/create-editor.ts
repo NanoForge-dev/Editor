@@ -54,6 +54,7 @@ import { AdoptionService, AdoptionServiceToken } from '../adoption/adoption-serv
 import { registerCoreChecks } from '../adoption/core-checks';
 import { followProjectCode } from '../code/follow-project-code';
 import { followProjectPlugins, toDescriptor } from '../plugin/follow-project-plugins';
+import { followProjectPresence } from '../presence/follow-project-presence';
 import { followProjectCaches } from '../project/follow-project-caches';
 import { followProjectTrust } from '../project/follow-project-trust';
 import { followProjectRuntime } from '../runtime/follow-project-runtime';
@@ -119,8 +120,11 @@ export const createEditor = async (
   /** Yjs only where files are shared (ADR 0008): a hosted editor never downloads it. */
   const collab =
     session.mode === 'OFFLINE' ? import('@nanoforge-dev/editor-code/collab') : undefined;
-  /** A hosted editor answers signed-in users only: signed out, the home page asks to sign in. */
-  const signedOut = session.mode === 'ONLINE' && !session.user;
+  /**
+   * A hosted editor answers signed-in users only, and a shared one answers joined guests only:
+   * without a user, the page asks to sign in or to join.
+   */
+  const signedOut = !session.user;
   onProgress(
     'Loading settings',
     1,
@@ -222,6 +226,7 @@ export const createEditor = async (
       logger: logs.getLogger('editor'),
     }),
   );
+  store.add(followProjectPresence({ services, projects, rpc, session }));
   store.add(
     followProjectRuntime({
       services,

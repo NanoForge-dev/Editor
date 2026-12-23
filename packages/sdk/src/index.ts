@@ -83,6 +83,11 @@ export {
 export {
   type CacheUsage,
   type ClientProject,
+  type Presence,
+  type PresenceChange,
+  type PresenceTab,
+  PresenceToken,
+  type PresenceUser,
   type ProjectCaches,
   ProjectCachesToken,
   type ProjectFs,

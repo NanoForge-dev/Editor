@@ -21,7 +21,10 @@ export const implementCodeRpc = (
       typeFiles: async ({ project, from, module }, { session }) => {
         const open = projects.get(session, project);
         const fromDir = await open.fs.jail.resolve(from.split('/').slice(0, -1).join('/'));
-        return collectTypeFiles(open.root, fromDir, module, { contained: env.mode === 'ONLINE' });
+        return collectTypeFiles(open.root, fromDir, module, {
+          /** A link out of the project leads a guest nowhere: only the host reads its own files. */
+          contained: env.mode === 'ONLINE' || deps.share.isGuest(session),
+        });
       },
       format: async ({ project, path, text }, { session }) => {
         const open = projects.get(session, project);

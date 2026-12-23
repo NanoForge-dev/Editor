@@ -13,6 +13,7 @@ import { implementRegistryRpc } from './implementation/registry.implementation';
 import { implementRuntimeRpc } from './implementation/runtime.implementation';
 import { implementSessionRpc } from './implementation/session.implementation';
 import { implementSettingsRpc } from './implementation/settings.implementation';
+import { implementShareRpc } from './implementation/share.implementation';
 
 export const implementCoreRpc = (
   router: RpcRouter<RequestContext>,
@@ -30,6 +31,7 @@ export const implementCoreRpc = (
     implementRuntimeRpc,
     implementGitRpc,
     implementRegistryRpc,
+    implementShareRpc,
   ])
     store.add(implement(router, deps));
   return store;

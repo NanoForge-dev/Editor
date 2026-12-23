@@ -336,6 +336,13 @@
           {#if node.detail}<span class="detail" data-tone={node.tone} title={node.detailTitle}
               >{node.detail}</span
             >{/if}
+          {#each node.marks ?? [] as mark, index (index)}
+            <span class="mark" style:background={mark.color} title={mark.label}
+              ><span aria-hidden="true">{mark.text}</span><span class="nf-visually-hidden"
+                >{mark.label}</span
+              ></span
+            >
+          {/each}
         {/if}
       </div>
     {/each}
@@ -394,6 +401,18 @@
   }
   .selected .detail {
     color: inherit;
+  }
+  .mark {
+    flex: none;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
   }
   .selected .icon {
     color: inherit;

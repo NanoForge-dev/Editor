@@ -9,3 +9,4 @@ export * from './collab';
 export * from './runtime';
 export * from './git';
 export * from './registry';
+export * from './share';

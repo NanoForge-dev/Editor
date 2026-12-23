@@ -56,6 +56,7 @@ describe('public API', () => {
         "ObservableValue",
         "PROJECT_CHECKS",
         "PluginHostToken",
+        "PresenceToken",
         "ProjectCachesToken",
         "ProjectServiceToken",
         "REQUIRED_PLUGINS",

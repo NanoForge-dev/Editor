@@ -15,10 +15,15 @@ export const implementGitRpc = (
     if (env.mode !== 'OFFLINE') throw new RpcError('FORBIDDEN', 'Git is for local editors');
     return projects.get(session, project).root;
   };
-  const { git } = deps;
+  const { git, share } = deps;
+  /**
+   * A change of the repository or a remote call: the host's only, since git runs with the host's
+   * credentials. Guests of a shared editor may still read.
+   */
   const nothing =
     <I extends { project: string }>(run: (root: string, input: I) => Promise<unknown>) =>
     async (input: I, { session }: RequestContext) => {
+      share.requireHost(session, 'Git');
       await run(repo(session, input.project), input);
       return null;
     };
@@ -33,7 +38,10 @@ export const implementGitRpc = (
         git.commit(root, message, { all, amend, ...(paths && { paths }) }),
       ),
       fetch: nothing((root) => git.fetch(root)),
-      pull: ({ project }, { session }) => git.mergePull(repo(session, project)),
+      pull: ({ project }, { session }) => {
+        share.requireHost(session, 'Git');
+        return git.mergePull(repo(session, project));
+      },
       push: nothing((root) => git.push(root)),
       branches: ({ project }, { session }) => git.branches(repo(session, project)),
       switchBranch: nothing((root, { name }) => git.switchBranch(root, name)),

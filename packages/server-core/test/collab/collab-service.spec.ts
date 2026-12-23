@@ -595,6 +595,25 @@ describe('presence', () => {
     late.close();
   });
 
+  it('greets a tab that is alone, so it knows when its entry gets through', async () => {
+    const [first, second] = [connect(), connect()];
+    const project = await open(first);
+    await open(second);
+    const events: Uint8Array[] = [];
+    const awareness = new Awareness(new Y.Doc());
+    const subscription = first.subscribe(CollabContract, 'awareness', { project }, ({ update }) => {
+      events.push(update);
+      awareness.setLocalState({ file: 'main.ts' });
+      subscription.send({ update: encodeAwarenessUpdate(awareness, [awareness.clientID]) });
+    });
+    await until(() => events.length);
+    const b = presence(second, project);
+    expect(await until(() => b.sees(awareness.clientID))).toMatchObject({ file: 'main.ts' });
+    subscription.dispose();
+    awareness.destroy();
+    b.close();
+  });
+
   it('refuses an entry that is not the tab’s own, and what does not decode', async () => {
     const [first, second] = [connect(), connect()];
     const project = await open(first);

@@ -35,6 +35,7 @@ const context = (overrides: Partial<FileTreeContext> = {}): FileTreeContext => (
   showHidden: false,
   expanded: new Set(),
   decorate: () => undefined,
+  marks: () => [],
   ...overrides,
 });
 
@@ -48,6 +49,21 @@ describe('file tree', () => {
       'src/main.ts',
       'src/systems',
     ]);
+  });
+
+  it('shows who else has a file open after its decoration', () => {
+    const mark = { text: 'A', color: '#1d73c9', label: 'open by ada' };
+    const node = treeNode(
+      context({
+        decorate: () => ({ badge: 'M', tooltip: 'Modified' }),
+        marks: (entry) => (entry.path === 'src/main.ts' ? [mark] : []),
+      }),
+      { path: 'src/main.ts', kind: 'file' } as FileEntry,
+    );
+    expect(node).toMatchObject({ detail: 'M', marks: [mark] });
+    expect(
+      treeNode(context(), { path: 'debug.log', kind: 'file' } as FileEntry),
+    ).not.toHaveProperty('marks');
   });
 
   it('marks packages read-only, shows decorations and open folders', () => {

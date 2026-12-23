@@ -10,7 +10,7 @@ export const implementSessionRpc = (
   router: RpcRouter<RequestContext>,
   deps: CoreRpcDependencies,
 ): Disposable => {
-  const { env } = deps;
+  const { env, share } = deps;
   return router.implement(SessionContract, {
     methods: {
       info: (_input, { session }) => ({
@@ -22,7 +22,9 @@ export const implementSessionRpc = (
           ...(env.apiFeatures.includes('settings') ? (['settings'] as const) : []),
           ...(env.registryDir || env.registryUrl ? (['registry'] as const) : []),
         ],
+        guest: share.isGuest(session),
       }),
+      join: ({ name }, { session }) => share.join(session, name),
     },
   });
 };

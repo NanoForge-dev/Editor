@@ -37,6 +37,7 @@ export const implementFsRpc = (
         if (env.mode !== 'OFFLINE') {
           throw new RpcError('FORBIDDEN', 'Revealing files needs a local editor');
         }
+        deps.share.requireHost(session, 'Revealing files');
         await revealInFileManager(await projects.get(session, project).fs.jail.resolve(path));
         return null;
       },

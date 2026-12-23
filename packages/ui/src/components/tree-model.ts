@@ -1,3 +1,13 @@
+/**
+ * A pill after a row's label (who else is on that item): a letter or two on a color, and the
+ * words that go with it, read as part of the row. The color holds white text at 4.5:1.
+ */
+export interface TreeMark {
+  readonly text: string;
+  readonly color: string;
+  readonly label: string;
+}
+
 export interface TreeNode {
   readonly id: string;
   readonly label: string;
@@ -9,6 +19,8 @@ export interface TreeNode {
   readonly tone?: 'modified' | 'added' | 'deleted' | 'conflict';
   /** Tooltip of the detail. */
   readonly detailTitle?: string;
+  /** Pills after the label and detail. */
+  readonly marks?: readonly TreeMark[];
   /** Whether rows can be dragged (default true when the tree handles drops). */
   readonly draggable?: boolean;
   /** Whether other rows can be dropped inside it (default: when it has children). */
