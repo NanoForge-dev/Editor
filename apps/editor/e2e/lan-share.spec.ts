@@ -1,7 +1,7 @@
 import { networkInterfaces } from 'node:os';
 
 import { openProject, resetLayout } from './helpers';
-import { expect, test } from './test';
+import { type Page, expect, test } from './test';
 
 /**
  * Sharing a project on the LAN (ADR 0008) on the built server: its second listener, the host and a
@@ -11,6 +11,8 @@ import { expect, test } from './test';
 const lan = Object.values(networkInterfaces())
   .flat()
   .some((address) => address?.family === 'IPv4' && !address.internal);
+
+const people = (of: Page) => of.getByRole('list', { name: 'People on this project' });
 
 test.skip(!lan, 'This machine has no LAN address to share on');
 
@@ -46,11 +48,18 @@ test('a guest joins a shared project with a name', async ({ page, browser }) => 
     await guest.getByRole('button', { name: 'Join' }).click();
     await expect(guest.getByText('Guest · Ada')).toBeVisible();
 
+    /** Presence (#233): each sees the other by name, and the host hears of the join. */
+    await expect(people(page).getByRole('listitem')).toHaveCount(2);
+    await expect(people(page)).toContainText('Ada');
+    await expect(people(guest).getByRole('listitem')).toHaveCount(2);
+    await expect(page.getByText('Ada is on this project.')).toBeAttached({ timeout: 10_000 });
+
     await guest.getByRole('menuitem', { name: 'File', exact: true }).click();
     await expect(guest.getByRole('menuitem', { name: 'Stop sharing' })).toHaveCount(0);
   } finally {
     await context.close();
   }
+  await expect(people(page)).toBeHidden();
 
   await page.keyboard.press('Escape');
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
