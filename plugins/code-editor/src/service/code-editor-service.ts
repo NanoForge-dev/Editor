@@ -49,6 +49,8 @@ export class CodeEditorService implements Disposable {
   private readonly _loading = new Map<string, Promise<CodeDocument>>();
   /** Files being followed to their new path: told by the server, and by the changes on disk. */
   private readonly _moving = new Set<string>();
+  /** Documents whose automatic save waits for the server. */
+  private readonly _held = new WeakSet<CodeDocument>();
   private readonly _onReveal = new Emitter<Reveal>();
   private readonly _onDidChangeDocuments = new Emitter<void>();
   private readonly _pendingReveals = new Map<number, Reveal>();
@@ -380,16 +382,13 @@ export class CodeEditorService implements Disposable {
   /** A file was renamed or moved: its tabs show the new path, unsaved text included. */
   private async _retarget(from: string, to: string): Promise<void> {
     const old = this._documents.get(from);
-    const before = old?.getText();
     const unsaved = old?.dirty.get() ? old.getText() : undefined;
     const next = await this._load(to);
-    /** A shared doc moves with its file, unsaved text included: copying it would repeat it. */
+    /** A shared doc moves with its file, unsaved text included: it is merged, not copied. */
     if (unsaved !== undefined && !isShared(next) && next.getText() !== unsaved)
       next.applyEdits([{ start: 0, end: next.getText().length, text: unsaved }], undefined);
-    /** Typed here while the new path was joined: the old doc no longer takes it. */
-    const typed = old?.getText();
-    if (isShared(next) && typed !== undefined && typed !== before && next.getText() === before)
-      next.applyEdits(textEdits(before, typed), undefined);
+    if (old instanceof SharedEditorDocument && next instanceof SharedEditorDocument)
+      next.takeOver(old);
     const layout = this._layout.get();
     this._layout.set({
       ...layout,
@@ -454,7 +453,8 @@ export class CodeEditorService implements Disposable {
         store.add(document.onDidMove(({ path: to }) => void this._follow(path, to)));
         /** The automatic save that waited for the server. */
         const unsubscribe = document.connected.subscribe((connected) => {
-          if (connected) this._scheduleAutoSave(path);
+          if (connected && this._held.delete(document) && this._canAutoSave(document))
+            void this.save(path);
         });
         store.add({ dispose: unsubscribe });
       }
@@ -531,9 +531,9 @@ export class CodeEditorService implements Disposable {
   /** Nobody asked for an automatic save: it waits for the server instead of failing again and again. */
   private _canAutoSave(document: CodeDocument): boolean {
     if (!document.dirty.get() || document.conflict.get()) return false;
-    return (
-      !(document instanceof SharedEditorDocument && isShared(document)) || document.connected.get()
-    );
+    if (!(document instanceof SharedEditorDocument) || !isShared(document)) return true;
+    if (!document.connected.get()) this._held.add(document);
+    return document.connected.get();
   }
 
   private _updateMarkers(): void {

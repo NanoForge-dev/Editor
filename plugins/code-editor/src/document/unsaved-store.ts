@@ -1,15 +1,27 @@
 /** Unsaved text of a file, and the disk version it was based on. */
-interface UnsavedText {
+export interface UnsavedText {
   readonly text: string;
   /** Hash of the file on disk when editing started (detects disk changes meanwhile). */
   readonly baseHash: string | null;
   readonly time: number;
+  /** Tells this copy from one another tab of the browser kept since. */
+  readonly id?: string;
+  /** Of a shared file, its doc: merging it adds only what the shared text lacks. */
+  readonly copy?: { readonly generation: string; readonly update: Uint8Array };
 }
 
 export interface UnsavedStore {
   get(path: string): Promise<UnsavedText | undefined>;
   set(path: string, value: UnsavedText): Promise<void>;
   delete(path: string): Promise<void>;
+  /**
+   * Replaces what is kept by what `change` returns (undefined: nothing), with no other tab of the
+   * browser in between.
+   */
+  update(
+    path: string,
+    change: (kept: UnsavedText | undefined) => UnsavedText | undefined,
+  ): Promise<void>;
 }
 
 const DATABASE = 'nanoforge-code-editor';
@@ -55,6 +67,19 @@ export const createUnsavedStore = (projectId: string): UnsavedStore => {
       const objects = await store('readwrite');
       if (!objects) memory.delete(key(path));
       else await request(objects.delete(key(path)));
+    },
+    async update(path, change) {
+      const objects = await store('readwrite');
+      const kept = objects
+        ? ((await request(objects.get(key(path)))) as UnsavedText | undefined)
+        : memory.get(key(path));
+      const next = change(kept);
+      if (next === kept) return;
+      if (!objects) {
+        if (next) memory.set(key(path), next);
+        else memory.delete(key(path));
+      } else
+        await (next ? request(objects.put(next, key(path))) : request(objects.delete(key(path))));
     },
   };
 };

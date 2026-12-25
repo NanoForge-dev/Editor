@@ -17,9 +17,15 @@ import { textEdits } from '../service/editor-edits';
 import { PERSIST_DELAY_MS } from './editor-document';
 import type { Conflict, DocumentHost } from './editor-document.type';
 import { applyToModel, modelFor } from './model-edits';
+import type { UnsavedStore, UnsavedText } from './unsaved-store';
 
 /** Origin of the changes other sessions made, or the disk: they schedule no autosave here. */
 const REMOTE: CommandOrigin = { kind: 'remote', id: 'collab' };
+
+/** A connection that stayed up for this long took the text it was sent (as the shared doc waits). */
+const ACCEPTED_MS = 3000;
+
+const newId = () => `${Date.now()}-${Math.random()}`;
 
 /**
  * Turns every line ending into LF by deleting the CR of each CRLF: two tabs doing it at once delete
@@ -40,7 +46,8 @@ const toLf = (text: string): TextEdit[] =>
  * model without moving the local cursors. Saves are the server's, of everyone's text.
  *
  * The browser keeps the text only while the doc is not connected (edits then wait for the
- * connection): connected, the server stores every edit.
+ * connection): connected, the server stores every edit. It keeps the doc with it, one copy for all
+ * the tabs of the browser: each merges it, so none loses or repeats what another one typed.
  */
 export class SharedEditorDocument implements OpenDocument {
   readonly kind = 'text' as const;
@@ -51,8 +58,12 @@ export class SharedEditorDocument implements OpenDocument {
   private readonly _subscriptions: Disposable[] = [];
   private _origin: CommandOrigin | undefined;
   private _remote = false;
-  /** Typed here since the doc last connected: some of it may not have reached the server. */
+  /** Typed here: some of it may not have reached the server when the connection drops. */
   private _typed = false;
+  /** Id of the kept copy whose text this document has: it goes once the server has it too. */
+  private _kept: string | undefined;
+  private _accepted: ReturnType<typeof setTimeout> | undefined;
+  private _disposed = false;
   private _persistTimer: ReturnType<typeof setTimeout> | undefined;
   /** The doc closed (file deleted): the text stays here, and saving writes the file again. */
   private _detached = false;
@@ -69,10 +80,10 @@ export class SharedEditorDocument implements OpenDocument {
   readonly connected: Observable<boolean>;
 
   /**
-   * Opens a file on its shared doc. The text the browser kept of an earlier session is applied
-   * only when it was based on the file as it is and the doc has no unsaved changes, checked once
-   * the store is read (others may have typed meanwhile); otherwise it is a conflict. Throws when
-   * the server does not share the file.
+   * Opens a file on its shared doc. What the browser kept of an earlier session is merged when it
+   * is of the same doc. Of another one, its text is applied only when it was based on the file as
+   * it is and the doc has no unsaved changes, checked once the store is read (others may have
+   * typed meanwhile); otherwise it is a conflict. Throws when the server does not share the file.
    */
   static async open(
     host: DocumentHost,
@@ -82,14 +93,18 @@ export class SharedEditorDocument implements OpenDocument {
     const shared = lease.document;
     await shared.ready;
     const unsaved = await host.unsaved.get(path).catch(() => undefined);
-    const apply = unsaved !== undefined && unsaved.baseHash === shared.hash && !shared.dirty.get();
+    const merged = unsaved?.copy !== undefined && shared.merge(unsaved.copy);
+    const apply =
+      unsaved !== undefined && !merged && unsaved.baseHash === shared.hash && !shared.dirty.get();
     const conflict =
-      unsaved && !apply && unsaved.text !== shared.text
+      unsaved && !merged && !apply && unsaved.text !== shared.text
         ? { diskText: unsaved.text, diskHash: null, shared: true }
         : undefined;
     const model = modelFor(host.monaco, path, shared.text);
     const document = new SharedEditorDocument(host, path, model, lease, conflict);
     document._sync();
+    if (unsaved) document._kept = unsaved.id;
+    document._typed = merged || apply;
     if (apply) document._replaceAll(unsaved.text, undefined);
     return document;
   }
@@ -127,22 +142,16 @@ export class SharedEditorDocument implements OpenDocument {
         this._sync();
         if (aside === this.getText()) return;
         this._conflict.set({ diskText: aside, diskHash: null, shared: true });
-        /** Kept over a reload too, until the user chooses. */
-        void this._host.unsaved
-          .set(this.uri, { text: aside, baseHash: null, time: Date.now() })
-          .catch(() => undefined);
+        this._keepAside(aside);
       }),
       shared.onDidMerge(() => this._host.merged?.(this)),
       shared.onDidDelete(() => this.onDiskChange(true)),
       { dispose: shared.dirty.subscribe((dirty) => this._detached || this._dirty.set(dirty)) },
       {
         dispose: shared.connected.subscribe((connected) => {
-          if (!connected) {
-            if (this._typed && this._dirty.get() && !shared.closed) this._persist();
-            return;
-          }
-          this._typed = false;
-          if (!this._conflict.get()?.shared) this._forget();
+          clearTimeout(this._accepted);
+          if (connected) this._scheduleAccepted();
+          else if (this._typed && this._dirty.get() && !shared.closed) this._persist();
         }),
       },
     );
@@ -174,20 +183,35 @@ export class SharedEditorDocument implements OpenDocument {
     }
   }
 
+  /**
+   * Takes over from the document of the file's old path, edits the server never got included. When
+   * they can't be merged, the user chooses.
+   */
+  takeOver(old: SharedEditorDocument): void {
+    const copy = old._lease.document.copy();
+    const text = old.getText();
+    const merged = copy !== undefined && this._lease.document.merge(copy);
+    this._typed ||= old._typed;
+    if (!merged && old._typed && old._dirty.get() && text !== this.getText()) {
+      this._conflict.set({ diskText: text, diskHash: null, shared: true });
+      this._keepAside(text);
+    } else this._schedulePersist();
+    old._typed = false;
+    old._forget();
+  }
+
   /** Has the server write everyone's text, after the actions on save; the file again if deleted. */
   async save(): Promise<void> {
     const conflict = this._conflict.get();
     if (conflict?.shared)
       throw new Error(`${this.uri} has a text kept from an earlier session: choose one first`);
     if (conflict) throw new Error(`${this.uri} changed on disk: resolve it first`);
+    this._checkConnected();
     await this._host.beforeSave(this);
     if (!this._detached) {
-      const shared = this._lease.document;
-      if (!shared.connected.get())
-        throw new Error(
-          'The editor server cannot be reached. Your text is kept in this browser: save again once it is back',
-        );
-      return shared.save();
+      this._checkConnected();
+      await this._lease.document.save();
+      return this._forget();
     }
     /** Back on disk since the delete (restored, or written by someone): the user chooses. */
     if (this._written === undefined && (await this._diskConflict()))
@@ -259,10 +283,19 @@ export class SharedEditorDocument implements OpenDocument {
       clearTimeout(this._persistTimer);
       this._persist();
     }
+    clearTimeout(this._accepted);
+    this._disposed = true;
     for (const subscription of this._subscriptions) subscription.dispose();
     this._onDidChange.dispose();
     this._lease.dispose();
     this.model.dispose();
+  }
+
+  private _checkConnected(): void {
+    if (this._detached || this._lease.document.connected.get()) return;
+    throw new Error(
+      'The editor server cannot be reached. Your text is kept in this browser: save again once it is back',
+    );
   }
 
   /** Detached: sets the disk conflict when the file exists, and tells whether it does. */
@@ -339,22 +372,61 @@ export class SharedEditorDocument implements OpenDocument {
     this._persistTimer = setTimeout(() => this._persist(), PERSIST_DELAY_MS);
   }
 
+  /** Keeps the doc, with what another tab of the browser kept of it: there is one copy for all. */
   private _persist(): void {
     this._persistTimer = undefined;
-    if (this._lease.document.connected.get() || this._conflict.get()?.shared) return;
-    void this._host.unsaved
-      .set(this.uri, {
+    const shared = this._lease.document;
+    if (shared.connected.get() || this._conflict.get()?.shared) return;
+    const id = newId();
+    const value = (): UnsavedText => {
+      const copy = shared.copy();
+      return {
         text: this.getText(),
-        baseHash: this._lease.document.hash ?? null,
+        baseHash: shared.hash ?? null,
         time: Date.now(),
-      })
-      .catch(() => undefined);
+        id,
+        ...(copy && { copy }),
+      };
+    };
+    /** As it is now: the document may close before the store answers. */
+    const now = value();
+    this._update((kept) => {
+      const merged = kept?.copy && kept.id !== this._kept && shared.merge(kept.copy);
+      this._kept = id;
+      return merged ? value() : now;
+    });
   }
 
-  /** The server has the text: the browser's copy goes. */
+  /** Keeps a text that can't be merged over a reload too, until the user chooses. */
+  private _keepAside(text: string): void {
+    const id = newId();
+    this._kept = id;
+    this._update(() => ({ text, baseHash: null, time: Date.now(), id }));
+  }
+
+  private _scheduleAccepted(): void {
+    this._accepted = setTimeout(() => {
+      let more = false;
+      this._update((kept) => {
+        if (!kept || this._conflict.get()?.shared) return kept;
+        if (!this._lease.document.connected.get()) return kept;
+        if (kept.id === this._kept) return undefined;
+        /** Kept by another tab, maybe gone since: sent from here, then dropped the same way. */
+        more = kept.copy !== undefined && this._lease.document.merge(kept.copy);
+        if (more) this._kept = kept.id;
+        return kept;
+      }).then(() => more && !this._disposed && this._scheduleAccepted());
+    }, ACCEPTED_MS);
+  }
+
+  /** The text is safe elsewhere, or the user dropped it: this document's kept copy goes. */
   private _forget(): void {
     clearTimeout(this._persistTimer);
     this._persistTimer = undefined;
-    void this._host.unsaved.delete(this.uri).catch(() => undefined);
+    this._update((kept) => (kept?.id === this._kept ? undefined : kept));
+  }
+
+  private _update(change: Parameters<UnsavedStore['update']>[1]): Promise<void> {
+    return this._host.unsaved.update(this.uri, change).catch(() => undefined);
   }
 }

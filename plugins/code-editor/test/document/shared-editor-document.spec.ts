@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { DocumentHost } from '../../src/document/editor-document.type';
 import { SharedEditorDocument } from '../../src/document/shared-editor-document';
+import type { UnsavedText } from '../../src/document/unsaved-store';
 import { fakeEditor, fakeMonaco, fakeShared, textModel } from '../fixtures/fake-shared';
 
 vi.mock('../../src/monaco/monaco', () => ({ uriOf: (path: string) => path }));
 
-type Kept = { text: string; baseHash: string | null; time: number };
+type Kept = UnsavedText;
 
 /** A file open on its shared doc, with what the browser kept of an earlier session. */
 const open = async (
@@ -14,6 +15,8 @@ const open = async (
     text?: string;
     kept?: Kept;
     join?: { hash: string; dirty: boolean };
+    /** The browser store, shared by its tabs. */
+    store?: Map<string, Kept>;
     /** Runs while the browser store is read. */
     reading?: (shared: ReturnType<typeof fakeShared>) => void;
   } = {},
@@ -22,7 +25,8 @@ const open = async (
   const shared = fakeShared(text, options.join);
   const model = textModel(text);
   const monaco = fakeMonaco(model);
-  const store = new Map<string, Kept>(options.kept ? [['src/main.ts', options.kept]] : []);
+  const store =
+    options.store ?? new Map<string, Kept>(options.kept ? [['src/main.ts', options.kept]] : []);
   const writes: { text: string; hash: string | null }[] = [];
   const files = {
     disk: { text: 'disk text', hash: 'h-disk' } as { text: string; hash: string } | null,
@@ -36,6 +40,11 @@ const open = async (
       },
       set: async (path: string, value: Kept) => void store.set(path, value),
       delete: async (path: string) => void store.delete(path),
+      update: async (path: string, change: (kept?: Kept) => Kept | undefined) => {
+        const next = change(store.get(path));
+        if (next) store.set(path, next);
+        else store.delete(path);
+      },
     },
     beforeSave: vi.fn(async () => undefined),
     backend: {
@@ -111,7 +120,8 @@ describe('SharedEditorDocument', () => {
     });
     expect(shared.sent).toEqual([[{ start: 4, end: 7, text: '2' }]]);
     expect(shared.text).toBe('one 2 three');
-    expect(store.size).toBe(0);
+    /** Until the server has it (below). */
+    expect(store.size).toBe(1);
   });
 
   it('gives a conflict for a kept text based on another file, never a silent overwrite', async () => {
@@ -205,10 +215,66 @@ describe('SharedEditorDocument', () => {
     expect(store.get('src/main.ts')).toMatchObject({ text: 'aone two three' });
   });
 
+  it('drops the kept text only once the connection has stayed up: the server may refuse it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { shared, model, store } = await open();
+      shared.dirty.set(true);
+      shared.connected.set(false);
+      model.type(0, 'a');
+      await vi.advanceTimersByTimeAsync(1000);
+      shared.connected.set(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      shared.connected.set(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(store.get('src/main.ts')).toMatchObject({ text: 'aone two three' });
+      shared.connected.set(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(store.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shares what one tab kept with the others of the browser, neither lost nor repeated', async () => {
+    vi.useFakeTimers();
+    try {
+      const first = await open();
+      const second = await open({ store: first.store });
+      for (const { shared } of [first, second]) {
+        shared.dirty.set(true);
+        shared.connected.set(false);
+      }
+      first.model.type(0, 'first ');
+      await vi.advanceTimersByTimeAsync(1000);
+      second.model.type(0, 'second ');
+      await vi.advanceTimersByTimeAsync(1000);
+      /** One copy for both, and a third tab opens with all of it. */
+      const third = await open({ store: first.store, join: { hash: 'h0', dirty: true } });
+      for (const word of ['first ', 'second '])
+        expect(third.document.getText().split(word)).toHaveLength(2);
+      expect(third.document.conflict.get()).toBeUndefined();
+
+      /** The first one typed again, and is gone before it reconnects: another one sends it. */
+      first.model.type(0, 'last ');
+      await vi.advanceTimersByTimeAsync(1000);
+      second.shared.connected.set(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(second.document.getText().split('last ')).toHaveLength(2);
+      expect(second.document.getText().split('first ')).toHaveLength(2);
+      expect(first.store.size).toBe(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(first.store.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refuses to save while not connected, instead of waiting without a word', async () => {
-    const { document, shared } = await open();
+    const { document, shared, host } = await open();
     shared.connected.set(false);
     await expect(document.save()).rejects.toThrow(/cannot be reached/);
+    expect(host.beforeSave).not.toHaveBeenCalled();
     expect(shared.save).not.toHaveBeenCalled();
   });
 

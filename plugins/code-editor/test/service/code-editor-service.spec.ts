@@ -269,6 +269,50 @@ describe('CodeEditorService', () => {
       vi.useRealTimers();
     });
 
+    it('leaves the unsaved text of others alone when it opens a file with autosave on', async () => {
+      const { fake, shared } = sharedDocs(Promise.resolve());
+      const { service } = setup(
+        { [SETTING.autoSaveAfterDelay]: true, [SETTING.autoSaveDelayMs]: 0 },
+        shared,
+      );
+      fake.dirty.set(true);
+      await service.open('src/a.ts');
+      await flush();
+      await flush();
+      expect(fake.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['merges it in the same doc', 'g1', 'mine theirs a', undefined],
+      ['asks when the doc is another one', 'g2', 'theirs a', 'mine a'],
+    ])(
+      'keeps text the server never got when its file is renamed: %s',
+      async (_, to, text, kept) => {
+        const old = fakeShared('a');
+        const next = fakeShared('theirs a', { hash: 'h0', dirty: true }, to);
+        const shared = { acquire: (path: string) => (path === 'src/a.ts' ? old : next).lease };
+        const { service, monaco, disk } = setup({}, shared);
+        const { Range, editor } = sharedMonaco(textModel(''));
+        Object.assign(monaco, { Range });
+        Object.assign(monaco.editor, {
+          ...editor,
+          getModel: () => undefined,
+          createModel: textModel,
+        });
+        await service.open('src/a.ts');
+        old.connected.set(false);
+        old.dirty.set(true);
+        service.document('src/a.ts')!.applyEdits([{ start: 0, end: 0, text: 'mine ' }], undefined);
+        disk.set('src/moved.ts', { text: 'a', hash: 'a0' });
+        old.move('src/moved.ts');
+        await flush();
+
+        const document = service.document('src/moved.ts')!;
+        expect(document.getText()).toBe(text);
+        expect(document.conflict.get()?.diskText).toBe(kept);
+      },
+    );
+
     it('follows a file another session renamed, whatever the changes on disk say', async () => {
       const docs = new Map<string, ReturnType<typeof fakeShared>>();
       let join = () => {};

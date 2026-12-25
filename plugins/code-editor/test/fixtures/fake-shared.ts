@@ -144,8 +144,14 @@ export const fakeMonaco = (model: TextModel) => {
 };
 
 /** A shared doc of a test: its text, what this side sent, and remote edits to play. */
-export const fakeShared = (initial: string, join = { hash: 'h0', dirty: false }) => {
+export const fakeShared = (
+  initial: string,
+  join = { hash: 'h0', dirty: false },
+  generation = 'g1',
+) => {
   let text = initial;
+  /** What a copy of the doc holds: the edits made here, each merged once. */
+  const own = new Map<string, readonly TextEdit[]>();
   const onDidChange = new Emitter<SharedTextChange>();
   const onDidReset = new Emitter<{ aside: string }>();
   const onDidMerge = new Emitter<void>();
@@ -173,10 +179,22 @@ export const fakeShared = (initial: string, join = { hash: 'h0', dirty: false })
     onDidMove: onDidMove.event,
     change: (edits: readonly TextEdit[]) => {
       sent.push([...edits]);
+      own.set(`${Math.random()}`, edits);
       text = apply(text, edits);
       onDidChange.fire({ edits, remote: false, author: null, origin: undefined });
     },
     save: vi.fn(async () => dirty.set(false)),
+    copy: () => ({ generation, update: new Map(own) }),
+    merge: (copy: { generation: string; update: typeof own }) => {
+      if (copy.generation !== generation) return false;
+      for (const [id, edits] of copy.update) {
+        if (own.has(id)) continue;
+        own.set(id, edits);
+        text = apply(text, edits);
+        onDidChange.fire({ edits, remote: true, author: null, origin: undefined });
+      }
+      return true;
+    },
   };
   const lease = { document, dispose: vi.fn() } as unknown as SharedLease;
   return {
