@@ -450,8 +450,14 @@ export class CodeEditorService implements Disposable {
         }),
       );
       void this.types.resolveImports(path, document.getText());
-      if (document instanceof SharedEditorDocument)
+      if (document instanceof SharedEditorDocument) {
         store.add(document.onDidMove(({ path: to }) => void this._follow(path, to)));
+        /** The automatic save that waited for the server. */
+        const unsubscribe = document.connected.subscribe((connected) => {
+          if (connected) this._scheduleAutoSave(path);
+        });
+        store.add({ dispose: unsubscribe });
+      }
     }
     this._documents.set(path, document);
     this._perDocument.set(path, store);
@@ -511,15 +517,23 @@ export class CodeEditorService implements Disposable {
       setTimeout(() => {
         this._autoSaveTimers.delete(path);
         const document = this._documents.get(path);
-        if (document?.dirty.get() && !document.conflict.get()) void this.save(path);
+        if (document && this._canAutoSave(document)) void this.save(path);
       }, this.setting<number>(SETTING.autoSaveDelayMs)),
     );
   }
 
   private async _autoSaveAll(): Promise<void> {
     for (const document of this._documents.values()) {
-      if (document.dirty.get() && !document.conflict.get()) await this.save(document.uri);
+      if (this._canAutoSave(document)) await this.save(document.uri);
     }
+  }
+
+  /** Nobody asked for an automatic save: it waits for the server instead of failing again and again. */
+  private _canAutoSave(document: CodeDocument): boolean {
+    if (!document.dirty.get() || document.conflict.get()) return false;
+    return (
+      !(document instanceof SharedEditorDocument && isShared(document)) || document.connected.get()
+    );
   }
 
   private _updateMarkers(): void {

@@ -118,7 +118,9 @@ test('text typed while the server is away survives a reload, and saving says it 
   for (const socket of sockets) await socket.close();
   await page.keyboard.type('// typed away\n');
   await page.keyboard.press('Control+s');
-  await expect(page.getByText(/Your text is kept in this browser/)).toBeVisible();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Your text is kept in this browser' }),
+  ).toBeVisible();
   /** The browser store is written once the typing pauses. */
   await page.waitForTimeout(1000);
 

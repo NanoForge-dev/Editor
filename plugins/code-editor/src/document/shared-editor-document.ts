@@ -65,6 +65,8 @@ export class SharedEditorDocument implements OpenDocument {
   readonly onDidChange: Event<DocumentChange> = this._onDidChange.event;
   /** The file was renamed or moved, by any session: open the new path instead. */
   readonly onDidMove: Event<{ path: string }>;
+  /** False while the server is away: saving fails until it is back. */
+  readonly connected: Observable<boolean>;
 
   /**
    * Opens a file on its shared doc. The text the browser kept of an earlier session is applied
@@ -102,6 +104,7 @@ export class SharedEditorDocument implements OpenDocument {
     this._conflict.set(conflict);
     const shared = _lease.document;
     this.onDidMove = shared.onDidMove;
+    this.connected = shared.connected;
     const listener = model.onDidChangeContent((event) => {
       const edits = event.changes.map((change) => ({
         start: change.rangeOffset,

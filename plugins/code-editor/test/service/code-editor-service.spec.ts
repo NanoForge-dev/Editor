@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { notifyError } from '@nanoforge-dev/editor-sdk/ui';
+
 import { CodeEditorService } from '../../src/service/code-editor-service';
 import { SETTING } from '../../src/service/code-editor-settings.const';
 import { fakeMonaco } from '../fixtures/fake-monaco';
@@ -233,6 +235,38 @@ describe('CodeEditorService', () => {
       service.requestClose(0, 'src/a.ts');
       expect(service.closing.get()).toBeUndefined();
       expect(service.layout.get().groups[0]?.tabs).toEqual([]);
+    });
+
+    it('holds automatic saves while the server is away, without an error, and saves after', async () => {
+      const { fake, shared } = sharedDocs(Promise.resolve());
+      const { service, monaco } = setup(
+        {
+          [SETTING.autoSaveAfterDelay]: true,
+          [SETTING.autoSaveDelayMs]: 1000,
+          [SETTING.autoSaveOnFocusLoss]: true,
+        },
+        shared,
+      );
+      await service.open('src/a.ts');
+      vi.mocked(notifyError).mockClear();
+      vi.useFakeTimers();
+      fake.connected.set(false);
+      fake.dirty.set(true);
+      monaco.models.get('src/a.ts')!.type('1');
+      await vi.advanceTimersByTimeAsync(5000);
+      service.focusLost();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(notifyError).not.toHaveBeenCalled();
+
+      /** Asked for: it says that it could not. */
+      await service.save('src/a.ts');
+      expect(notifyError).toHaveBeenCalledOnce();
+      expect(fake.save).not.toHaveBeenCalled();
+
+      fake.connected.set(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fake.save).toHaveBeenCalledOnce();
+      vi.useRealTimers();
     });
 
     it('follows a file another session renamed, whatever the changes on disk say', async () => {
