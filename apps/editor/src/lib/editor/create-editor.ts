@@ -58,6 +58,7 @@ import { followProjectPresence } from '../presence/follow-project-presence';
 import { followProjectCaches } from '../project/follow-project-caches';
 import { followProjectTrust } from '../project/follow-project-trust';
 import { followProjectRuntime } from '../runtime/follow-project-runtime';
+import { followGuestConnection } from '../share/follow-guest-connection';
 import { WorkspaceActions, WorkspaceActionsToken } from '../workspace/workspace-actions';
 import { followSaved } from './follow-saved';
 import { registerAppContributions } from './register-app-contributions';
@@ -227,6 +228,7 @@ export const createEditor = async (
     }),
   );
   store.add(followProjectPresence({ services, projects, rpc, session }));
+  if (session.guest) store.add(followGuestConnection(rpc.state, shell.notifications));
   store.add(
     followProjectRuntime({
       services,
