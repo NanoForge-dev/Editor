@@ -96,10 +96,12 @@ export const implementProjectsRpc = (
       },
       model: ({ id }, { session }) => {
         const project = projects.get(session, id);
-        const model = project.model.get();
-        /** Installed from a terminal, unseen by the watcher: the model stream brings the news. */
-        if (model.apps.some((app) => app.missingEngineLibs.length)) project.scheduleRediscovery();
-        return model;
+        /**
+         * Libraries installed or removed from a terminal, unseen by the watcher: read again at each
+         * load, and the model stream brings the news.
+         */
+        if (env.mode === 'OFFLINE') project.scheduleRediscovery();
+        return project.model.get();
       },
       install: async ({ id }, { session }) => {
         if (env.mode !== 'OFFLINE')

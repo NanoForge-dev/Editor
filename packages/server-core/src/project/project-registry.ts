@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   type Disposable,
@@ -102,7 +103,7 @@ export class OpenProject implements Disposable {
       location: this.location,
       loader: this._loader,
     });
-    this._model.set(model);
+    if (!isDeepStrictEqual(model, this._model.get())) this._model.set(model);
     return model;
   }
 

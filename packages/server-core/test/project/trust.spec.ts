@@ -81,7 +81,7 @@ describe('installing the dependencies', () => {
 });
 
 describe('dependencies installed outside the editor', () => {
-  it('are read when a tab loads the project again', async () => {
+  it('are read, and their removal too, when a tab loads the project again', async () => {
     const client = start();
     const projects = client.api(ProjectsContract);
     const id = await openTrustedProject(client, 'pong');
@@ -98,6 +98,16 @@ describe('dependencies installed outside the editor', () => {
     );
     await projects.model({ id });
     await until(() => models.at(-1)?.includes('@nanoforge-dev/common'));
+
+    /** The same project again tells the tabs nothing. */
+    const told = models.length;
+    await projects.model({ id });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(models).toHaveLength(told);
+
+    rmSync(join(workspace, 'pong/node_modules'), { recursive: true });
+    await projects.model({ id });
+    await until(() => models.at(-1)?.length === 0);
   });
 });
 
