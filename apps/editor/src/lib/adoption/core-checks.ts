@@ -71,7 +71,7 @@ const unlistedLibraries = async (project: ClientProject): Promise<ProjectSuggest
   return suggestions;
 };
 
-/** No `node_modules`: no engine types, no builds (local editors only). */
+/** Nothing installed: no engine types, no builds (local editors only). */
 const dependencies = async (
   project: ClientProject,
   workspace: WorkspaceActions,
@@ -79,14 +79,18 @@ const dependencies = async (
   const apps = runnableApps(project.model.get());
   const installed = (root: string) =>
     project.fs.entry(root ? `${root}/node_modules` : 'node_modules') !== undefined;
-  if (installed('') || apps.some((app) => installed(app.root)))
+  /** A `node_modules` without any engine library is a tool's cache: the CLI makes `.unrun` there. */
+  const none =
+    apps.some((app) => app.missingEngineLibs.length) &&
+    apps.every((app) => !app.availableEngineLibs.length);
+  if (!none && (installed('') || apps.some((app) => installed(app.root))))
     return missingLibraries(project, workspace);
   return [
     {
       id: 'core.install',
       title: 'Install the dependencies',
       detail:
-        "The project has no node_modules: the code editor knows nothing of the engine, and the game can neither build nor play. This runs the project's package manager.",
+        "The project's dependencies are not installed: the code editor knows nothing of the engine, and the game can neither build nor play. This runs the project's package manager.",
       action: { title: 'Install dependencies', run: () => workspace.install() },
     },
   ];

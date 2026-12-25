@@ -30,7 +30,9 @@ const setup = ({ apply = true, repository = false } = {}) => {
   services.provide(CoreServices.Extensions, extensions);
   services.provide(CoreServices.ContextKeys, contextKeys);
   let onFiles: () => void = () => undefined;
+  const model = new ObservableValue<unknown>({});
   const project = {
+    model,
     fs: {
       onDidChange: (listener: () => void) => {
         onFiles = listener;
@@ -72,6 +74,7 @@ const setup = ({ apply = true, repository = false } = {}) => {
     applyChangeset,
     warn,
     files: () => onFiles(),
+    model,
   };
 };
 
@@ -112,6 +115,20 @@ describe('AdoptionService', () => {
     files();
     await vi.advanceTimersByTimeAsync(1500);
     expect(service.report.get().suggestions.map((item) => item.id)).toEqual(['run-2']);
+    service.dispose();
+  });
+
+  it('checks again a moment after an install changes the project model', async () => {
+    vi.useFakeTimers();
+    const { service, current, project, check, model } = setup();
+    let count = 0;
+    check('count', async () => [suggestion(`run-${++count}`)]);
+    current.set(project);
+    await vi.advanceTimersByTimeAsync(2000);
+    const before = count;
+    model.set({});
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(count).toBe(before + 1);
     service.dispose();
   });
 
