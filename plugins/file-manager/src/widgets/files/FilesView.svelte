@@ -4,6 +4,9 @@
   import {
     EditorServices,
     type FileEntry,
+    ObservableValue,
+    PresenceToken,
+    type PresenceUser,
     SettingsServiceToken,
     basename,
     dirname,
@@ -19,6 +22,7 @@
     Input,
     Menu,
     Tree,
+    type TreeMark,
     type WidgetInstance,
     isKeyboardMenu,
   } from '@nanoforge-dev/editor-sdk/ui';
@@ -35,6 +39,7 @@
   } from './file-tree';
   import { FileFilter, PACKAGES } from '../../filter/file-filter';
   import { fileMenu, newEntries } from '../../menu/file-menu';
+  import { presenceMarks } from '../../presence/presence-marks';
   import { current } from '../../session/file-manager-session';
   import { SETTING } from '../../settings/file-manager-settings.const';
 
@@ -45,6 +50,10 @@
   const extensions = services.get(EditorServices.Extensions);
   const contextKeys = services.get(EditorServices.ContextKeys);
   const commands = services.get(EditorServices.Commands);
+  const presence = services.tryGet(PresenceToken);
+  /** Nobody else in a hosted editor: it has no presence yet. */
+  const others = presence?.users ?? new ObservableValue<readonly PresenceUser[]>([]);
+  const own = presence?.client ?? new ObservableValue(0);
 
   const exclude = settings.observe<string[]>(SETTING.exclude);
   const showHidden = settings.observe<boolean>(SETTING.showHidden);
@@ -55,6 +64,13 @@
   const selection = $derived(service?.selection);
   const folder = $derived(service?.folder);
   const pendingDelete = $derived(service?.pendingDelete);
+  /** What a delete loses: unsaved shared text goes to the trash with the file, not to the disk. */
+  const deleteDescription = (paths: readonly string[]) => {
+    const unsaved = service?.unsavedShared(paths).length ?? 0;
+    const trash = 'They go to the project trash. Undo (Ctrl+Z) brings them back.';
+    if (!unsaved) return trash;
+    return `${unsaved === 1 ? 'A file has' : `${unsaved} files have`} unsaved shared changes, made by you or others. ${trash}`;
+  };
 
   let revision = $state(0);
   let query = $state('');
@@ -87,6 +103,9 @@
     }
     return undefined;
   };
+  const markKey = $derived(presenceMarks($others, $own));
+  const fileMarks = $derived(new Map<string, TreeMark[]>(JSON.parse(markKey)));
+  const marks = (entry: FileEntry) => (entry.kind === 'file' && fileMarks.get(entry.path)) || [];
   $effect(() => {
     const paths = [...selected];
     untrack(() => service?.select(paths));
@@ -102,7 +121,7 @@
 
   const filter = $derived(new FileFilter($exclude ?? []));
   const tree = $derived<FileTreeContext | undefined>(
-    service && { service, filter, showHidden: !!$showHidden, expanded, decorate },
+    service && { service, filter, showHidden: !!$showHidden, expanded, decorate, marks },
   );
 
   const nodes = $derived.by(() => {
@@ -258,6 +277,7 @@
               selection={$selection ?? []}
               size={$gridSize ?? 96}
               {decorate}
+              {marks}
               oncontext={(path) => (menuTarget = path ? [...($selection ?? [path])] : [])}
               onimport={(target, files) => void service.importFiles(target, files)}
             />
@@ -270,9 +290,11 @@
   <Dialog
     open={!!$pendingDelete}
     title={$pendingDelete?.length === 1
-      ? `Delete ${basename($pendingDelete[0] ?? '')} and everything in it?`
+      ? service.entry($pendingDelete[0] ?? '')?.kind === 'file'
+        ? `Delete ${basename($pendingDelete[0] ?? '')}?`
+        : `Delete ${basename($pendingDelete[0] ?? '')} and everything in it?`
       : `Delete ${$pendingDelete?.length ?? 0} items?`}
-    description="They go to the project trash. Undo (Ctrl+Z) brings them back."
+    description={deleteDescription($pendingDelete ?? [])}
     onclose={() => void service.confirmDelete(false)}
   >
     {#snippet footer()}

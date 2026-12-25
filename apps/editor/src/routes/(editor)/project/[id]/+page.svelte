@@ -19,7 +19,9 @@
     type ErrorDescription,
     errorMessage,
   } from '$lib/editor/error-description';
+  import PresenceList from '$lib/presence/PresenceList.svelte';
   import ProjectSetup from '$lib/project/ProjectSetup.svelte';
+  import GuestJoin from '$lib/share/GuestJoin.svelte';
 
   const editor = getEditor();
   /**
@@ -37,6 +39,8 @@
     description: 'Connecting to the project on the editor server.',
     progress: 0.1,
   });
+  /** A guest of a shared editor that has not picked its name yet: it can't load the project. */
+  const joining = editor.session.guest && !editor.session.user;
   /** Bumped to retry opening the project. */
   let attempt = $state(0);
 
@@ -146,6 +150,7 @@
     let provided: Disposable[] = [];
 
     const start = async () => {
+      if (joining) return;
       /** Asked with the load, not before it: a local editor asks nothing. */
       const [state, project] = await Promise.all([
         editor.session.mode === 'ONLINE'
@@ -230,9 +235,14 @@
         }}>NanoForge</a
       >
     {/snippet}
+    {#snippet presence()}
+      <PresenceList services={editor.services} />
+    {/snippet}
   </Workbench>
 {:else if error}
   <Loading {error} />
+{:else if joining}
+  <GuestJoin />
 {:else if setup}
   <ProjectSetup
     id={page.params.id!}

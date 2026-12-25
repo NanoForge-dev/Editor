@@ -143,6 +143,13 @@ catalogs:
     ts-morph:
       specifier: ^28.0.0
       version: 28.0.0
+  collab:
+    y-protocols:
+      specifier: ^1.0.7
+      version: 1.0.7
+    yjs:
+      specifier: ^13.6.33
+      version: 13.6.33
   components:
     '@fontsource/instrument-sans':
       specifier: ^5.3.0
@@ -504,6 +511,9 @@ importers:
       ts-morph:
         specifier: catalog:code
         version: 28.0.0
+      yjs:
+        specifier: catalog:collab
+        version: 13.6.33
       zod:
         specifier: catalog:libs
         version: 4.6.7
@@ -568,6 +578,9 @@ importers:
 
   packages/meta:
     dependencies:
+      '@nanoforge-dev/editor-kernel':
+        specifier: workspace:*
+        version: link:../kernel
       ts-morph:
         specifier: catalog:code
         version: 28.0.0
@@ -596,6 +609,12 @@ importers:
       '@nanoforge-dev/registry':
         specifier: catalog:libs
         version: 3.0.1
+      y-protocols:
+        specifier: catalog:collab
+        version: 1.0.7(yjs@13.6.33)
+      yjs:
+        specifier: catalog:collab
+        version: 13.6.33
     devDependencies:
       '@nanoforge-dev/editor-server-core':
         specifier: workspace:*
@@ -784,9 +803,15 @@ importers:
       unrun:
         specifier: catalog:build
         version: 0.3.1(synckit@0.11.13)
+      y-protocols:
+        specifier: catalog:collab
+        version: 1.0.7(yjs@13.6.33)
       yaml:
         specifier: catalog:server
         version: 2.9.1
+      yjs:
+        specifier: catalog:collab
+        version: 13.6.33
       zod:
         specifier: catalog:libs
         version: 4.6.7
@@ -3399,6 +3424,9 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
+  isomorphic.js@0.2.5:
+    resolution: {integrity: sha512-PIeMbHqMt4DnUP3MA/Flc0HElYjMXArsw1qwJZcm9sqR8mq3l8NYizFMty0pWwE/tzIGH3EKK5+jes5mAr85yw==}
+
   javascript-natural-sort@0.7.1:
     resolution: {integrity: sha512-nO6jcEfZWQXDhOiBtG2KvKyEptz7RVbpGP4vTD2hLBdmNQSsCiicO2Ioinv6UI4y9ukqnBpy+XZ9H6uLNgJTlw==}
 
@@ -3458,6 +3486,11 @@ packages:
   levn@0.4.1:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
+
+  lib0@0.2.121:
+    resolution: {integrity: sha512-w86wgI9XTeaTaqkl7SRAKE18in8zsPsYXmAEZZddCNj2LiqPk8x76w8ukr6Y4SroVdPJ35Bq2JqG+rJW3GR+tQ==}
+    engines: {node: '>=16'}
+    hasBin: true
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -4244,6 +4277,12 @@ packages:
       utf-8-validate:
         optional: true
 
+  y-protocols@1.0.7:
+    resolution: {integrity: sha512-YSVsLoXxO67J6eE/nV4AtFtT3QEotZf5sK5BHxFBXso7VDUT3Tx07IfA6hsu5Q5OmBdMkQVmFZ9QOA7fikWvnw==}
+    engines: {node: '>=16.0.0', npm: '>=8.0.0'}
+    peerDependencies:
+      yjs: ^13.0.0
+
   y18n@5.0.8:
     resolution: {integrity: sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA==}
     engines: {node: '>=10'}
@@ -4264,6 +4303,10 @@ packages:
   yargs@18.2.0:
     resolution: {integrity: sha512-9OpKOLeaoNFecEp7P6iYbzze/5CqWoH7N3SMs/6y1XF4nMvFMspEGZzJ6uFi9MmQwXhyzqYoSEKO3tvA3Z/o2w==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=23}
+
+  yjs@13.6.33:
+    resolution: {integrity: sha512-q/UYvr1gOk4XII+Cu1CW2dINjYqJJFifTzogEaIARznrvX7uOlHsdTEXcnOBMuIsrCGEEKdNxi74kyMLZlKVfw==}
+    engines: {node: '>=16.0.0', npm: '>=8.0.0'}
 
   yocto-queue@0.1.0:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
@@ -6109,6 +6152,8 @@ snapshots:
 
   isexe@2.0.0: {}
 
+  isomorphic.js@0.2.5: {}
+
   javascript-natural-sort@0.7.1: {}
 
   jiti@2.6.1:
@@ -6162,6 +6207,10 @@ snapshots:
     dependencies:
       prelude-ls: 1.2.1
       type-check: 0.4.0
+
+  lib0@0.2.121:
+    dependencies:
+      isomorphic.js: 0.2.5
 
   lightningcss-android-arm64@1.33.0:
     optional: true
@@ -6887,6 +6936,11 @@ snapshots:
 
   ws@8.22.2: {}
 
+  y-protocols@1.0.7(yjs@13.6.33):
+    dependencies:
+      lib0: 0.2.121
+      yjs: 13.6.33
+
   y18n@5.0.8: {}
 
   yaml@1.10.3: {}
@@ -6903,6 +6957,10 @@ snapshots:
       string-width: 8.3.0
       y18n: 5.0.8
       yargs-parser: 22.0.0
+
+  yjs@13.6.33:
+    dependencies:
+      lib0: 0.2.121
 
   yocto-queue@0.1.0: {}
 

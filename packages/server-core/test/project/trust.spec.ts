@@ -10,14 +10,14 @@ import {
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PluginsContract, ProjectsContract, RuntimeContract } from '@nanoforge-dev/editor-protocol';
 
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer } from '../../src/server/editor-server.type';
-import { createLoopbackClient } from '../../src/testing';
+import { createLoopbackClient, openTrustedProject, until } from '../../src/testing';
 
 const FIXTURES = join(import.meta.dirname, '../fixtures');
 
@@ -38,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const server of servers.splice(0)) server.dispose();
   rmSync(workspace, { recursive: true, force: true });
 });
@@ -50,6 +51,65 @@ const start = (extra: Record<string, string> = {}) => {
   servers.push(editor);
   return createLoopbackClient(editor);
 };
+
+describe('installing the dependencies', () => {
+  it.each([0, 1])(
+    'reads the engine libraries again when the install exits with %i',
+    async (code) => {
+      const root = join(workspace, 'pong');
+      writeFileSync(join(root, 'package-lock.json'), '{}');
+      /** An `npm` that installs one library: the test must not reach the network. */
+      const bin = join(workspace, 'bin');
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, 'npm'),
+        `#!/bin/sh\nmkdir -p node_modules/@nanoforge-dev/common\necho '{"version":"1.0.0"}' > node_modules/@nanoforge-dev/common/package.json\nexit ${code}\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+      const client = start();
+      const projects = client.api(ProjectsContract);
+      const id = await openTrustedProject(client, 'pong');
+      const available = async () =>
+        (await projects.model({ id })).apps.flatMap((app) => app.availableEngineLibs);
+      expect(await available()).toEqual([]);
+
+      expect(await projects.install({ id })).toEqual({ manager: 'npm', ok: code === 0 });
+      expect(await available()).toContain('@nanoforge-dev/common');
+    },
+  );
+});
+
+describe('dependencies installed outside the editor', () => {
+  it('are read, and their removal too, when a tab loads the project again', async () => {
+    const client = start();
+    const projects = client.api(ProjectsContract);
+    const id = await openTrustedProject(client, 'pong');
+    const available = async () =>
+      (await projects.model({ id })).apps.flatMap((app) => app.availableEngineLibs);
+    expect(await available()).toEqual([]);
+
+    const library = join(workspace, 'pong/node_modules/@nanoforge-dev/common');
+    mkdirSync(library, { recursive: true });
+    writeFileSync(join(library, 'package.json'), '{"version":"1.0.0"}');
+    const models: string[][] = [];
+    client.subscribe(ProjectsContract, 'model', { id }, (model) =>
+      models.push(model.apps.flatMap((app) => app.availableEngineLibs)),
+    );
+    await projects.model({ id });
+    await until(() => models.at(-1)?.includes('@nanoforge-dev/common'));
+
+    /** The same project again tells the tabs nothing. */
+    const told = models.length;
+    await projects.model({ id });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(models).toHaveLength(told);
+
+    rmSync(join(workspace, 'pong/node_modules'), { recursive: true });
+    await projects.model({ id });
+    await until(() => models.at(-1)?.length === 0);
+  });
+});
 
 describe('folder trust', () => {
   it('opens an untrusted folder without running its code, until it is trusted', async () => {

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   type Disposable,
@@ -81,7 +82,7 @@ export class OpenProject implements Disposable {
       .catch((error: unknown) => this._logger.warn('Could not empty the old trash', error));
     this._store.add(
       this.watcher.onDidChange((changes) => {
-        if (changes.some((change) => CONFIG_CHANGE.test(change.path))) this._scheduleRediscovery();
+        if (changes.some((change) => CONFIG_CHANGE.test(change.path))) this.scheduleRediscovery();
         if (changes.some((change) => change.path === NFIGNORE_FILE)) void this.fs.refreshIgnore();
       }),
     );
@@ -102,23 +103,24 @@ export class OpenProject implements Disposable {
       location: this.location,
       loader: this._loader,
     });
-    this._model.set(model);
+    if (!isDeepStrictEqual(model, this._model.get())) this._model.set(model);
     return model;
   }
 
-  dispose(): void {
-    clearTimeout(this._rediscovery);
-    this._store.dispose();
-    this.watcher.dispose();
-  }
-
-  private _scheduleRediscovery(): void {
+  /** Reads the project again in a moment, once for several calls. */
+  scheduleRediscovery(): void {
     clearTimeout(this._rediscovery);
     this._rediscovery = setTimeout(() => {
       this.rediscover().catch((error: unknown) =>
         this._logger.error(`Rediscovery of ${this.id} failed`, error),
       );
     }, 200);
+  }
+
+  dispose(): void {
+    clearTimeout(this._rediscovery);
+    this._store.dispose();
+    this.watcher.dispose();
   }
 }
 
@@ -150,6 +152,8 @@ export class ProjectRegistry implements Disposable {
     private readonly _git: GitService,
     private readonly _api: ApiClient,
     private readonly _logger: Logger,
+    /** Whether a local session may reach an open project (a guest of a share: only shared ones). */
+    private readonly _mayEnter: (session: Session, id: string) => boolean = () => true,
   ) {
     this._hashes = new FileHashes({
       maxBytes: MAX_READ_BYTES,
@@ -208,7 +212,9 @@ export class ProjectRegistry implements Disposable {
   get(session: Session, id: string): OpenProject {
     const project = this._projects.get(id);
     const allowed =
-      session.mode === 'OFFLINE' || (session.user !== null && session.projects.has(id));
+      session.mode === 'OFFLINE'
+        ? this._mayEnter(session, id)
+        : session.user !== null && session.projects.has(id);
     if (!project || !allowed) throw new RpcError('NOT_FOUND', `Project ${id} is not open`);
     this._lastUsed.set(id, Date.now());
     return project;

@@ -41,6 +41,7 @@
     "test:coverage": "vitest run --config ../../vitest.config.ts --coverage"
   },
   "dependencies": {
+    "@nanoforge-dev/editor-kernel": "workspace:*",
     "ts-morph": "catalog:code",
     "zod": "catalog:libs"
   },

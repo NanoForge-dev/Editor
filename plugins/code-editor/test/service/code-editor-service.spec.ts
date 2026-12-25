@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { notifyError } from '@nanoforge-dev/editor-sdk/ui';
+
 import { CodeEditorService } from '../../src/service/code-editor-service';
 import { SETTING } from '../../src/service/code-editor-settings.const';
 import { fakeMonaco } from '../fixtures/fake-monaco';
+import { fakeShared, fakeMonaco as sharedMonaco, textModel } from '../fixtures/fake-shared';
 
 vi.mock('../../src/monaco/monaco', () => ({
   uriOf: (path: string) => path,
@@ -16,7 +19,14 @@ vi.mock('@nanoforge-dev/editor-sdk/ui', () => ({
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-const setup = (settings: Record<string, unknown> = {}) => {
+/** Gives a fake Monaco models that take edits at offsets. */
+const takeEdits = (monaco: ReturnType<typeof fakeMonaco>) => {
+  const { Range, editor } = sharedMonaco(textModel(''));
+  Object.assign(monaco, { Range });
+  Object.assign(monaco.editor, { ...editor, getModel: () => undefined, createModel: textModel });
+};
+
+const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
   const disk = new Map([
     ['src/a.ts', { text: 'a', hash: 'a0' }],
     ['src/b.ts', { text: 'b', hash: 'b0' }],
@@ -48,7 +58,13 @@ const setup = (settings: Record<string, unknown> = {}) => {
       },
       model: { get: () => ({ apps: [] }) },
     } as never,
-    documents: { backend, register, historyContext: vi.fn(), saveAll: async () => [] } as never,
+    documents: {
+      backend,
+      register,
+      historyContext: vi.fn(),
+      saveAll: async () => [],
+      shared,
+    } as never,
     code: undefined,
     diagnostics: undefined,
     settings: {
@@ -207,5 +223,162 @@ describe('CodeEditorService', () => {
     service.applyTheme({ ...(theme as object), tokens: { 'font-code': 'Mono' } } as never);
     expect(monaco.editor.setTheme).toHaveBeenCalledTimes(3);
     expect(monaco.editor.remeasureFonts).toHaveBeenCalledTimes(1);
+  });
+
+  describe('on shared docs', () => {
+    const sharedDocs = (ready: Promise<void>) => {
+      const fake = fakeShared('a');
+      const document = { ...fake.lease.document, ready };
+      const lease = { document, dispose: vi.fn() };
+      return { fake, lease, shared: { acquire: vi.fn(() => lease) } };
+    };
+
+    it('closes the tab of a shared file at once: its text stays with the shared doc', async () => {
+      const { fake, shared } = sharedDocs(Promise.resolve());
+      const { service } = setup({}, shared);
+      await service.open('src/a.ts');
+      expect(shared.acquire).toHaveBeenCalledWith('src/a.ts');
+      fake.dirty.set(true);
+      service.requestClose(0, 'src/a.ts');
+      expect(service.closing.get()).toBeUndefined();
+      expect(service.layout.get().groups[0]?.tabs).toEqual([]);
+    });
+
+    it('holds automatic saves while the server is away, without an error, and saves after', async () => {
+      const { fake, shared } = sharedDocs(Promise.resolve());
+      const { service, monaco } = setup(
+        {
+          [SETTING.autoSaveAfterDelay]: true,
+          [SETTING.autoSaveDelayMs]: 1000,
+          [SETTING.autoSaveOnFocusLoss]: true,
+        },
+        shared,
+      );
+      await service.open('src/a.ts');
+      vi.mocked(notifyError).mockClear();
+      vi.useFakeTimers();
+      fake.connected.set(false);
+      fake.dirty.set(true);
+      monaco.models.get('src/a.ts')!.type('1');
+      await vi.advanceTimersByTimeAsync(5000);
+      service.focusLost();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(notifyError).not.toHaveBeenCalled();
+
+      /** Asked for: it says that it could not. */
+      await service.save('src/a.ts');
+      expect(notifyError).toHaveBeenCalledOnce();
+      expect(fake.save).not.toHaveBeenCalled();
+
+      fake.connected.set(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fake.save).toHaveBeenCalledOnce();
+      vi.useRealTimers();
+    });
+
+    it('leaves the unsaved text of others alone when it opens a file with autosave on', async () => {
+      const { fake, shared } = sharedDocs(Promise.resolve());
+      const { service } = setup(
+        { [SETTING.autoSaveAfterDelay]: true, [SETTING.autoSaveDelayMs]: 0 },
+        shared,
+      );
+      fake.dirty.set(true);
+      await service.open('src/a.ts');
+      await flush();
+      await flush();
+      expect(fake.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['merges it in the same doc', 'g1', 'mine theirs a', undefined],
+      ['asks when the doc is another one', 'g2', 'theirs a', 'mine a'],
+    ])(
+      'keeps text the server never got when its file is renamed: %s',
+      async (_, to, text, kept) => {
+        const old = fakeShared('a');
+        const next = fakeShared('theirs a', { hash: 'h0', dirty: true }, to);
+        const shared = { acquire: (path: string) => (path === 'src/a.ts' ? old : next).lease };
+        const { service, monaco, disk } = setup({}, shared);
+        takeEdits(monaco);
+        await service.open('src/a.ts');
+        old.connected.set(false);
+        old.dirty.set(true);
+        service.document('src/a.ts')!.applyEdits([{ start: 0, end: 0, text: 'mine ' }], undefined);
+        disk.set('src/moved.ts', { text: 'a', hash: 'a0' });
+        old.move('src/moved.ts');
+        await flush();
+
+        const document = service.document('src/moved.ts')!;
+        expect(document.getText()).toBe(text);
+        expect(document.conflict.get()?.diskText).toBe(kept);
+      },
+    );
+
+    it('keeps asking about a kept text when its file is renamed', async () => {
+      const old = fakeShared('a');
+      const next = fakeShared('a');
+      const shared = { acquire: (path: string) => (path === 'src/a.ts' ? old : next).lease };
+      const { service, monaco, disk } = setup({}, shared);
+      takeEdits(monaco);
+      await service.open('src/a.ts');
+      old.reset('new');
+      expect(service.document('src/a.ts')?.conflict.get()?.diskText).toBe('a');
+      disk.set('src/moved.ts', { text: 'a', hash: 'a0' });
+      old.move('src/moved.ts');
+      await flush();
+      expect(service.document('src/moved.ts')?.conflict.get()).toMatchObject({
+        diskText: 'a',
+        shared: true,
+      });
+    });
+
+    it('follows a file another session renamed, whatever the changes on disk say', async () => {
+      const docs = new Map<string, ReturnType<typeof fakeShared>>();
+      let join = () => {};
+      const moved = new Promise<void>((resolve) => (join = resolve));
+      const shared = {
+        acquire: (path: string) => {
+          const fake = fakeShared('a');
+          docs.set(path, fake);
+          const ready = path === 'src/a.ts' ? Promise.resolve() : moved;
+          return {
+            document: Object.assign(fake.lease.document, { ready }),
+            dispose: vi.fn(),
+          };
+        },
+      };
+      const { service, monaco, disk, change } = setup({}, shared);
+      takeEdits(monaco);
+      await service.open('src/a.ts');
+      docs.get('src/a.ts')!.dirty.set(true);
+
+      disk.set('src/moved.ts', { text: 'a', hash: 'a0' });
+      docs.get('src/a.ts')!.move('src/moved.ts');
+      /** The watcher tells the creation and the deletion apart: neither closes the tab. */
+      change('src/moved.ts', 'created');
+      change('src/a.ts', 'deleted');
+      service.document('src/a.ts')!.applyEdits([{ start: 1, end: 1, text: ' typed' }], undefined);
+      join();
+      await flush();
+
+      expect(service.layout.get().groups[0]).toEqual({
+        tabs: ['src/moved.ts'],
+        active: 'src/moved.ts',
+      });
+      expect(service.document('src/a.ts')).toBeUndefined();
+      expect(service.document('src/moved.ts')?.getText()).toBe('a typed');
+      expect(service.document('src/moved.ts')?.conflict.get()).toBeUndefined();
+    });
+
+    it('opens a file the server does not share on its own', async () => {
+      const refused = Promise.reject(new Error('not a text file'));
+      refused.catch(() => undefined);
+      const { lease, shared } = sharedDocs(refused);
+      const { service, register } = setup({}, shared);
+      await service.open('src/a.ts');
+      expect(lease.dispose).toHaveBeenCalled();
+      expect(service.document('src/a.ts')?.getText()).toBe('a');
+      expect(register).toHaveBeenCalledOnce();
+    });
   });
 });

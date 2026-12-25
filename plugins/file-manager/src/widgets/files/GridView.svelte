@@ -1,6 +1,11 @@
 <script lang="ts">
   import { type FileEntry, basename, dirname } from '@nanoforge-dev/editor-sdk';
-  import { type FileDecoration, Icon, IconButton } from '@nanoforge-dev/editor-sdk/ui';
+  import {
+    type FileDecoration,
+    Icon,
+    IconButton,
+    type TreeMark,
+  } from '@nanoforge-dev/editor-sdk/ui';
 
   import type { FileManagerService } from '../../service/file-manager-service';
 
@@ -12,11 +17,13 @@
     size: number;
     /** Marks from other plugins (git status…). */
     decorate: (entry: FileEntry) => FileDecoration | undefined;
+    /** Who else has a file open. */
+    marks: (entry: FileEntry) => readonly TreeMark[];
     oncontext: (path: string | undefined) => void;
     onimport: (folder: string, files: File[]) => void;
   }
 
-  const { service, folder, entries, selection, size, decorate, oncontext, onimport }: Props =
+  const { service, folder, entries, selection, size, decorate, marks, oncontext, onimport }: Props =
     $props();
 
   const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
@@ -233,9 +240,18 @@
       {#if decorate(entry)}
         {@const decoration = decorate(entry)!}
         <span class="mark" data-tone={decoration.tone} title={decoration.tooltip}
-          >{decoration.badge}</span
+          ><span aria-hidden={decoration.tooltip ? 'true' : undefined}>{decoration.badge}</span
+          >{#if decoration.tooltip}<span class="nf-visually-hidden">{decoration.tooltip}</span
+            >{/if}</span
         >
       {/if}
+      {#each marks(entry) as mark, index (index)}
+        <span class="presence" style:background={mark.color} title={mark.label}
+          ><span aria-hidden="true">{mark.text}</span><span class="nf-visually-hidden"
+            >{mark.label}</span
+          ></span
+        >
+      {/each}
     </div>
   {:else}
     <p class="empty">This folder is empty. Drop files here to import them.</p>
@@ -306,6 +322,17 @@
     font-size: var(--nf-font-size-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .presence {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
   }
   .mark {
     font-size: var(--nf-font-size-xs, 11px);

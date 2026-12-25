@@ -20,7 +20,7 @@ export const implementProjectsRpc = (
   router: RpcRouter<RequestContext>,
   deps: CoreRpcDependencies,
 ): Disposable => {
-  const { env, projects, templates, setup } = deps;
+  const { env, projects, templates, setup, share } = deps;
 
   /** Tutorial projects being made, by folder name: a second call waits for the first. */
   const tutorials = new Map<string, Promise<void>>();
@@ -74,15 +74,18 @@ export const implementProjectsRpc = (
   return router.implement(ProjectsContract, {
     methods: {
       open: async (ref, { session }) => {
+        share.requireHost(session, 'Opening a folder');
         const project = await projects.open(session, ref);
         return { id: project.id, name: project.name, trusted: project.trusted };
       },
-      locate: async ({ path }) => {
+      locate: async ({ path }, { session }) => {
+        share.requireHost(session, 'Opening a folder');
         await projects.locate(path);
         return null;
       },
       isTrusted: ({ id }, { session }) => projects.get(session, id).trusted,
       trust: async ({ id }, { session }) => {
+        share.requireHost(session, 'Trusting a folder');
         await projects.trustProject(projects.get(session, id));
         return null;
       },
@@ -91,7 +94,15 @@ export const implementProjectsRpc = (
         await projects.forget(requireUser(context), id);
         return null;
       },
-      model: ({ id }, { session }) => projects.get(session, id).model.get(),
+      model: ({ id }, { session }) => {
+        const project = projects.get(session, id);
+        /**
+         * Libraries installed or removed from a terminal, unseen by the watcher: read again at each
+         * load, and the model stream brings the news.
+         */
+        if (env.mode === 'OFFLINE') project.scheduleRediscovery();
+        return project.model.get();
+      },
       install: async ({ id }, { session }) => {
         if (env.mode !== 'OFFLINE')
           throw new RpcError('FORBIDDEN', 'Dependencies are installed in local editors only');
@@ -101,9 +112,15 @@ export const implementProjectsRpc = (
         const manager = packageManagerOf(root);
         if (!manager) return { manager: null, ok: false };
         const result = await deps.cli.exec(manager, ['install'], { cwd: root }).done;
+        /**
+         * The watcher ignores `node_modules`: the engine libraries are read again here, after an
+         * error too (a failed script may leave them installed).
+         */
+        await open.rediscover();
         return { manager, ok: result.exitCode === 0 };
       },
       create: async ({ template, ...options }, { session }) => {
+        share.requireHost(session, 'Creating a project');
         if (env.mode !== 'OFFLINE')
           throw new RpcError('FORBIDDEN', 'Create projects from the NanoForge website');
         const { name } = options;
@@ -142,6 +159,7 @@ export const implementProjectsRpc = (
         return { id: project.id, name: project.name, trusted: project.trusted };
       },
       createTutorial: async ({ name, install }, { session }) => {
+        share.requireHost(session, 'Creating a project');
         if (env.mode !== 'OFFLINE')
           throw new RpcError('FORBIDDEN', 'The tutorial project is made by local editors');
         let making = tutorials.get(name);

@@ -354,7 +354,8 @@ export class CodeService implements Disposable {
               change.type !== 'deleted' &&
               change.kind === 'file' &&
               isCodeFile(change.path) &&
-              !this._options.documents.get(change.path),
+              /** An open file's edits come from its document, but not that it now exists. */
+              (change.type === 'created' || !this._options.documents.get(change.path)),
           );
           if (updated.length) {
             await engine.setFiles(

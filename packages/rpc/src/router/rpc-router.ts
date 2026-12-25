@@ -49,7 +49,7 @@ export class RpcRouter<Ctx extends object> {
           implementation.streams as Record<string, StreamEntry<Ctx>['handler']> | undefined
         )?.[name];
         if (!handler) throw new Error(`Missing stream handler for ${contract.namespace}.${name}`);
-        register(this._streams, name, { definition, handler });
+        register(this._streams, name, { namespace: contract.namespace, definition, handler });
       }
     } catch (error) {
       unregister();

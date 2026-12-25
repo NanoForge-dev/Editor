@@ -12,7 +12,16 @@
   import Tooltip from '../../components/tooltip.svelte';
   import MenuBarMenu from './MenuBarMenu.svelte';
 
-  const { layout: current, brand }: { layout: Layout; brand?: Snippet } = $props();
+  const {
+    layout: current,
+    brand,
+    presence,
+  }: {
+    layout: Layout;
+    brand?: Snippet;
+    /** Who else is on the project, before the run tools. */
+    presence?: Snippet;
+  } = $props();
   const context = getWorkbenchContext();
   const menuBar = context.extensions.observe(MENU_BAR);
   const toolbar = context.extensions.observe(TOOLBAR_ITEMS);
@@ -124,18 +133,21 @@
     {/each}
   </div>
 
-  <div class="end" role="toolbar" aria-label="Run">
-    {#each tools as { item, label, pressed } (item.id)}
-      <IconButton
-        icon={item.icon}
-        {label}
-        {pressed}
-        onclick={() =>
-          context.commands
-            .execute(item.command, ...(item.args ?? []))
-            .catch((error: unknown) => context.logger.error(`${item.command} failed`, error))}
-      />
-    {/each}
+  <div class="trail">
+    {@render presence?.()}
+    <div class="end" role="toolbar" aria-label="Run">
+      {#each tools as { item, label, pressed } (item.id)}
+        <IconButton
+          icon={item.icon}
+          {label}
+          {pressed}
+          onclick={() =>
+            context.commands
+              .execute(item.command, ...(item.args ?? []))
+              .catch((error: unknown) => context.logger.error(`${item.command} failed`, error))}
+        />
+      {/each}
+    </div>
   </div>
 </header>
 
@@ -151,13 +163,14 @@
     background: var(--nf-color-bg);
   }
   .start,
+  .trail,
   .end {
     display: flex;
     align-items: center;
     gap: var(--nf-space-2);
     min-width: 0;
   }
-  .end {
+  .trail {
     justify-content: flex-end;
   }
   .menus {

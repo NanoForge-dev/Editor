@@ -14,11 +14,17 @@ const hostname = (host: string): string => {
  * its own name as `Host` (and as `Origin`, so the origin check alone passes): a local editor only
  * answers to loopback names and `ALLOWED_HOSTS`. A hosted one checks `ALLOWED_HOSTS` when set.
  */
-export const hostAllowed = (env: EditorEnv, host: string | null): boolean => {
+export const hostAllowed = (
+  env: EditorEnv,
+  host: string | null,
+  /** More names, for now: the LAN addresses of a shared local editor. */
+  extra: readonly string[] = [],
+): boolean => {
   if (!host) return false;
   const name = hostname(host);
   const allowed = [
     ...env.allowedHosts,
+    ...extra,
     ...env.allowedOrigins.flatMap((origin) => {
       try {
         return [new URL(origin).hostname.toLowerCase()];

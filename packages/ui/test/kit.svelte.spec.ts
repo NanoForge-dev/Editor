@@ -129,6 +129,36 @@ const bigTree = (): TreeNode[] =>
   }));
 
 describe('Tree', () => {
+  it('reads what the sign of a row means instead of the sign, and a plain detail as it is', async () => {
+    const nodes = [
+      { id: 'a', label: 'a.ts', detail: '●', detailTitle: 'Unsaved shared changes' },
+      { id: 'b', label: 'b.ts', detail: 'hidden' },
+    ];
+    const screen = await render(TreeHarness, { nodes });
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'a.ts Unsaved shared changes', exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'b.ts hidden', exact: true }))
+      .toBeVisible();
+  });
+
+  it('reads the words of a mark with its row, and shows its letter', async () => {
+    const screen = await render(TreeHarness, {
+      nodes: [
+        {
+          id: 'main.ts',
+          label: 'main.ts',
+          marks: [{ text: 'A', color: '#1d73c9', label: 'Open by ada' }],
+        },
+      ],
+    });
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'main.ts Open by ada' }))
+      .toBeInTheDocument();
+    await expect.element(screen.getByText('A', { exact: true })).toBeVisible();
+  });
+
   it('only renders visible rows of large trees', async () => {
     const screen = await render(TreeHarness, { nodes: bigTree() });
     /** Focuses the first row. */

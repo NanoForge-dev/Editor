@@ -21,11 +21,12 @@ const editorText = (page: Page) =>
 const openScratch = async (page: Page, name: string) => {
   await openProject(page, 'game');
   await page.waitForURL(/\/project\//);
+  /** A row can end with a mark (unsaved shared changes inside): match the name's start. */
   for (const folder of ['apps', 'client', 'src', 'scratch']) {
-    await page.getByRole('treeitem', { name: folder, exact: true }).click();
+    await page.getByRole('treeitem', { name: new RegExp(`^${folder}( |$)`) }).click();
     await page.keyboard.press('ArrowRight');
   }
-  await page.getByRole('treeitem', { name: `${name}.ts`, exact: true }).dblclick();
+  await page.getByRole('treeitem', { name: new RegExp(`^${name}\\.ts( |$)`) }).dblclick();
   await expect(page.getByRole('tab', { name: 'Script' })).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => editorText(page), { timeout: 30_000 }).toContain('NanoforgeFactory');
   await page.locator('.monaco-editor .view-lines').first().click();
@@ -56,9 +57,40 @@ test('edits, marks, saves and restores unsaved changes', async ({ page }) => {
   await expect.poll(() => editorText(page), { timeout: 30_000 }).toContain('kept across reloads');
   await expect(dirty).toBeVisible();
   expect(onDisk('edit')).not.toContain('kept across reloads');
+  /** The shared doc keeps unsaved text on the server, past this test: none is left. */
+  await page.locator('.monaco-editor .view-lines').first().click();
+  await page.keyboard.press('Control+s');
+  await expect(dirty).toBeHidden();
 });
 
-test('asks before closing a tab with unsaved changes from the keyboard', async ({ page }) => {
+test('closing a tab with a middle click pastes nothing into the next one', async ({ page }) => {
+  await openScratch(page, 'focus');
+  const row = (name: string) =>
+    page.getByRole('treeitem', { name: new RegExp(`^${name}\\.ts( |$)`) });
+  await row('close').dblclick();
+  const tab = page.getByRole('tab', { name: /close\.ts/ });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  /** On Linux a middle click pastes the last selection: here the name the rename box selects. */
+  await row('focus').click();
+  await page.keyboard.press('F2');
+  await expect(page.getByRole('textbox', { name: 'New name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  await page.locator('.monaco-editor .view-lines').first().click();
+  await tab.click({ button: 'middle' });
+  await expect(tab).toHaveCount(0);
+  await expect(
+    page.locator('.monaco-editor textarea, .monaco-editor .native-edit-context').first(),
+  ).toBeFocused();
+  /** The paste comes after the tab closed: typed then undone, a character shows it had time to. */
+  await page.keyboard.type('x');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(0);
+});
+
+test('closes a tab with unsaved shared changes at once from the keyboard, keeping them', async ({
+  page,
+}) => {
   await openScratch(page, 'close');
   const tab = page.getByRole('tab', { name: /close\.ts/ });
   await typeAtEnd(page, '\nexport const unsaved = 1;');
@@ -69,23 +101,22 @@ test('asks before closing a tab with unsaved changes from the keyboard', async (
     '-1',
   );
 
+  /** The text stays with the shared doc (ADR 0008): nothing to ask, nothing lost. */
   await page.keyboard.press('Alt+w');
-  const dialog = page.getByRole('dialog', { name: 'Save changes to close.ts?' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(tab).toBeVisible();
-  await expect(tab.getByLabel('Unsaved changes')).toBeVisible();
-
-  await page.locator('.monaco-editor .view-lines').first().click();
-  await page.keyboard.press('Alt+w');
-  await page
-    .getByRole('dialog', { name: 'Save changes to close.ts?' })
-    .getByRole('button', {
-      name: "Don't save",
-    })
-    .click();
   await expect(tab).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Save changes to close.ts?' })).toHaveCount(0);
   expect(onDisk('close')).not.toContain('unsaved');
+  await expect(
+    page.getByRole('treeitem', { name: /^close\.ts/ }).getByTitle('Unsaved shared changes'),
+  ).toBeVisible();
+
+  await page.getByRole('treeitem', { name: /^close\.ts/ }).dblclick();
+  await expect.poll(() => editorText(page)).toContain('export const unsaved = 1;');
+  await expect(tab.getByLabel('Unsaved changes')).toBeVisible();
+  await page.locator('.monaco-editor .view-lines').first().click();
+  await page.keyboard.press('Control+s');
+  await expect(tab.getByLabel('Unsaved changes')).toBeHidden();
+  expect(onDisk('close')).toContain('export const unsaved = 1;');
 });
 
 test('goes to the definition of an engine API, read-only', async ({ page }) => {
@@ -119,6 +150,10 @@ test("formats with the project's Prettier and organizes imports", async ({ page 
   await page.keyboard.press('Shift+Alt+O');
   await expect.poll(() => editorText(page), { timeout: 20_000 }).not.toContain('Library');
   await expect.poll(() => editorText(page)).toContain('NanoforgeFactory');
+  await page.keyboard.press('Control+s');
+  await expect(
+    page.getByRole('tab', { name: /format\.ts/ }).getByLabel('Unsaved changes'),
+  ).toBeHidden();
 });
 
 test('splits the editor to show two files side by side', async ({ page }) => {
@@ -133,33 +168,23 @@ test('splits the editor to show two files side by side', async ({ page }) => {
   await expect(groups).toHaveCount(1);
 });
 
-test('asks what to do when a file changes on disk during unsaved edits', async ({ page }) => {
+test('merges a change on disk into unsaved edits, and says so', async ({ page }) => {
   await openScratch(page, 'conflict');
+  const dirty = page.getByRole('tab', { name: /conflict\.ts/ }).getByLabel('Unsaved changes');
   await typeAtEnd(page, '\n// mine');
-  await page.waitForTimeout(500);
-  writeFileSync(join(GAME, SCRATCH, 'conflict.ts'), `${onDisk('conflict')}// theirs\n`);
+  await expect(dirty).toBeVisible();
+  writeFileSync(join(GAME, SCRATCH, 'conflict.ts'), `// theirs\n${onDisk('conflict')}`);
 
-  const banner = page.getByRole('alert').filter({ hasText: 'changed on disk' });
-  await expect(banner).toBeVisible({ timeout: 15_000 });
-  await banner.getByRole('button', { name: 'Compare' }).click();
-  await expect(page.locator('.monaco-diff-editor')).toBeVisible();
-  await banner.getByRole('button', { name: 'Keep mine' }).click();
-  await expect(banner).toBeHidden();
+  /** A shared file merges (ADR 0008): no conflict banner, a notification. */
+  await expect(page.getByText('conflict.ts changed on disk')).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => editorText(page)).toContain('// theirs');
+  expect(await editorText(page)).toContain('// mine');
+  await expect(page.getByRole('alert').filter({ hasText: 'changed on disk' })).toHaveCount(0);
 
   await page.locator('.monaco-editor .view-lines').first().click();
   await page.keyboard.press('Control+s');
-  await expect.poll(() => onDisk('conflict')).toContain('// mine');
-  expect(onDisk('conflict')).not.toContain('// theirs');
-
-  /**
-   * The closed diff editor's services are disposed: suggestions in the editor still work (they
-   * threw "InstantiationService has been disposed", caught by the page error fixture).
-   */
-  await typeAtEnd(page, '\nNanoforgeFac');
-  await page.keyboard.press('Control+Space');
-  await expect(page.locator('.suggest-widget')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+z');
+  await expect(dirty).toBeHidden();
+  expect(onDisk('conflict')).toMatch(/^\/\/ theirs\n[\s\S]*\/\/ mine$/);
 });
 
 test('autosaves after a delay when the setting is on', async ({ page }) => {
@@ -194,7 +219,7 @@ test('saves on focus loss, formatting on save', async ({ page }) => {
   try {
     await openScratch(page, 'focus');
     await typeAtEnd(page, '\nexport const   later   =   2');
-    await page.getByRole('treeitem', { name: 'focus.ts', exact: true }).click();
+    await page.getByRole('treeitem', { name: /^focus\.ts( |$)/ }).click();
     await expect
       .poll(() => onDisk('focus'), { timeout: 10_000 })
       .toContain('export const later = 2;');

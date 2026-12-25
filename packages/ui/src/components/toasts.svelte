@@ -92,7 +92,7 @@
   }
   .toast {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: var(--nf-space-2);
     align-items: start;
     padding: var(--nf-space-2) var(--nf-space-2) var(--nf-space-2) var(--nf-space-3);
@@ -122,6 +122,10 @@
   }
   .success .icon {
     color: var(--nf-color-success);
+  }
+  /** A long link breaks rather than pushing the Dismiss button off the window. */
+  .body {
+    overflow-wrap: anywhere;
   }
   .message {
     margin: 2px 0 0;

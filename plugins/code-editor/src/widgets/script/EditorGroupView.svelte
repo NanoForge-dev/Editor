@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** The group that told the others last: only it clears what it told. */
+  let teller: object | undefined;
+</script>
+
 <script lang="ts">
   import type { editor as MonacoEditor } from 'monaco-editor';
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -12,12 +17,14 @@
     moveTabFocus,
   } from '@nanoforge-dev/editor-sdk/ui';
 
-  import type { EditorDocument } from '../../document/editor-document';
+  import type { CodeDocument } from '../../document/editor-document.type';
   import type { CodeEditorService } from '../../service/code-editor-service';
   import type { EditorGroup } from '../../service/code-editor.type';
   import { SETTING } from '../../service/code-editor-settings.const';
   import { disposeDiffEditor } from '../../monaco/dispose-diff-editor';
   import type { Monaco } from '../../monaco/monaco';
+  import { followRemoteCursors, selectionOf } from '../../presence/remote-cursors';
+  import { presence } from '../../session/code-editor-session';
 
   interface Props {
     service: CodeEditorService;
@@ -44,7 +51,7 @@
   /** Bumped when a document's dirty or conflict state changes (tab markers, banner). */
   let revision = $state(0);
 
-  const documentOf = (path: string | undefined): EditorDocument | undefined => {
+  const documentOf = (path: string | undefined): CodeDocument | undefined => {
     void revision;
     void loaded;
     return path ? service.document(path) : undefined;
@@ -118,6 +125,39 @@
     return () => {
       settings.forEach((unsubscribe) => unsubscribe());
       reveal.dispose();
+    };
+  });
+
+  /** The other tabs' cursors on the file shown here. */
+  $effect(() => {
+    const others = $presence;
+    if (!others || !editor) return;
+    /** `active`, not `shown`: the editor tells its new model before `shown` follows. */
+    const follower = followRemoteCursors(editor, monaco, others, () => active?.uri);
+    return () => follower.dispose();
+  });
+
+  /** The focused group tells the others which file this tab shows and where its cursor is. */
+  $effect(() => {
+    const others = $presence;
+    const view = editor;
+    if (!others || !view || !focused) return;
+    const me = {};
+    const tell = () => {
+      teller = me;
+      const file = untrack(() => active?.uri);
+      others.update({ file: file ?? null, selection: file ? selectionOf(view) : null });
+    };
+    tell();
+    const selection = view.onDidChangeCursorSelection(tell);
+    const model = view.onDidChangeModel(tell);
+    return () => {
+      selection.dispose();
+      model.dispose();
+      /** A group on the left that takes the focus tells before this one is cleaned up. */
+      if (teller !== me) return;
+      teller = undefined;
+      others.update({ file: null, selection: null });
     };
   });
 
@@ -219,6 +259,7 @@
         title={path}
         onclick={() => select(path)}
         onauxclick={(event) => event.button === 1 && requestClose(path)}
+        onmouseup={(event) => event.button === 1 && event.preventDefault()}
         aria-keyshortcuts="Delete"
         onkeydown={(event) => {
           if (moveTabFocus(event)) return;
@@ -255,9 +296,11 @@
     <div class="banner" role="alert">
       <Icon name="triangle-alert" size={16} />
       <p>
-        {conflict.diskText === null
-          ? `${basename(active.uri)} was deleted on disk while you had unsaved changes.`
-          : `${basename(active.uri)} changed on disk while you had unsaved changes.`}
+        {conflict.shared
+          ? `This browser kept unsaved changes to ${basename(active.uri)} that the shared text does not have.`
+          : conflict.diskText === null
+            ? `${basename(active.uri)} was deleted on disk while you had unsaved changes.`
+            : `${basename(active.uri)} changed on disk while you had unsaved changes.`}
       </p>
       {#if conflict.diskText !== null}
         <Button size="sm" onclick={() => (comparing = !comparing)}>
@@ -266,7 +309,9 @@
       {/if}
       <Button size="sm" variant="primary" onclick={() => active.keepMine()}>Keep mine</Button>
       {#if conflict.diskText !== null}
-        <Button size="sm" onclick={() => active.loadDisk()}>Load disk version</Button>
+        <Button size="sm" onclick={() => active.loadDisk()}>
+          {conflict.shared ? 'Take the shared one' : 'Load disk version'}
+        </Button>
       {/if}
     </div>
   {/if}

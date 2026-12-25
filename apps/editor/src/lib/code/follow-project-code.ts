@@ -12,6 +12,7 @@ import {
   DocumentEditorSchema,
   DocumentService,
   DocumentServiceToken,
+  type SharedDocuments,
   createBrowserWorker,
   editorsFor,
   isCodeFile,
@@ -32,6 +33,7 @@ import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { FILE_ACTIONS, type NotificationService } from '@nanoforge-dev/editor-ui';
 
 import { indexedDbHistoryStore } from '../history/indexed-db-history-store';
+import { contributeSharedMarks } from './shared-marks';
 
 export interface CodeServices extends Disposable {
   /** Reloads a plugin's worker entry (dev plugins rebuilt). */
@@ -46,6 +48,9 @@ export const followProjectCode = (options: {
   services: Container;
   projects: ProjectService;
   rpc: RpcClient;
+  /** Files are edited live together (ADR 0008): a local editor, for now. */
+  /** The class sharing files (ADR 0008), loaded with Yjs only by an editor that shares them. */
+  sharedDocuments?: typeof SharedDocuments;
   plugins: PluginHost;
   notifications: NotificationService;
   history: HistoryService;
@@ -57,6 +62,8 @@ export const followProjectCode = (options: {
   store.add(services.provide(DiagnosticsServiceToken, diagnostics));
   const current = store.add(new MutableDisposable<DisposableStore>());
   let code: CodeService | undefined;
+  const commands = services.get(CoreServices.Commands);
+  const extensions = services.get(CoreServices.Extensions);
 
   const workerEntries = () =>
     options.plugins
@@ -73,9 +80,13 @@ export const followProjectCode = (options: {
       current.clear();
       if (!project) return;
       const scope = new DisposableStore();
+      const shared = options.sharedDocuments
+        ? scope.add(new options.sharedDocuments(options.rpc, project.id))
+        : undefined;
       const documents = scope.add(
-        new DocumentService(projectFsBackend(project.fs), options.history),
+        new DocumentService(projectFsBackend(project.fs), options.history, shared),
       );
+      if (shared) scope.add(contributeSharedMarks(extensions, shared));
       scope.add(
         options.history.registerDeserializer(DOCUMENT_EDITS, (data, label) =>
           documents.restoreEditCommand(data, label),
@@ -129,9 +140,6 @@ export const followProjectCode = (options: {
       current.value = scope;
     }),
   });
-
-  const commands = services.get(CoreServices.Commands);
-  const extensions = services.get(CoreServices.Extensions);
 
   store.add(
     options.plugins.registerContributionHandler<z.output<typeof DocumentEditorSchema>[]>({

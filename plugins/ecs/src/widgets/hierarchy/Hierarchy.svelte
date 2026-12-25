@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { EditorServices, documentHistoryId } from '@nanoforge-dev/editor-sdk';
+  import {
+    EditorServices,
+    ObservableValue,
+    PresenceToken,
+    type PresenceUser,
+    documentHistoryId,
+  } from '@nanoforge-dev/editor-sdk';
   import {
     ContextMenu,
     type DropPosition,
@@ -10,6 +16,7 @@
     type MenuEntry,
     Select,
     Tree,
+    type TreeMark,
     type TreeNode,
     type WidgetInstance,
   } from '@nanoforge-dev/editor-sdk/ui';
@@ -17,6 +24,7 @@
   import { EcsServiceToken } from '../../service/ecs-service';
   import type { LiveSource } from '../../live/live.type';
   import { LiveServiceToken, pendingCount } from '../../live/live-service';
+  import { entityMarks } from '../../presence/presence-marks';
   import { MoveGuard } from '../move-guard';
   import InheritedEntitiesTree from './InheritedEntitiesTree.svelte';
   import LiveEntitiesTree from './LiveEntitiesTree.svelte';
@@ -37,6 +45,11 @@
   const selection = ecs.selection;
   // svelte-ignore state_referenced_locally
   const live = instance.services.get(LiveServiceToken);
+  // svelte-ignore state_referenced_locally
+  const presence = instance.services.tryGet(PresenceToken);
+  /** Nobody else in a hosted editor: it has no presence yet. */
+  const others = presence?.users ?? new ObservableValue<readonly PresenceUser[]>([]);
+  const own = presence?.client ?? new ObservableValue(0);
   const entityActions = ecs.entityActions;
   // svelte-ignore state_referenced_locally
   const contextKeys = instance.services.get(EditorServices.ContextKeys);
@@ -73,6 +86,8 @@
   let tree = $state<{ rename: (id: string) => void }>();
 
   const CODE_PREFIX = 'code:';
+  const markKey = $derived(entityMarks($others, $own, $location?.path));
+  const entityMarkMap = $derived(new Map<string, TreeMark[]>(JSON.parse(markKey)));
   const nodes = $derived.by((): TreeNode[] => {
     const query = filter.trim().toLowerCase();
     const matches = (name: string, components: readonly string[]) =>
@@ -86,12 +101,16 @@
           entity.components.map((component) => component.className ?? ''),
         ),
       )
-      .map((entity) => ({
-        id: entity.name,
-        label: entity.name,
-        icon: 'box',
-        detail: entity.components.map((component) => component.className ?? '…').join(', '),
-      }));
+      .map((entity) => {
+        const marks = entityMarkMap.get(entity.name) ?? [];
+        return {
+          id: entity.name,
+          label: entity.name,
+          icon: 'box',
+          detail: entity.components.map((component) => component.className ?? '…').join(', '),
+          ...(marks.length && { marks }),
+        };
+      });
     const codeOnly = query
       ? []
       : ($model?.codeOnly ?? []).map((entry) => ({
