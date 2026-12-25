@@ -191,6 +191,19 @@ describe('CodeService', () => {
     code.dispose();
   });
 
+  it('knows a new file whose document opened before the project heard of it', async () => {
+    const { documents, code } = setup();
+    await code.engine();
+    const path = 'checks/opened-first.ts';
+    documents.register(fakeDocument(path, 'export const unsaved = 1;\n'));
+    await project.fs.write(path, 'export const saved = 1;\n');
+    const engine = await code.engine();
+    await vi.waitFor(async () =>
+      expect((await engine.symbols(path)).map((symbol) => symbol.name)).toEqual(['unsaved']),
+    );
+    code.dispose();
+  });
+
   it('starts a new worker after a failed start', async () => {
     const { code } = setup();
     let starts = 0;
