@@ -142,8 +142,11 @@ describe('SharedDocument', () => {
     const copy = one.document.copy()!;
 
     /** Another tab of the browser has the copy first: the text is there once when it is back. */
+    expect(two.document.combine(copy)?.text).toBe(one.document.text);
+    expect(two.document.text).not.toContain('offline');
     expect(two.document.merge(copy)).toBe(true);
     expect(two.document.merge(copy)).toBe(true);
+    expect(two.document.combine(copy)?.text).toBe(two.document.text);
     await until(() => one.document.connected.get(), 10_000);
     await until(() => two.document.text.startsWith('offline '));
     expect(one.document.text).toBe(two.document.text);
@@ -255,10 +258,10 @@ const scripted = (text: string) => {
   } as unknown as RpcClient;
   const document = new SharedDocument(rpc, 'p', 'a.ts');
   owned.push(document);
-  const welcome = () =>
+  const welcome = (generation = 'g1') =>
     play({
       type: 'welcome',
-      generation: 'g1',
+      generation,
       hash: 'h',
       dirty: false,
       vector: Y.encodeStateVector(server),
@@ -274,6 +277,15 @@ const scripted = (text: string) => {
 };
 
 describe('SharedDocument on a scripted server', () => {
+  it('fails the saves asked for a text another doc replaces', async () => {
+    const { document, welcome, sync } = scripted('hello');
+    welcome();
+    sync();
+    const saving = document.save();
+    welcome('g2');
+    await expect(saving).rejects.toThrow(/was not saved/);
+  });
+
   it('sends an edit typed between the welcome and the sync, so the next one builds on it', () => {
     const { document, welcome, sync, receive } = scripted('hello');
     welcome();

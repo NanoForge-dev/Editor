@@ -214,6 +214,20 @@ export class SharedDocument implements Disposable {
     return { generation: this._generation, update: Y.encodeStateAsUpdate(this._doc) };
   }
 
+  /** The text and the doc with what a copy adds, changing nothing. Undefined for another doc. */
+  combine(copy: SharedCopy): { text: string; copy: SharedCopy } | undefined {
+    const own = this.copy();
+    if (own?.generation !== copy.generation) return undefined;
+    const doc = new Y.Doc();
+    try {
+      for (const { update } of [own, copy]) Y.applyUpdate(doc, update);
+      const text = doc.getText(COLLAB_TEXT).toString();
+      return { text, copy: { ...own, update: Y.encodeStateAsUpdate(doc) } };
+    } finally {
+      doc.destroy();
+    }
+  }
+
   /** Adds what a copy has more, for everyone. False when it is of another doc: nothing changes. */
   merge(copy: SharedCopy): boolean {
     if (this._closed || copy.generation !== this._generation) return false;
@@ -410,6 +424,11 @@ export class SharedDocument implements Disposable {
     else save.resolve();
   }
 
+  private _rejectSaves(error: unknown): void {
+    for (const save of this._saves.values()) save.reject(error);
+    this._saves.clear();
+  }
+
   private _onError(error: RpcError): void {
     this._subscription = undefined;
     this._connected.set(false);
@@ -449,6 +468,8 @@ export class SharedDocument implements Disposable {
   private _setAside(): void {
     this._aside = this.text;
     this._refusals = 0;
+    /** They were asked for this text, not for the one of the next doc. */
+    this._rejectSaves(new Error(`${this.path} was not saved: its shared text was replaced`));
     this._subscription?.dispose();
     this._subscription = undefined;
     this._connected.set(false);
@@ -470,8 +491,7 @@ export class SharedDocument implements Disposable {
     this._subscription?.dispose();
     this._subscription = undefined;
     this._connected.set(false);
-    for (const save of this._saves.values()) save.reject(error);
-    this._saves.clear();
+    this._rejectSaves(error);
     this._settle?.reject(error);
     this._settle = undefined;
     this._doc.destroy();
