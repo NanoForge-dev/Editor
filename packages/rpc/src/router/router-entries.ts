@@ -10,6 +10,8 @@ export interface MethodEntry<Ctx> {
 }
 
 export interface StreamEntry<Ctx> {
+  /** Of its contract: a client sends its own split of the key. */
+  namespace: string;
   definition: StreamDefinition;
   handler: (
     params: unknown,

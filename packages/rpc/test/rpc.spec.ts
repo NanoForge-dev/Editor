@@ -109,6 +109,33 @@ describe('RPC calls', () => {
 });
 
 describe('RPC streams', () => {
+  it('knows a stream by its own namespace only: the guard decides on it', async () => {
+    const authorize = vi.fn();
+    const router = new RpcRouter({ authorize });
+    const log = vi.fn();
+    router.implement(
+      defineContract('plugin.@acme/shell', {
+        methods: {},
+        streams: { log: { params: z.null(), event: z.string() } },
+      }),
+      { methods: {}, streams: { log } },
+    );
+    const sent: string[] = [];
+    const session = router.createSession({}, (message) => sent.push(message) > 0);
+    const subscribe = (id: number, ns: string, topic: string) =>
+      session.receive(JSON.stringify({ t: 'sub', id, ns, topic, params: null }));
+    subscribe(1, 'plugin', '@acme/shell.log');
+    await flush();
+    expect(sent.join()).toContain('NOT_FOUND');
+    expect(authorize).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+
+    subscribe(2, 'plugin.@acme/shell', 'log');
+    await flush();
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledOnce();
+  });
+
   it('delivers events until unsubscribed', async () => {
     const { router, emitters, cleanup } = createRouter();
     const { client } = connect(router);
