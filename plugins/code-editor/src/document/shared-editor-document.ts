@@ -70,8 +70,11 @@ export class SharedEditorDocument implements OpenDocument {
   private _remote = false;
   /** Typed here: some of it may not have reached the server when the connection drops. */
   private _typed = false;
-  /** Id of the kept copy whose text this document has: it goes once the server has it too. */
-  private _kept: string | undefined;
+  /**
+   * Id of the kept copy whose text this document has: it goes once the server has it too. Empty for
+   * none (a copy of a tab that does not share the file has no id).
+   */
+  private _kept: string | undefined = '';
   private _accepted: ReturnType<typeof setTimeout> | undefined;
   private _disposed = false;
   private _persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -114,8 +117,8 @@ export class SharedEditorDocument implements OpenDocument {
     const document = new SharedEditorDocument(host, path, model, lease);
     document._sync();
     if (unsaved) document._kept = unsaved.id;
-    /** A doc reopened offline has it already, but the server may not. */
-    document._typed = merged || apply || (!!known && !shared.connected.get());
+    /** A doc just closed and reopened may hold text the server never got. */
+    document._typed = unsaved !== undefined || !shared.connected.get();
     if (apply) document._replaceAll(unsaved.text, undefined);
     const { typed, asides } = partsOf(unsaved);
     if (typed && !safe) document._ask(typed);

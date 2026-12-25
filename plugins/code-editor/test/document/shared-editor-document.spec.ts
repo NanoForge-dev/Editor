@@ -440,6 +440,72 @@ describe('SharedEditorDocument', () => {
     expect(kept.store.get('src/main.ts')?.asides).toBeUndefined();
   });
 
+  it('keeps what a reopened doc holds unsent, whatever the store says of it', async () => {
+    const waiting = { text: 'waiting', baseHash: null, time: 0 };
+    for (const connected of [false, true]) {
+      const first = await open();
+      first.shared.connected.set(false);
+      first.shared.dirty.set(true);
+      first.model.type(0, 'typed ');
+      const copy = first.shared.copy();
+      first.document.dispose();
+      /** Offline: another tab made a question of what was typed. Connected: it is as typed. */
+      if (connected) await Promise.resolve();
+      const typed = { text: 'typed one two three', copy } as unknown as Kept;
+      first.store.set('src/main.ts', {
+        ...(connected ? { ...typed, baseHash: 'h0', time: 0, id: 'first' } : waiting),
+        asides: connected ? [{ text: 'waiting' }] : [typed],
+      });
+      const again = await open({
+        store: first.store,
+        reading: (shared) => {
+          shared.merge(copy);
+          shared.dirty.set(true);
+          shared.connected.set(connected);
+        },
+      });
+      again.shared.connected.set(false);
+      again.document.loadDisk();
+      await Promise.resolve();
+      expect(first.store.get('src/main.ts')).toMatchObject({ text: 'typed one two three' });
+      expect(first.store.get('src/main.ts')?.asides).toBeUndefined();
+    }
+  });
+
+  it('keeps the text of another tab when the doc closes before the store answers', async () => {
+    const other = await open();
+    other.shared.connected.set(false);
+    other.model.type(0, 'other ');
+    other.document.dispose();
+    await Promise.resolve();
+    const { model, shared, store } = await open();
+    shared.connected.set(false);
+    shared.dirty.set(true);
+    store.set('src/main.ts', other.store.get('src/main.ts')!);
+    vi.spyOn(shared.lease.document, 'merge').mockReturnValue(false);
+    vi.useFakeTimers();
+    try {
+      model.type(0, 'mine ');
+      await vi.advanceTimersByTimeAsync(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (const word of ['other ', 'mine ']) expect(store.get('src/main.ts')?.text).toContain(word);
+  });
+
+  it('leaves the entry of a tab that does not share the file alone', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store } = await open();
+      const entry = { text: 'unshared', baseHash: 'h0', time: 0 };
+      store.set('src/main.ts', entry);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(store.get('src/main.ts')).toEqual(entry);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still asks after a revert', async () => {
     const { document } = await open({ kept: { text: 'waiting', baseHash: 'h-old', time: 0 } });
     await document.revert();
@@ -504,7 +570,7 @@ describe('SharedEditorDocument', () => {
   });
 
   it('asks for the waiting text and for what was typed since, after a rename to another doc', async () => {
-    const old = await open({ kept: { text: 'waiting', baseHash: 'h-old', time: 0 } });
+    const old = await open({ kept: { text: 'waiting', baseHash: null, time: 0 } });
     old.shared.dirty.set(true);
     old.model.type(0, 'typed ');
     const next = await open({ generation: 'g2' });
@@ -513,6 +579,7 @@ describe('SharedEditorDocument', () => {
     next.document.loadDisk();
     expect(next.document.conflict.get()?.diskText).toBe('typed one two three');
     await Promise.resolve();
+    /** Nothing stays under the old path. */
     expect(old.store.size).toBe(0);
     expect(next.store.get('src/main.ts')?.text).toBe('typed one two three');
   });
