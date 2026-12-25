@@ -578,6 +578,9 @@ importers:
 
   packages/meta:
     dependencies:
+      '@nanoforge-dev/editor-kernel':
+        specifier: workspace:*
+        version: link:../kernel
       ts-morph:
         specifier: catalog:code
         version: 28.0.0

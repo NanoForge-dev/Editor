@@ -4,6 +4,7 @@ export * from './di';
 export * from './error';
 export * from './event';
 export * from './extension';
+export * from './hash';
 export * from './i18n';
 export * from './lifecycle';
 export * from './log';

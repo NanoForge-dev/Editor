@@ -1,4 +1,5 @@
 import type { TextEdit } from '@nanoforge-dev/editor-history';
+import { digestHex } from '@nanoforge-dev/editor-kernel';
 
 /** One step of a `Y.Text` change (`YTextEvent.delta`). */
 interface DeltaStep {
@@ -34,10 +35,8 @@ export const editsOfDelta = (delta: readonly DeltaStep[]): TextEdit[] => {
 };
 
 /** sha1 of a text's UTF-8 bytes as hex, like the server's hash of the file. */
-export const textSha1 = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-};
+export const textSha1 = (text: string): Promise<string> =>
+  digestHex('SHA-1', new TextEncoder().encode(text));
 
 /**
  * Where an offset of a text goes once edits of it are applied: an insert at the offset leaves it
