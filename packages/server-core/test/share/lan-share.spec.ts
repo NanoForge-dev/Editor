@@ -1,10 +1,12 @@
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type * as Os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
+  CollabContract,
+  type CollabFiles,
   FsContract,
   GitContract,
   PluginsContract,
@@ -21,7 +23,7 @@ import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer, ServerSocket, SocketData } from '../../src/server/editor-server.type';
 import type { Session, SessionStore } from '../../src/session/session-store';
 import { LanShare, lanAddresses } from '../../src/share/lan-share';
-import { TEST_ORIGIN, createLoopbackClient } from '../../src/testing';
+import { CollabTab, TEST_ORIGIN, createLoopbackClient, until } from '../../src/testing';
 
 vi.mock('node:os', async (original) => ({
   ...(await original<typeof Os>()),
@@ -186,6 +188,35 @@ describe('a local editor shared on the LAN', () => {
     expect(file.content.byteLength).toBeGreaterThan(0);
     /** The host is still the OS user: a guest never gets it. */
     expect((await host.api(SessionContract).info(null)).user?.id).toBe('local');
+  });
+
+  it('lets a joined guest edit and save a file with the host, and no other project', async () => {
+    const path = 'apps/client/src/main.ts';
+    const early = new CollabTab((await guestOf(link)).rpc, pong, path);
+    expect(await until(() => early.error)).toMatchObject({ code: 'UNAUTHORIZED' });
+    const { rpc } = await guestOf(link);
+    const { id } = await rpc.api(SessionContract).join({ name: 'Ada' });
+
+    let files: CollabFiles | undefined;
+    rpc.subscribe(CollabContract, 'files', { project: pong }, (next) => (files = next));
+    const hosts = new CollabTab(host, pong, path);
+    const guests = new CollabTab(rpc, pong, path);
+    await Promise.all([hosts.ready(), guests.ready()]);
+    guests.insert(0, '/* guest */ ');
+    await until(() => hosts.text.startsWith('/* guest */ '));
+    hosts.insert(0, '/* host */ ');
+    await until(() => guests.text.startsWith('/* host */ /* guest */ '));
+    await until(() => files?.unsaved.includes(path));
+    /** The server names the author, from the session. */
+    expect(hosts.of('update').at(-1)?.author).toMatchObject({ id, name: 'Ada' });
+
+    expect(await guests.save()).toMatchObject({ type: 'saved', author: { id } });
+    await until(() => files?.unsaved.length === 0);
+    expect(readFileSync(join(workspace, 'pong', path), 'utf8')).toBe(hosts.text);
+
+    const refused = new CollabTab(rpc, other, path);
+    expect(await until(() => refused.error)).toMatchObject({ code: 'NOT_FOUND' });
+    for (const tab of [hosts, guests]) tab.close();
   });
 
   it('refuses a guest another project, opening and trusting folders, and git', async () => {
