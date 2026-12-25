@@ -79,11 +79,15 @@ const dependencies = async (
   const apps = runnableApps(project.model.get());
   const installed = (root: string) =>
     project.fs.entry(root ? `${root}/node_modules` : 'node_modules') !== undefined;
-  /** A `node_modules` without any engine library is a tool's cache: the CLI makes `.unrun` there. */
-  const none =
-    apps.some((app) => app.missingEngineLibs.length) &&
-    apps.every((app) => !app.availableEngineLibs.length);
-  if (!none && (installed('') || apps.some((app) => installed(app.root))))
+  /**
+   * The libraries say it, not the folder: a tool's cache makes a `node_modules` (the CLI's
+   * `.unrun`), and the files tree does not hear of the one an install makes.
+   */
+  if (
+    apps.some((app) => app.availableEngineLibs.length) ||
+    (!apps.some((app) => app.missingEngineLibs.length) &&
+      (installed('') || apps.some((app) => installed(app.root))))
+  )
     return missingLibraries(project, workspace);
   return [
     {

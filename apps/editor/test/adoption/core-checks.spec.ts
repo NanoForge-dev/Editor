@@ -48,6 +48,10 @@ describe('the install check', () => {
     ]);
   });
 
+  it('stops asking after an install, though the files tree never hears of node_modules', async () => {
+    expect(await installCheck({ folder: false, missing: [], available: LIBS })).toEqual([]);
+  });
+
   it('names the libraries an installed project lacks, and says nothing when it lacks none', async () => {
     expect(
       await installCheck({ folder: true, missing: LIBS.slice(1), available: LIBS.slice(0, 1) }),
