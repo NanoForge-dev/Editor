@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { openProject } from './helpers';
+import { expandFolders, openProject } from './helpers';
 import { type Page, expect, test } from './test';
 import { GAME } from './workspace';
 
@@ -56,6 +56,118 @@ test('edits, marks, saves and restores unsaved changes', async ({ page }) => {
   await expect.poll(() => editorText(page), { timeout: 30_000 }).toContain('kept across reloads');
   await expect(dirty).toBeVisible();
   expect(onDisk('edit')).not.toContain('kept across reloads');
+});
+
+/** Keys of what this browser keeps of the users' work, per database. */
+const keptKeys = (page: Page) =>
+  page.evaluate(async () => {
+    const done = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const keys: string[] = [];
+    for (const { name } of await indexedDB.databases()) {
+      if (name !== 'nanoforge-history' && name !== 'nanoforge-code-editor') continue;
+      const db = await done(indexedDB.open(name));
+      for (const store of db.objectStoreNames)
+        keys.push(
+          ...(await done(db.transaction(store).objectStore(store).getAllKeys())).map(String),
+        );
+      db.close();
+    }
+    return keys;
+  });
+
+/** A project whose page takes this local editor for a hosted one, with the user of `signIn`. */
+const openHosted = async (page: Page) => {
+  let user: { id: string; name: string } | null = null;
+  await openProject(page, 'game');
+  await page.waitForURL(/\/project\//);
+  await page.route('**/rpc/session.info', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { result: object };
+    await route.fulfill({
+      response,
+      json: { ...body, result: { ...body.result, mode: 'ONLINE', user } },
+    });
+  });
+  const signIn = (id: string | null) => {
+    user = id === null ? null : { id, name: id };
+  };
+  const reloadAs = async (id: string | null) => {
+    signIn(id);
+    await page.reload();
+    await expect(page.getByRole('tab', { name: 'Script' })).toBeVisible({ timeout: 30_000 });
+  };
+  const openFile = async () => {
+    await expandFolders(page, 'apps', 'client', 'src', 'scratch');
+    await page.getByRole('treeitem', { name: 'users.ts', exact: true }).dblclick();
+    await expect.poll(() => editorText(page), { timeout: 30_000 }).toContain('NanoforgeFactory');
+  };
+  const type = async (text: string) => {
+    await page.locator('.monaco-editor .view-lines').first().click();
+    await typeAtEnd(page, text);
+    await expect
+      .poll(async () => (await keptKeys(page)).filter((key) => key.startsWith('ada\0')))
+      .not.toEqual([]);
+  };
+  return { signIn, reloadAs, openFile, type };
+};
+
+test('keeps unsaved changes per user of a hosted editor', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { reloadAs, openFile, type } = await openHosted(page);
+  await reloadAs('ada');
+  await openFile();
+  await type('\n// typed by ada');
+
+  /** An expired session loses nothing. */
+  await reloadAs(null);
+  await reloadAs('ada');
+  await openFile();
+  await expect.poll(() => editorText(page)).toContain('typed by ada');
+
+  /** Gone as soon as someone else signs in, before the Script screen opens. */
+  await reloadAs('bob');
+  await expect.poll(() => keptKeys(page)).toEqual([]);
+  await openFile();
+  expect(await editorText(page)).not.toContain('typed by ada');
+  await expect(
+    page.getByRole('tab', { name: /users\.ts/ }).getByLabel('Unsaved changes'),
+  ).toBeHidden();
+});
+
+test('keeps what is typed once the session of a hosted editor expired', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { signIn, reloadAs, openFile, type } = await openHosted(page);
+  await reloadAs('ada');
+  /** Before the code editor starts. */
+  signIn(null);
+  await openFile();
+  await type('\n// typed by ada');
+  await reloadAs('ada');
+  await openFile();
+  await expect.poll(() => editorText(page)).toContain('typed by ada');
+});
+
+test('reloads an open hosted editor once someone else signed in', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { signIn, reloadAs, openFile, type } = await openHosted(page);
+  await reloadAs('ada');
+  await openFile();
+  await type('\n// typed by ada');
+  /** Back to the tab, after signing in from another one. */
+  const focus = () => page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+  signIn(null);
+  await focus();
+  await page.waitForTimeout(500);
+  expect(await editorText(page)).toContain('typed by ada');
+  signIn('bob');
+  await Promise.all([page.waitForEvent('load'), focus()]);
+  await expect.poll(() => keptKeys(page)).toEqual([]);
+  await openFile();
+  expect(await editorText(page)).not.toContain('typed by ada');
 });
 
 test('asks before closing a tab with unsaved changes from the keyboard', async ({ page }) => {

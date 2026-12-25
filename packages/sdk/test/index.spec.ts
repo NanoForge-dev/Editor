@@ -34,6 +34,7 @@ describe('public API', () => {
     expect(Object.keys(sdk).sort()).toMatchInlineSnapshot(`
       [
         "AccountSyncToken",
+        "BrowserDataPrefixToken",
         "CODEGEN_TARGETS",
         "COMMAND_METADATA",
         "CatalogServiceToken",

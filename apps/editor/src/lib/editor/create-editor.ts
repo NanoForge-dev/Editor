@@ -19,7 +19,13 @@ import {
   createCoreContainer,
   switchObservable,
 } from '@nanoforge-dev/editor-kernel';
-import { ProjectService, ProjectServiceToken } from '@nanoforge-dev/editor-project';
+import {
+  BrowserDataPrefixToken,
+  ProjectService,
+  ProjectServiceToken,
+  browserDataPrefix,
+  keepBrowserDataOf,
+} from '@nanoforge-dev/editor-project';
 import { PluginsContract, SessionContract, type SessionInfo } from '@nanoforge-dev/editor-protocol';
 import { RpcClient, RpcClientToken } from '@nanoforge-dev/editor-rpc';
 import { RuntimeSettings } from '@nanoforge-dev/editor-runtime';
@@ -77,6 +83,31 @@ export interface Editor extends Disposable {
   readonly session: SessionInfo;
   readonly logger: Logger;
 }
+
+/**
+ * Reloads the page when someone else signed in from another tab or window: it still shows, and
+ * keeps in the browser, the work of the user it loaded for. An expired session changes nothing.
+ */
+const reloadForAnotherUser = (rpc: RpcClient, userId: string): Disposable => {
+  const check = () => {
+    if (document.visibilityState === 'hidden') return;
+    void rpc
+      .api(SessionContract)
+      .info(null)
+      .then(({ user }) => {
+        if (user && user.id !== userId) location.reload();
+      })
+      .catch(() => undefined);
+  };
+  window.addEventListener('focus', check);
+  document.addEventListener('visibilitychange', check);
+  return {
+    dispose: () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    },
+  };
+};
 
 /**
  * Boots the editor in the browser: shared modules for plugins, the kernel container with the
@@ -148,6 +179,15 @@ export const createEditor = async (
   services.provide(AccountSyncToken, settingsSetup.account);
   store.add(followSaved(settings, settingsSetup.account));
   store.add(followProjectCaches({ services, projects, settings, session }));
+  const browserPrefix = browserDataPrefix(session);
+  services.provide(BrowserDataPrefixToken, browserPrefix);
+  /** Not while signed out: an expired session would lose the user's unsaved edits. */
+  if (session.mode === 'ONLINE' && session.user) {
+    void keepBrowserDataOf(browserPrefix).catch((error: unknown) =>
+      logger.error('What other users left in this browser could not be removed', error),
+    );
+    store.add(reloadForAnotherUser(rpc, session.user.id));
+  }
 
   const history = store.add(
     new HistoryService({
@@ -215,6 +255,7 @@ export const createEditor = async (
       plugins,
       notifications: shell.notifications,
       history,
+      browserPrefix,
       logger: logs.getLogger('editor'),
     }),
   );

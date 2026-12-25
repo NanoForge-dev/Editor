@@ -1,6 +1,7 @@
 import type { Component } from 'svelte';
 
 import {
+  BrowserDataPrefixToken,
   CodeServiceToken,
   DiagnosticsServiceToken,
   DocumentServiceToken,
@@ -79,6 +80,7 @@ export default definePlugin({
         settings: services.get(SettingsServiceToken),
         notifications: services.tryGet(NotificationServiceToken),
         logger: context.logger,
+        browserPrefix: services.get(BrowserDataPrefixToken),
         runCommand: (id) =>
           void services
             .get(EditorServices.Commands)
