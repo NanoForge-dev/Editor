@@ -51,6 +51,8 @@ export class OpenProject implements Disposable {
   private readonly _model: ObservableValue<ProjectModel>;
   private readonly _store = new DisposableStore();
   private _rediscovery: ReturnType<typeof setTimeout> | undefined;
+  private _lastReading = 0;
+  private _newestReading = 0;
 
   constructor(
     readonly id: string,
@@ -97,12 +99,16 @@ export class OpenProject implements Disposable {
   }
 
   async rediscover(): Promise<ProjectModel> {
+    const reading = ++this._lastReading;
     const model = await discoverProject({
       id: this.id,
       root: this.root,
       location: this.location,
       loader: this._loader,
     });
+    /** Readings can overlap: one that started before the model's own is out of date. */
+    if (reading < this._newestReading) return this._model.get();
+    this._newestReading = reading;
     if (!isDeepStrictEqual(model, this._model.get())) this._model.set(model);
     return model;
   }
