@@ -87,7 +87,14 @@ await documents.edit('apps/client/src/main.ts', [{ start: 0, end: 0, text: '// h
 
 An edit is a list of `{ start, end, text }` offsets in the file's current text. The options also take `mergeKey`. With no history for the file, the edit is applied without an undo step.
 
-A file can change between a step and its undo: typing in the code editor, a git pull, a collaborator. The step still applies, moved to where its lines are now. When those lines changed too, the step is never applied to the wrong text: the editor clears the history it is in, past and future steps, and says so. In files over 200,000 characters, any other change clears it.
+A file can change between a step and its undo: typing in the code editor, a git pull, a collaborator. The step still applies, moved to where its lines are now.
+
+A step is never applied to the wrong text. When its place is not certain, the editor clears the history it is in, past and future steps, and says so. That happens when:
+
+- its lines changed too, or, for removed lines to put back, the line just above or below them;
+- its lines are repeated in the file, and the change was made among the copies;
+- the file is over 64,000 characters, or changed in two places more than about 2,000 lines apart with the step between them;
+- the step was restored after a reload, and the file is not exactly as the step left it.
 
 To change code by its meaning rather than by offsets, see [code and code generation](./code-and-codegen).
 

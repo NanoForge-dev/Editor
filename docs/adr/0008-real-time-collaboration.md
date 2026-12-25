@@ -31,7 +31,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Typing and operations undo separately.** Typing stays in the Monaco model behind `OpenDocument`,
   with Monaco's own undo. Operations (`DocumentService.edit`) are `HistoryStack` steps.
   - Such a step checks itself with a fingerprint of the whole file. When the check fails,
-    `HistoryStack` drops the file's whole history (#366).
+    `HistoryStack` drops the file's whole history (#366). Since fixed: a step is moved around
+    changes to other lines, and the history is dropped only when its own lines changed.
 - **Saves are not only explicit.** There is a per-user autosave. Scene steps save after each edit.
   Play saves every open document first (`saveBeforePlay`).
 - **The seams.**
