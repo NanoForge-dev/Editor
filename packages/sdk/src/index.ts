@@ -84,6 +84,7 @@ export {
   type CacheUsage,
   type ClientProject,
   type ProjectCaches,
+  BrowserDataPrefixToken,
   ProjectCachesToken,
   type ProjectFs,
   type ProjectService,

@@ -57,8 +57,8 @@ export class CodeEditorService implements Disposable {
   private _codeFont: string | undefined;
 
   constructor(private readonly _options: CodeEditorServiceOptions) {
-    const { monaco, project } = _options;
-    this._unsaved = createUnsavedStore(project.id);
+    const { monaco, project, browserPrefix } = _options;
+    this._unsaved = createUnsavedStore(`${browserPrefix}${project.id}`);
     this.types = this._store.add(new TypeLibraries(monaco, project, _options.code));
     this._store.add(
       project.fs.onDidChange((changes) => {

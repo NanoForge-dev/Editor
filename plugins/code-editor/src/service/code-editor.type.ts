@@ -52,6 +52,8 @@ export interface CodeEditorServiceOptions {
   readonly settings: SettingsService;
   readonly notifications: NotificationService | undefined;
   readonly logger: Logger;
+  /** Starts the keys of the unsaved edits kept in the browser (`BrowserDataPrefixToken`). */
+  readonly browserPrefix: string;
   /** Runs an editor command (the empty screen offers Go to file). */
   readonly runCommand?: (id: string) => void;
 }

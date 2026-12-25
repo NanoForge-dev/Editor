@@ -20,7 +20,7 @@ Requirements session: 2026-09-27. Built-in plugin in `plugins/history-panel`, th
 - **Jump to a step**: click an entry to undo or redo up to it.
 - **Clear** a context's history (with a confirmation).
 - **Search** entries by label.
-- **Keep across reloads** for documents: their history (text edits) is stored in the browser per project, and restored when the document's context comes back. The layout and files histories stay session-only.
+- **Keep across reloads** for documents: their history (text edits) is stored in the browser per project (and per user in a hosted editor), and restored when the document's context comes back. The layout and files histories stay session-only.
 
 ## Core additions
 

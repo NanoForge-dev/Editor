@@ -57,6 +57,7 @@ const setup = (settings: Record<string, unknown> = {}) => {
     } as never,
     notifications: undefined,
     logger: { warn: vi.fn(), error: vi.fn() } as never,
+    browserPrefix: '',
   });
   return {
     service,
