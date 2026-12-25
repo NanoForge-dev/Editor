@@ -53,28 +53,31 @@ const start = (extra: Record<string, string> = {}) => {
 };
 
 describe('installing the dependencies', () => {
-  it('reads again which engine libraries the project has', async () => {
-    const root = join(workspace, 'pong');
-    writeFileSync(join(root, 'package-lock.json'), '{}');
-    /** An `npm` that installs one library: the test must not reach the network. */
-    const bin = join(workspace, 'bin');
-    mkdirSync(bin);
-    writeFileSync(
-      join(bin, 'npm'),
-      `#!/bin/sh\nmkdir -p node_modules/@nanoforge-dev/common\necho '{"version":"1.0.0"}' > node_modules/@nanoforge-dev/common/package.json\n`,
-      { mode: 0o755 },
-    );
-    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-    const client = start();
-    const projects = client.api(ProjectsContract);
-    const id = await openTrustedProject(client, 'pong');
-    const available = async () =>
-      (await projects.model({ id })).apps.flatMap((app) => app.availableEngineLibs);
-    expect(await available()).toEqual([]);
+  it.each([0, 1])(
+    'reads the engine libraries again when the install exits with %i',
+    async (code) => {
+      const root = join(workspace, 'pong');
+      writeFileSync(join(root, 'package-lock.json'), '{}');
+      /** An `npm` that installs one library: the test must not reach the network. */
+      const bin = join(workspace, 'bin');
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, 'npm'),
+        `#!/bin/sh\nmkdir -p node_modules/@nanoforge-dev/common\necho '{"version":"1.0.0"}' > node_modules/@nanoforge-dev/common/package.json\nexit ${code}\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+      const client = start();
+      const projects = client.api(ProjectsContract);
+      const id = await openTrustedProject(client, 'pong');
+      const available = async () =>
+        (await projects.model({ id })).apps.flatMap((app) => app.availableEngineLibs);
+      expect(await available()).toEqual([]);
 
-    expect(await projects.install({ id })).toEqual({ manager: 'npm', ok: true });
-    expect(await available()).toContain('@nanoforge-dev/common');
-  });
+      expect(await projects.install({ id })).toEqual({ manager: 'npm', ok: code === 0 });
+      expect(await available()).toContain('@nanoforge-dev/common');
+    },
+  );
 });
 
 describe('folder trust', () => {
