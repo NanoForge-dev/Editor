@@ -104,6 +104,11 @@ export const implementProjectsRpc = (
         const manager = packageManagerOf(root);
         if (!manager) return { manager: null, ok: false };
         const result = await deps.cli.exec(manager, ['install'], { cwd: root }).done;
+        /**
+         * The watcher ignores `node_modules`: the engine libraries are read again here, after an
+         * error too (a failed script may leave them installed).
+         */
+        await open.rediscover();
         return { manager, ok: result.exitCode === 0 };
       },
       create: async ({ template, ...options }, { session }) => {

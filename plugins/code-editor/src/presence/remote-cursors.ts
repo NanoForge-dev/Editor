@@ -44,9 +44,8 @@ interface Label {
  * Draws the other tabs' cursors and selections on the file an editor shows, each with a label of
  * its user's name in its color. The labels are pictures for assistive tech (the editor's view is
  * not read): the presence list says the same in words. Positions come from each tab's own text.
- * shortcut: until open documents share their text (Editor #231, then #420), another tab's unsaved edits make
- * its line and column point elsewhere here: they are clamped to this text. Use Yjs relative
- * positions on the shared doc once it exists.
+ * shortcut: a tab's line and column point elsewhere here while its edits are on their way: they are
+ * clamped to this text. Use Yjs relative positions on the shared doc (Editor #420).
  */
 export const followRemoteCursors = (
   editor: MonacoEditor.ICodeEditor,
