@@ -26,7 +26,7 @@ const takeEdits = (monaco: ReturnType<typeof fakeMonaco>) => {
   Object.assign(monaco.editor, { ...editor, getModel: () => undefined, createModel: textModel });
 };
 
-const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
+const setup = (settings: Record<string, unknown> = {}, shared?: unknown, code?: unknown) => {
   const disk = new Map([
     ['src/a.ts', { text: 'a', hash: 'a0' }],
     ['src/b.ts', { text: 'b', hash: 'b0' }],
@@ -34,6 +34,7 @@ const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
   const monaco = fakeMonaco();
   let onChange: (changes: { path: string; type: string }[]) => void = () => undefined;
   const register = vi.fn(() => ({ dispose: () => undefined }));
+  const edit = vi.fn(async () => undefined);
   const backend = {
     read: async (path: string) => disk.get(path)!,
     write: async (path: string, text: string) => {
@@ -61,11 +62,12 @@ const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
     documents: {
       backend,
       register,
+      edit,
       historyContext: vi.fn(),
       saveAll: async () => [],
       shared,
     } as never,
-    code: undefined,
+    code: code as never,
     diagnostics: undefined,
     settings: {
       get: (key: string) => settings[key],
@@ -79,6 +81,7 @@ const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
     monaco,
     disk,
     register,
+    edit,
     change: (path: string, type: string) => onChange([{ path, type }]),
   };
 };
@@ -194,6 +197,29 @@ describe('CodeEditorService', () => {
     await flush();
     expect(disk.get('src/b.ts')?.text).toBe('b2');
   });
+
+  it.each([
+    { typed: '', formats: 1, saved: 'a1' },
+    { typed: '2', formats: 0, saved: 'a12' },
+  ])(
+    'formats on save only the text it read (typed meanwhile: "$typed")',
+    async ({ typed, formats, saved }) => {
+      const formatted = Promise.withResolvers<{ text: string; formatter: string }>();
+      const { service, monaco, disk, edit } = setup({ [SETTING.formatOnSave]: true }, undefined, {
+        watchDiagnostics: () => ({ dispose: () => undefined }),
+        format: () => formatted.promise,
+      });
+      await service.open('src/a.ts');
+      monaco.models.get('src/a.ts')!.type('1');
+      const saving = service.save('src/a.ts');
+      await flush();
+      if (typed) monaco.models.get('src/a.ts')!.type(typed);
+      formatted.resolve({ text: 'A1;', formatter: 'project' });
+      await saving;
+      expect(edit).toHaveBeenCalledTimes(formats);
+      expect(disk.get('src/a.ts')?.text).toBe(saved);
+    },
+  );
 
   it('restores the tabs of files that still exist', async () => {
     const { service } = setup();
