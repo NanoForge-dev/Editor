@@ -63,6 +63,31 @@ test('edits, marks, saves and restores unsaved changes', async ({ page }) => {
   await expect(dirty).toBeHidden();
 });
 
+test('closing a tab with a middle click pastes nothing into the next one', async ({ page }) => {
+  await openScratch(page, 'focus');
+  const row = (name: string) =>
+    page.getByRole('treeitem', { name: new RegExp(`^${name}\\.ts( |$)`) });
+  await row('close').dblclick();
+  const tab = page.getByRole('tab', { name: /close\.ts/ });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  /** On Linux a middle click pastes the last selection: here the name the rename box selects. */
+  await row('focus').click();
+  await page.keyboard.press('F2');
+  await expect(page.getByRole('textbox', { name: 'New name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  await page.locator('.monaco-editor .view-lines').first().click();
+  await tab.click({ button: 'middle' });
+  await expect(tab).toHaveCount(0);
+  await expect(
+    page.locator('.monaco-editor textarea, .monaco-editor .native-edit-context').first(),
+  ).toBeFocused();
+  /** The paste comes after the tab closed: typed then undone, a character shows it had time to. */
+  await page.keyboard.type('x');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(0);
+});
+
 test('closes a tab with unsaved shared changes at once from the keyboard, keeping them', async ({
   page,
 }) => {
