@@ -22,7 +22,7 @@ const add = (step: number) => ({
 
 - `redo`: when redoing differs from `do` (default: `do`);
 - `mergeKey`: commands with the same key pushed close together become one step, for a drag or a slider (`merge(next)` combines them yourself);
-- `isValid()`: false when the step can no longer apply;
+- `isValid()`: false when the step can no longer apply: undoing or redoing it then clears the context's history, with a warning;
 - `preview`: `{ title?, before, after }`, what changed, for the History panel;
 - `dispose()`: called when the step leaves the history.
 
@@ -87,7 +87,7 @@ await documents.edit('apps/client/src/main.ts', [{ start: 0, end: 0, text: '// h
 
 An edit is a list of `{ start, end, text }` offsets in the file's current text. The options also take `mergeKey`. With no history for the file, the edit is applied without an undo step.
 
-A step whose file changed underneath it (the content it produced is gone) is never applied to the wrong text: the editor clears that file's history instead, past and future steps.
+A file can change between a step and its undo: typing in the code editor, a git pull, a collaborator. The step still applies, moved to where its lines are now. When those lines changed too, the step is never applied to the wrong text: the editor clears the history it is in, past and future steps, and says so. In files over 200,000 characters, any other change clears it.
 
 To change code by its meaning rather than by offsets, see [code and code generation](./code-and-codegen).
 

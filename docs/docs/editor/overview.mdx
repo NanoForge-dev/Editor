@@ -78,6 +78,8 @@ Letters only need to be in order, not next to each other. The commands you ran l
 
 `Ctrl+Z` undoes the last change **of what has focus**: the file you edit, the Files panel, the layout. Each has its own history, so undoing a file move does not undo your code.
 
+A change you make from a panel (adding an entity, for example) can still be undone after the file changed elsewhere: you typed in it, or pulled new commits. If the same lines changed, or the ones next to a line you removed, it can't: when you try, the editor clears that history and tells you.
+
 The **History** panel (_View › Panels › History_) lists the steps of what you are working on. Click a step to go back to it. The _All_ switch shows every history.
 
 ## Problems and the status bar

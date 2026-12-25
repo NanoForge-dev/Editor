@@ -269,12 +269,13 @@ export const createEditor = async (
   store.add(registerAppContributions(services, session));
   store.add(
     history.onDidInvalidate(({ contextId, reason }) => {
-      if (reason === 'external-change') {
+      if (reason !== 'manual') {
         shell.notifications.notify(
           'warning',
           `Undo history of ${history.get(contextId)?.label ?? contextId} was cleared`,
           {
-            detail: 'The file changed outside of the editor.',
+            detail:
+              'What a step changed was modified since: its undo and redo steps were all removed.',
           },
         );
       }
