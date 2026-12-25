@@ -75,7 +75,11 @@ const VARIANTS = {
   },
 } as const;
 
-/** The digest in plain JavaScript, for pages without `crypto.subtle`. Not for secrets. */
+/**
+ * The digest in plain JavaScript, for pages without `crypto.subtle`. Not for secrets.
+ * shortcut: it blocks the thread, about 0.2 s for 10 MB of SHA-1; hash in a worker if guests
+ * upload large assets.
+ */
 export const digestInJs = (algorithm: DigestAlgorithm, bytes: Uint8Array): string => {
   const { block, initial } = VARIANTS[algorithm];
   /** Padding: a 1 bit, zeros, then the length in bits on 8 bytes, up to a multiple of 64. */
