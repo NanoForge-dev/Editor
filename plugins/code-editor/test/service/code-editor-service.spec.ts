@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodeEditorService } from '../../src/service/code-editor-service';
 import { SETTING } from '../../src/service/code-editor-settings.const';
 import { fakeMonaco } from '../fixtures/fake-monaco';
-import { fakeShared } from '../fixtures/fake-shared';
+import { fakeShared, fakeMonaco as sharedMonaco, textModel } from '../fixtures/fake-shared';
 
 vi.mock('../../src/monaco/monaco', () => ({
   uriOf: (path: string) => path,
@@ -233,6 +233,51 @@ describe('CodeEditorService', () => {
       service.requestClose(0, 'src/a.ts');
       expect(service.closing.get()).toBeUndefined();
       expect(service.layout.get().groups[0]?.tabs).toEqual([]);
+    });
+
+    it('follows a file another session renamed, whatever the changes on disk say', async () => {
+      const docs = new Map<string, ReturnType<typeof fakeShared>>();
+      let join = () => {};
+      const moved = new Promise<void>((resolve) => (join = resolve));
+      const shared = {
+        acquire: (path: string) => {
+          const fake = fakeShared('a');
+          docs.set(path, fake);
+          const ready = path === 'src/a.ts' ? Promise.resolve() : moved;
+          return {
+            document: Object.assign(fake.lease.document, { ready }),
+            dispose: vi.fn(),
+          };
+        },
+      };
+      const { service, monaco, disk, change } = setup({}, shared);
+      /** Models that take edits at offsets. */
+      const { Range, editor } = sharedMonaco(textModel(''));
+      Object.assign(monaco, { Range });
+      Object.assign(monaco.editor, {
+        ...editor,
+        getModel: () => undefined,
+        createModel: textModel,
+      });
+      await service.open('src/a.ts');
+      docs.get('src/a.ts')!.dirty.set(true);
+
+      disk.set('src/moved.ts', { text: 'a', hash: 'a0' });
+      docs.get('src/a.ts')!.move('src/moved.ts');
+      /** The watcher tells the creation and the deletion apart: neither closes the tab. */
+      change('src/moved.ts', 'created');
+      change('src/a.ts', 'deleted');
+      service.document('src/a.ts')!.applyEdits([{ start: 1, end: 1, text: ' typed' }], undefined);
+      join();
+      await flush();
+
+      expect(service.layout.get().groups[0]).toEqual({
+        tabs: ['src/moved.ts'],
+        active: 'src/moved.ts',
+      });
+      expect(service.document('src/a.ts')).toBeUndefined();
+      expect(service.document('src/moved.ts')?.getText()).toBe('a typed');
+      expect(service.document('src/moved.ts')?.conflict.get()).toBeUndefined();
     });
 
     it('opens a file the server does not share on its own', async () => {
