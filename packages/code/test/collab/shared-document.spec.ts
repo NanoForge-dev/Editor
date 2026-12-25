@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 
+import { ObservableValue } from '@nanoforge-dev/editor-kernel';
 import { FsContract, ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { type EditorServer, createEditorServer, loadEnv } from '@nanoforge-dev/editor-server-core';
@@ -124,6 +125,14 @@ describe('SharedDocument', () => {
     expect(a.document.text).toBe(b.document.text);
   });
 
+  it('is not connected while the socket is down, so the browser keeps what is typed', async () => {
+    const { client, document } = await joined();
+    expect(document.connected.get()).toBe(true);
+    disconnect(client);
+    expect(document.connected.get()).toBe(false);
+    await until(() => document.connected.get(), 10_000);
+  });
+
   it('follows a rename and a delete made by another session', async () => {
     const a = await joined();
     const moved = new Promise<string>((resolve) =>
@@ -210,6 +219,7 @@ const scripted = (text: string) => {
   const sent: { type: string; update?: Uint8Array }[] = [];
   let play: (event: unknown) => void = () => undefined;
   const rpc = {
+    state: new ObservableValue('open'),
     subscribe: (_contract: unknown, _stream: unknown, _params: unknown, onEvent: typeof play) => {
       play = onEvent;
       return { send: (message: (typeof sent)[number]) => sent.push(message), dispose: () => {} };
