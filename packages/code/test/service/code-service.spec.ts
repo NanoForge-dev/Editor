@@ -17,6 +17,7 @@ import {
   MemoryTreeCache,
   ProjectService,
 } from '@nanoforge-dev/editor-project';
+import type { FileChange } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { type EditorServer, createEditorServer, loadEnv } from '@nanoforge-dev/editor-server-core';
 import { createLoopbackClient } from '@nanoforge-dev/editor-server-core/testing';
@@ -201,6 +202,33 @@ describe('CodeService', () => {
     await vi.waitFor(async () =>
       expect((await engine.symbols(path)).map((symbol) => symbol.name)).toEqual(['unsaved']),
     );
+    code.dispose();
+  });
+
+  it('keeps what is typed while the other new files are read', async () => {
+    const { documents, code } = setup();
+    const engine = await code.engine();
+    const names = async (path: string) => (await engine.symbols(path)).map((symbol) => symbol.name);
+    const typed = 'checks/typed.ts';
+    const slow = 'checks/slow.ts';
+    const document = fakeDocument(typed, 'export const before = 1;\n');
+    documents.register(document);
+    const getText = documents.getText.bind(documents);
+    const reading = Promise.withResolvers<string>();
+    vi.spyOn(documents, 'getText').mockImplementation((uri) =>
+      uri === slow ? reading.promise : getText(uri),
+    );
+    const changes = (project.fs as unknown as { _onDidChange: Emitter<readonly FileChange[]> })
+      ._onDidChange;
+    changes.fire([
+      { type: 'created', path: typed, kind: 'file' },
+      { type: 'created', path: slow, kind: 'file' },
+    ]);
+    document.applyEdits([{ start: 13, end: 19, text: 'after' }], undefined);
+    await vi.waitFor(async () => expect(await names(typed)).toEqual(['after']));
+    reading.resolve('export const slow = 1;\n');
+    await vi.waitFor(async () => expect(await names(slow)).toEqual(['slow']));
+    expect(await names(typed)).toEqual(['after']);
     code.dispose();
   });
 

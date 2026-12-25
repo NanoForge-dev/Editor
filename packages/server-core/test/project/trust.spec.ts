@@ -89,15 +89,22 @@ describe('dependencies installed outside the editor', () => {
       (await projects.model({ id })).apps.flatMap((app) => app.availableEngineLibs);
     expect(await available()).toEqual([]);
 
-    const library = join(workspace, 'pong/node_modules/@nanoforge-dev/common');
-    mkdirSync(library, { recursive: true });
-    writeFileSync(join(library, 'package.json'), '{"version":"1.0.0"}');
+    /** Every declared library: with one missing, the project is read again whatever the reason. */
+    const declared = new Set(
+      (await projects.model({ id })).apps.flatMap((app) => app.missingEngineLibs),
+    );
+    for (const name of declared) {
+      const library = join(workspace, 'pong/node_modules', name);
+      mkdirSync(library, { recursive: true });
+      writeFileSync(join(library, 'package.json'), '{"version":"1.0.0"}');
+    }
     const models: string[][] = [];
     client.subscribe(ProjectsContract, 'model', { id }, (model) =>
       models.push(model.apps.flatMap((app) => app.availableEngineLibs)),
     );
     await projects.model({ id });
     await until(() => models.at(-1)?.includes('@nanoforge-dev/common'));
+    expect((await projects.model({ id })).apps.flatMap((app) => app.missingEngineLibs)).toEqual([]);
 
     /** The same project again tells the tabs nothing. */
     const told = models.length;
