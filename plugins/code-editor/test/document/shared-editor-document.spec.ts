@@ -236,7 +236,7 @@ describe('SharedEditorDocument', () => {
     }
   });
 
-  it('shares what one tab kept with the others of the browser, neither lost nor repeated', async () => {
+  it('keeps what every tab of the browser typed in one copy, neither lost nor repeated', async () => {
     vi.useFakeTimers();
     try {
       const first = await open();
@@ -248,26 +248,68 @@ describe('SharedEditorDocument', () => {
       first.model.type(0, 'first ');
       await vi.advanceTimersByTimeAsync(1000);
       second.model.type(0, 'second ');
-      await vi.advanceTimersByTimeAsync(1000);
-      /** One copy for both, and a third tab opens with all of it. */
-      const third = await open({ store: first.store, join: { hash: 'h0', dirty: true } });
+      /** Closed before its pause: what it typed is kept with the rest. */
+      second.document.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+
+      const third = await open({ store: first.store });
       for (const word of ['first ', 'second '])
         expect(third.document.getText().split(word)).toHaveLength(2);
       expect(third.document.conflict.get()).toBeUndefined();
 
-      /** The first one typed again, and is gone before it reconnects: another one sends it. */
-      first.model.type(0, 'last ');
-      await vi.advanceTimersByTimeAsync(1000);
-      second.shared.connected.set(true);
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(second.document.getText().split('last ')).toHaveLength(2);
-      expect(second.document.getText().split('first ')).toHaveLength(2);
+      /** Back first, another tab does not drop what it did not send. */
+      first.shared.connected.set(true);
+      await vi.advanceTimersByTimeAsync(2999);
       expect(first.store.size).toBe(1);
-      await vi.advanceTimersByTimeAsync(3000);
+      /** The third one sent it all. */
+      await vi.advanceTimersByTimeAsync(1);
       expect(first.store.size).toBe(0);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('asks before a kept text goes into a file saved since, unless the doc has it already', async () => {
+    const first = await open();
+    first.shared.dirty.set(true);
+    first.shared.connected.set(false);
+    first.model.type(0, 'old ');
+    first.document.dispose();
+    await Promise.resolve();
+
+    const saved = { store: first.store, join: { hash: 'h1', dirty: false } };
+    const later = await open(saved);
+    expect(later.document.getText()).toBe('one two three');
+    expect(later.document.conflict.get()?.diskText).toBe('old one two three');
+
+    const has = await open({ ...saved, reading: (shared) => shared.merge(first.shared.copy()) });
+    expect(has.document.getText()).toBe('old one two three');
+    expect(has.document.conflict.get()).toBeUndefined();
+  });
+
+  it('does not drop a text set aside while a save was under way', async () => {
+    const { document, shared, store } = await open();
+    let saved = () => {};
+    shared.save.mockImplementationOnce(() => new Promise<void>((resolve) => (saved = resolve)));
+    const saving = document.save();
+    await vi.waitFor(() => expect(shared.save).toHaveBeenCalled());
+    shared.reset('another text');
+    saved();
+    await saving;
+    await Promise.resolve();
+    expect(store.get('src/main.ts')?.text).toBe('one two three');
+  });
+
+  it('leaves the text of a deleted file alone when the file is shared again', async () => {
+    const { document, shared, model } = await open();
+    shared.dirty.set(true);
+    shared.connected.set(false);
+    await document.onDiskChange(true);
+    model.type(0, 'since ');
+    shared.reset('restored');
+    shared.remote([{ start: 0, end: 0, text: 'theirs ' }]);
+    expect(document.getText()).toBe('since one two three');
+    expect(document.conflict.get()).toEqual({ diskText: null, diskHash: null });
   });
 
   it('refuses to save while not connected, instead of waiting without a word', async () => {

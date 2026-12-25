@@ -185,6 +185,12 @@ export const fakeShared = (
     },
     save: vi.fn(async () => dirty.set(false)),
     copy: () => ({ generation, update: new Map(own) }),
+    combine: (copy: { generation: string; update: typeof own }) => {
+      if (copy.generation !== generation) return undefined;
+      let both = text;
+      for (const [id, edits] of copy.update) if (!own.has(id)) both = apply(both, edits);
+      return { text: both, copy: { generation, update: new Map([...own, ...copy.update]) } };
+    },
     merge: (copy: { generation: string; update: typeof own }) => {
       if (copy.generation !== generation) return false;
       for (const [id, edits] of copy.update) {
@@ -203,6 +209,8 @@ export const fakeShared = (
     dirty,
     connected,
     save: document.save,
+    copy: document.copy,
+    merge: document.merge,
     get text() {
       return text;
     },

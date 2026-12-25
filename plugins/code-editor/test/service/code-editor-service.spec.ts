@@ -19,6 +19,13 @@ vi.mock('@nanoforge-dev/editor-sdk/ui', () => ({
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Gives a fake Monaco models that take edits at offsets. */
+const takeEdits = (monaco: ReturnType<typeof fakeMonaco>) => {
+  const { Range, editor } = sharedMonaco(textModel(''));
+  Object.assign(monaco, { Range });
+  Object.assign(monaco.editor, { ...editor, getModel: () => undefined, createModel: textModel });
+};
+
 const setup = (settings: Record<string, unknown> = {}, shared?: unknown) => {
   const disk = new Map([
     ['src/a.ts', { text: 'a', hash: 'a0' }],
@@ -292,13 +299,7 @@ describe('CodeEditorService', () => {
         const next = fakeShared('theirs a', { hash: 'h0', dirty: true }, to);
         const shared = { acquire: (path: string) => (path === 'src/a.ts' ? old : next).lease };
         const { service, monaco, disk } = setup({}, shared);
-        const { Range, editor } = sharedMonaco(textModel(''));
-        Object.assign(monaco, { Range });
-        Object.assign(monaco.editor, {
-          ...editor,
-          getModel: () => undefined,
-          createModel: textModel,
-        });
+        takeEdits(monaco);
         await service.open('src/a.ts');
         old.connected.set(false);
         old.dirty.set(true);
@@ -312,6 +313,24 @@ describe('CodeEditorService', () => {
         expect(document.conflict.get()?.diskText).toBe(kept);
       },
     );
+
+    it('keeps asking about a kept text when its file is renamed', async () => {
+      const old = fakeShared('a');
+      const next = fakeShared('a');
+      const shared = { acquire: (path: string) => (path === 'src/a.ts' ? old : next).lease };
+      const { service, monaco, disk } = setup({}, shared);
+      takeEdits(monaco);
+      await service.open('src/a.ts');
+      old.reset('new');
+      expect(service.document('src/a.ts')?.conflict.get()?.diskText).toBe('a');
+      disk.set('src/moved.ts', { text: 'a', hash: 'a0' });
+      old.move('src/moved.ts');
+      await flush();
+      expect(service.document('src/moved.ts')?.conflict.get()).toMatchObject({
+        diskText: 'a',
+        shared: true,
+      });
+    });
 
     it('follows a file another session renamed, whatever the changes on disk say', async () => {
       const docs = new Map<string, ReturnType<typeof fakeShared>>();
@@ -329,14 +348,7 @@ describe('CodeEditorService', () => {
         },
       };
       const { service, monaco, disk, change } = setup({}, shared);
-      /** Models that take edits at offsets. */
-      const { Range, editor } = sharedMonaco(textModel(''));
-      Object.assign(monaco, { Range });
-      Object.assign(monaco.editor, {
-        ...editor,
-        getModel: () => undefined,
-        createModel: textModel,
-      });
+      takeEdits(monaco);
       await service.open('src/a.ts');
       docs.get('src/a.ts')!.dirty.set(true);
 
