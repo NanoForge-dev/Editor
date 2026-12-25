@@ -193,6 +193,25 @@ describe('SharedEditorDocument', () => {
     }
   });
 
+  it('keeps what was typed just before the connection dropped: it may not have arrived', async () => {
+    const { shared, model, store } = await open();
+    shared.dirty.set(true);
+    shared.connected.set(false);
+    expect(store.size).toBe(0);
+    shared.connected.set(true);
+
+    model.type(0, 'a');
+    shared.connected.set(false);
+    expect(store.get('src/main.ts')).toMatchObject({ text: 'aone two three' });
+  });
+
+  it('refuses to save while not connected, instead of waiting without a word', async () => {
+    const { document, shared } = await open();
+    shared.connected.set(false);
+    await expect(document.save()).rejects.toThrow(/cannot be reached/);
+    expect(shared.save).not.toHaveBeenCalled();
+  });
+
   it('keeps the text of a deleted file with unsaved changes, and saving writes it again', async () => {
     const { document, shared, model, writes, files } = await open();
     shared.dirty.set(true);

@@ -51,6 +51,8 @@ export class SharedEditorDocument implements OpenDocument {
   private readonly _subscriptions: Disposable[] = [];
   private _origin: CommandOrigin | undefined;
   private _remote = false;
+  /** Typed here since the doc last connected: some of it may not have reached the server. */
+  private _typed = false;
   private _persistTimer: ReturnType<typeof setTimeout> | undefined;
   /** The doc closed (file deleted): the text stays here, and saving writes the file again. */
   private _detached = false;
@@ -61,6 +63,8 @@ export class SharedEditorDocument implements OpenDocument {
   private _written: string | null | undefined;
 
   readonly onDidChange: Event<DocumentChange> = this._onDidChange.event;
+  /** The file was renamed or moved, by any session: open the new path instead. */
+  readonly onDidMove: Event<{ path: string }>;
 
   /**
    * Opens a file on its shared doc. The text the browser kept of an earlier session is applied
@@ -97,6 +101,7 @@ export class SharedEditorDocument implements OpenDocument {
   ) {
     this._conflict.set(conflict);
     const shared = _lease.document;
+    this.onDidMove = shared.onDidMove;
     const listener = model.onDidChangeContent((event) => {
       const edits = event.changes.map((change) => ({
         start: change.rangeOffset,
@@ -106,7 +111,9 @@ export class SharedEditorDocument implements OpenDocument {
       if (!this._remote && !this._detached) shared.change(edits, this._origin);
       if (this._detached) this._dirty.set(true);
       this._onDidChange.fire({ uri, edits, origin: this._remote ? REMOTE : this._origin });
-      if (!this._remote) this._schedulePersist();
+      if (this._remote) return;
+      this._typed = true;
+      this._schedulePersist();
     });
     this._subscriptions.push(
       listener,
@@ -127,7 +134,12 @@ export class SharedEditorDocument implements OpenDocument {
       { dispose: shared.dirty.subscribe((dirty) => this._detached || this._dirty.set(dirty)) },
       {
         dispose: shared.connected.subscribe((connected) => {
-          if (connected && !this._conflict.get()?.shared) this._forget();
+          if (!connected) {
+            if (this._typed && this._dirty.get() && !shared.closed) this._persist();
+            return;
+          }
+          this._typed = false;
+          if (!this._conflict.get()?.shared) this._forget();
         }),
       },
     );
@@ -166,7 +178,14 @@ export class SharedEditorDocument implements OpenDocument {
       throw new Error(`${this.uri} has a text kept from an earlier session: choose one first`);
     if (conflict) throw new Error(`${this.uri} changed on disk: resolve it first`);
     await this._host.beforeSave(this);
-    if (!this._detached) return this._lease.document.save();
+    if (!this._detached) {
+      const shared = this._lease.document;
+      if (!shared.connected.get())
+        throw new Error(
+          'The editor server cannot be reached. Your text is kept in this browser: save again once it is back',
+        );
+      return shared.save();
+    }
     /** Back on disk since the delete (restored, or written by someone): the user chooses. */
     if (this._written === undefined && (await this._diskConflict()))
       throw new Error(`${this.uri} is back on disk: resolve it first`);
