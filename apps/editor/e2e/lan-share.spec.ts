@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 
-import { expandFolders, openProject, resetLayout, showPanel } from './helpers';
+import { openProject, resetLayout, showPanel } from './helpers';
 import { type Page, expect, test } from './test';
 import { PONG } from './workspace';
 
@@ -117,7 +117,8 @@ test('a guest edits, saves, sees the components, and is told when the share stop
     ).toBeVisible({ timeout: 30_000 });
 
     await showPanel(guest, 'Files');
-    await expandFolders(guest, 'scratch');
+    /** Searched for: the tree renders the rows in view only, and earlier tests expand folders. */
+    await guest.getByRole('textbox', { name: 'Search files' }).fill('lan.ts');
     await guest.getByRole('treeitem', { name: /^lan\.ts( |$)/ }).dblclick();
     const lines = guest.locator('.monaco-editor .view-lines').first();
     await expect(lines).toContainText('value', { timeout: 30_000 });
