@@ -8,6 +8,8 @@ export interface UnsavedText {
   readonly id?: string;
   /** Of a shared file, its doc: merging it adds only what the shared text lacks. */
   readonly copy?: { readonly generation: string; readonly update: Uint8Array };
+  /** Of a shared file, other texts that could not be merged: the user has still to choose. */
+  readonly asides?: readonly string[];
 }
 
 export interface UnsavedStore {

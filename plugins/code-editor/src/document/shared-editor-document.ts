@@ -25,6 +25,8 @@ const REMOTE: CommandOrigin = { kind: 'remote', id: 'collab' };
 /** A connection that stayed up for this long took the text it was sent (as the shared doc waits). */
 const ACCEPTED_MS = 3000;
 
+type TypedText = Pick<UnsavedText, 'text' | 'baseHash' | 'copy'>;
+
 const newId = () => `${Date.now()}-${Math.random()}`;
 
 /**
@@ -47,7 +49,8 @@ const toLf = (text: string): TextEdit[] =>
  *
  * The browser keeps the text only while the doc is not connected (edits then wait for the
  * connection): connected, the server stores every edit. It keeps the doc with it, one copy for all
- * the tabs of the browser: merging it never repeats what a tab typed.
+ * the tabs of the browser: merging it never repeats what a tab typed. A text that can't be merged
+ * is kept until the user chooses, asked for one at a time (`_asides`).
  */
 export class SharedEditorDocument implements OpenDocument {
   readonly kind = 'text' as const;
@@ -65,6 +68,8 @@ export class SharedEditorDocument implements OpenDocument {
   private _accepted: ReturnType<typeof setTimeout> | undefined;
   private _disposed = false;
   private _persistTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Texts that could not be merged, the first one shown as the conflict. */
+  private _asides: string[] = [];
   /** The doc closed (file deleted): the text stays here, and saving writes the file again. */
   private _detached = false;
   /**
@@ -97,16 +102,14 @@ export class SharedEditorDocument implements OpenDocument {
     const safe = unsaved?.baseHash === shared.hash && !shared.dirty.get();
     const merged = !known && safe && unsaved?.copy !== undefined && shared.merge(unsaved.copy);
     const apply = unsaved !== undefined && !known && safe && !merged;
-    const conflict =
-      unsaved && !known && !safe && unsaved.text !== shared.text
-        ? { diskText: unsaved.text, diskHash: null, shared: true }
-        : undefined;
     const model = modelFor(host.monaco, path, shared.text);
-    const document = new SharedEditorDocument(host, path, model, lease, conflict);
+    const document = new SharedEditorDocument(host, path, model, lease);
     document._sync();
     if (unsaved) document._kept = unsaved.id;
     document._typed = merged || apply;
     if (apply) document._replaceAll(unsaved.text, undefined);
+    if (unsaved && !known && !safe) document._ask(unsaved.text);
+    for (const aside of unsaved?.asides ?? []) document._ask(aside);
     return document;
   }
 
@@ -115,9 +118,7 @@ export class SharedEditorDocument implements OpenDocument {
     readonly uri: string,
     readonly model: monaco.editor.ITextModel,
     private readonly _lease: SharedLease,
-    conflict: Conflict | undefined,
   ) {
-    this._conflict.set(conflict);
     const shared = _lease.document;
     this.onDidMove = shared.onDidMove;
     this.connected = shared.connected;
@@ -142,11 +143,12 @@ export class SharedEditorDocument implements OpenDocument {
       shared.onDidReset(({ aside }) => {
         if (this._detached) return;
         this._sync();
-        if (aside === this.getText()) return;
-        this._conflict.set({ diskText: aside, diskHash: null, shared: true });
-        this._keepAside(aside);
+        /** What was typed here is in the text set aside. */
+        this._typed = false;
+        this._ask(aside);
+        this._store();
       }),
-      shared.onDidMerge(() => this._host.merged?.(this)),
+      shared.onDidMerge(() => this._detached || this._host.merged?.(this)),
       shared.onDidDelete(() => this.onDiskChange(true)),
       { dispose: shared.dirty.subscribe((dirty) => this._detached || this._dirty.set(dirty)) },
       {
@@ -154,7 +156,7 @@ export class SharedEditorDocument implements OpenDocument {
           clearTimeout(this._accepted);
           if (this._detached) return;
           if (connected) this._scheduleAccepted();
-          else if (this._typed && this._dirty.get() && !shared.closed) this._persist();
+          else if (this._typed && this._dirty.get() && !shared.closed) this._store();
         }),
       },
     );
@@ -188,25 +190,19 @@ export class SharedEditorDocument implements OpenDocument {
 
   /**
    * Takes over from the document of the file's old path, edits the server never got included. When
-   * they can't be merged, the user chooses.
+   * they can't be merged the user chooses, after the texts the old one was still asking for.
    */
   takeOver(old: SharedEditorDocument): void {
     const copy = old._lease.document.copy();
     const text = old.getText();
     const merged = copy !== undefined && this._lease.document.merge(copy);
-    const waiting = old._conflict.get();
-    this._typed ||= old._typed;
-    if (waiting?.shared && waiting.diskText !== null) {
-      /** The user has still to choose: one kept here keeps its place, the other its own copy. */
-      if (this._conflict.get()?.shared) return;
-      this._conflict.set(waiting);
-      this._keepAside(waiting.diskText);
-    } else if (!merged && old._typed && old._dirty.get() && text !== this.getText()) {
-      this._conflict.set({ diskText: text, diskHash: null, shared: true });
-      this._keepAside(text);
-    } else this._schedulePersist();
+    for (const aside of old._asides) this._ask(aside);
+    if (merged) this._typed ||= old._typed;
+    else if (old._typed && old._dirty.get()) this._ask(text);
+    this._store();
     old._typed = false;
-    old._forget();
+    old._asides = [];
+    old._store();
   }
 
   /** Has the server write everyone's text, after the actions on save; the file again if deleted. */
@@ -215,11 +211,8 @@ export class SharedEditorDocument implements OpenDocument {
     await this._host.beforeSave(this);
     this._checkSavable();
     if (!this._detached) {
-      const kept = this._kept;
       await this._lease.document.save();
-      /** Not a text set aside, or typed offline, since. */
-      if (this._kept === kept && !this._conflict.get()?.shared) this._forget();
-      return;
+      return this._store();
     }
     /** Back on disk since the delete (restored, or written by someone): the user chooses. */
     if (this._written === undefined && (await this._diskConflict()))
@@ -235,6 +228,7 @@ export class SharedEditorDocument implements OpenDocument {
     this._written = written.hash;
     this._conflict.set(undefined);
     this._dirty.set(false);
+    this._store();
   }
 
   /** Takes the file's text, as the changed lines: the unsaved edits of others go too. */
@@ -266,8 +260,8 @@ export class SharedEditorDocument implements OpenDocument {
     this._conflict.set(undefined);
     if (conflict.shared && conflict.diskText !== null) {
       this._replaceAll(conflict.diskText, undefined);
-      this._forget();
-    } else if (!conflict.shared) this._written = conflict.diskHash;
+      this._answered(conflict.diskText);
+    } else this._written = conflict.diskHash;
   }
 
   /** Conflict resolution: the shared text stays, the kept one goes; detached, the file's text. */
@@ -275,8 +269,8 @@ export class SharedEditorDocument implements OpenDocument {
     const conflict = this._conflict.get();
     if (!conflict) return;
     this._conflict.set(undefined);
-    if (conflict.shared) return this._forget();
     if (conflict.diskText === null) return;
+    if (conflict.shared) return this._answered(conflict.diskText);
     this._replaceAll(conflict.diskText, undefined);
     this._written = conflict.diskHash;
     this._dirty.set(false);
@@ -288,10 +282,7 @@ export class SharedEditorDocument implements OpenDocument {
   }
 
   dispose(): void {
-    if (this._persistTimer !== undefined) {
-      clearTimeout(this._persistTimer);
-      this._persist();
-    }
+    if (this._persistTimer !== undefined) this._persist();
     clearTimeout(this._accepted);
     this._disposed = true;
     for (const subscription of this._subscriptions) subscription.dispose();
@@ -379,58 +370,90 @@ export class SharedEditorDocument implements OpenDocument {
   }
 
   private _schedulePersist(): void {
-    if (this._detached || this._lease.document.connected.get() || this._conflict.get()?.shared)
-      return;
+    if (this._detached || this._lease.document.connected.get()) return;
     clearTimeout(this._persistTimer);
     this._persistTimer = setTimeout(() => this._persist(), PERSIST_DELAY_MS);
   }
 
-  /** Keeps the doc, with what another tab of the browser kept of it: there is one copy for all. */
+  /** Connected again, what is kept stays until the server has taken the text (`ACCEPTED_MS`). */
   private _persist(): void {
+    clearTimeout(this._persistTimer);
+    this._persistTimer = undefined;
+    if (!this._detached && !this._lease.document.connected.get()) this._store();
+  }
+
+  /** Has the user choose between the shared text and one that could not be merged. */
+  private _ask(text: string): void {
+    if (text === this._lease.document.text || this._asides.includes(text)) return;
+    this._asides.push(text);
+    if (!this._conflict.get()) this._showAside();
+  }
+
+  private _answered(text: string): void {
+    this._asides = this._asides.filter((aside) => aside !== text);
+    this._showAside();
+    this._store();
+  }
+
+  private _showAside(): void {
+    const [diskText] = this._asides;
+    if (diskText !== undefined) this._conflict.set({ diskText, diskHash: null, shared: true });
+  }
+
+  /**
+   * Brings the browser's copy up to date. It holds the doc while the server may lack some of it,
+   * and the texts the user has still to choose from; with neither, this document's copy goes. There
+   * is one copy for all the tabs of the browser: what another one kept is taken in.
+   */
+  private _store(): void {
+    clearTimeout(this._persistTimer);
     this._persistTimer = undefined;
     const shared = this._lease.document;
-    if (shared.connected.get() || this._conflict.get()?.shared) return;
-    const id = newId();
-    const value = (): UnsavedText => {
-      const copy = shared.copy();
-      return {
-        text: shared.text,
-        baseHash: shared.hash ?? null,
-        time: Date.now(),
-        id,
-        ...(copy && { copy }),
-      };
-    };
     /** As it is now: the document may close before the store answers. */
-    const now = value();
+    const typed = this._typed && !this._detached && !shared.connected.get();
+    const now = typed ? this._typedText() : undefined;
     this._update((kept) => {
-      const other = kept?.id === this._kept ? undefined : kept?.copy;
+      const other = kept && kept.id !== this._kept ? kept : undefined;
+      if (!now && !this._asides.length) return other;
+      const all = other ? this._takeIn(other, now) : now;
+      const id = newId();
       this._kept = id;
-      if (!other) return now;
-      return !this._disposed && shared.merge(other)
-        ? value()
-        : { ...now, ...shared.combine(other) };
+      const time = Date.now();
+      const [first, ...rest] = this._asides;
+      if (all) return { ...all, time, id, ...(first !== undefined && { asides: this._asides }) };
+      /** Based on no file: never applied without asking. */
+      if (first === undefined) return undefined;
+      return { text: first, baseHash: null, time, id, ...(rest.length && { asides: rest }) };
     });
   }
 
-  /** Keeps a text that can't be merged over a reload too, until the user chooses. */
-  private _keepAside(text: string): void {
-    const id = newId();
-    this._kept = id;
-    this._update(() => ({ text, baseHash: null, time: Date.now(), id }));
+  /** The doc, with the hash of the file it is based on. */
+  private _typedText(): TypedText {
+    const { text, hash } = this._lease.document;
+    const copy = this._lease.document.copy();
+    return { text, baseHash: hash ?? null, ...(copy && { copy }) };
+  }
+
+  /**
+   * What another tab kept: merged into the text typed here when both are based on the same file,
+   * nothing to do when the doc has it already, else the user chooses.
+   */
+  private _takeIn(other: UnsavedText, now: TypedText | undefined): TypedText | undefined {
+    const shared = this._lease.document;
+    const both = other.copy && shared.combine(other.copy);
+    let all = now;
+    if (both && both.text !== shared.text) {
+      if (now && other.baseHash === now.baseHash) {
+        if (this._disposed) all = { ...now, ...both };
+        else if (shared.merge(other.copy!)) all = this._typedText();
+      } else this._ask(other.text);
+    } else if (!both) this._ask(other.text);
+    for (const aside of other.asides ?? []) this._ask(aside);
+    return all;
   }
 
   private _scheduleAccepted(): void {
-    this._accepted = setTimeout(() => {
-      if (!this._conflict.get()?.shared) this._forget();
-    }, ACCEPTED_MS);
-  }
-
-  /** The text is safe elsewhere, or the user dropped it: this document's kept copy goes. */
-  private _forget(): void {
-    clearTimeout(this._persistTimer);
-    this._persistTimer = undefined;
-    this._update((kept) => (kept?.id === this._kept ? undefined : kept));
+    this._accepted = setTimeout(() => this._store(), ACCEPTED_MS);
   }
 
   private _update(change: Parameters<UnsavedStore['update']>[1]): void {

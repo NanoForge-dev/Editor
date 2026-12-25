@@ -316,7 +316,7 @@ describe('CodeEditorService', () => {
 
     it('keeps asking about a kept text when its file is renamed', async () => {
       const old = fakeShared('a');
-      const next = fakeShared('a');
+      const next = fakeShared('new');
       const shared = { acquire: (path: string) => (path === 'src/a.ts' ? old : next).lease };
       const { service, monaco, disk } = setup({}, shared);
       takeEdits(monaco);

@@ -15,6 +15,7 @@ const open = async (
     text?: string;
     kept?: Kept;
     join?: { hash: string; dirty: boolean };
+    generation?: string;
     /** The browser store, shared by its tabs. */
     store?: Map<string, Kept>;
     /** Runs while the browser store is read. */
@@ -22,7 +23,7 @@ const open = async (
   } = {},
 ) => {
   const text = options.text ?? 'one two three';
-  const shared = fakeShared(text, options.join);
+  const shared = fakeShared(text, options.join, options.generation);
   const model = textModel(text);
   const monaco = fakeMonaco(model);
   const store =
@@ -236,6 +237,26 @@ describe('SharedEditorDocument', () => {
     }
   });
 
+  it('keeps the copy when the pause in the typing ends just after the connection is back', async () => {
+    vi.useFakeTimers();
+    try {
+      const { document, shared, model, store } = await open();
+      shared.dirty.set(true);
+      shared.connected.set(false);
+      model.type(0, 'a');
+      await vi.advanceTimersByTimeAsync(1000);
+      model.type(0, 'b');
+      shared.connected.set(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.size).toBe(1);
+      document.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps what every tab of the browser typed in one copy, neither lost nor repeated', async () => {
     vi.useFakeTimers();
     try {
@@ -285,6 +306,151 @@ describe('SharedEditorDocument', () => {
     const has = await open({ ...saved, reading: (shared) => shared.merge(first.shared.copy()) });
     expect(has.document.getText()).toBe('old one two three');
     expect(has.document.conflict.get()).toBeUndefined();
+  });
+
+  it('asks before the text another tab kept of an older file goes into this one, over a close too', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const closed of [false, true]) {
+        const first = await open();
+        first.shared.connected.set(false);
+        first.model.type(0, 'old ');
+        first.document.dispose();
+        await vi.advanceTimersByTimeAsync(0);
+
+        const join = { hash: 'h1', dirty: false };
+        const store = new Map<string, Kept>();
+        const tab = await open({ store, join });
+        store.set('src/main.ts', first.store.get('src/main.ts')!);
+        tab.shared.connected.set(false);
+        tab.model.type(0, 'new ');
+        if (closed) tab.document.dispose();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tab.shared.text).toBe('new one two three');
+        if (!closed) expect(tab.document.conflict.get()?.diskText).toBe('old one two three');
+
+        /** Both are there after a reload: this tab's own text, and the question. */
+        const reloaded = await open({ store, join });
+        expect(reloaded.document.getText()).toBe('new one two three');
+        expect(reloaded.document.conflict.get()?.diskText).toBe('old one two three');
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks for the text another tab kept without a doc, instead of writing over it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { document, shared, model, store } = await open();
+      store.set('src/main.ts', { text: 'aside', baseHash: null, time: 0, id: 'other' });
+      shared.connected.set(false);
+      model.type(0, 'a');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(document.conflict.get()?.diskText).toBe('aside');
+      expect(store.get('src/main.ts')).toMatchObject({
+        text: 'aone two three',
+        asides: ['aside'],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps what is typed offline while a kept text waits for an answer', async () => {
+    vi.useFakeTimers();
+    try {
+      const { document, shared, model, store } = await open({
+        kept: { text: 'waiting', baseHash: 'h-old', time: 0 },
+      });
+      shared.connected.set(false);
+      model.type(0, 'typed ');
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const reloaded = await open({ store });
+      expect(reloaded.document.getText()).toBe('typed one two three');
+      expect(reloaded.document.conflict.get()?.diskText).toBe('waiting');
+
+      /** The server has what was typed: only the question is left to keep. */
+      shared.connected.set(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      document.loadDisk();
+      reloaded.document.loadDisk();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(store.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the text chosen while the server is away', async () => {
+    const { document, shared, store } = await open({
+      kept: { text: 'mine', baseHash: 'h-old', time: 0 },
+    });
+    shared.connected.set(false);
+    document.keepMine();
+    await Promise.resolve();
+    expect(store.get('src/main.ts')).toMatchObject({ text: 'mine', baseHash: 'h0' });
+    expect(store.get('src/main.ts')?.asides).toBeUndefined();
+  });
+
+  it('asks for each text set aside in turn, and keeps them all until then', async () => {
+    const { document, shared, model, store } = await open({
+      kept: { text: 'first', baseHash: 'h-old', time: 0 },
+    });
+    model.type(0, 'second ');
+    shared.reset('theirs');
+    await Promise.resolve();
+    const reloaded = await open({ store, text: 'theirs' });
+    for (const each of [document, reloaded.document]) {
+      expect(each.conflict.get()?.diskText).toBe('first');
+      each.loadDisk();
+      expect(each.conflict.get()?.diskText).toBe('second one two three');
+      await expect(each.save()).rejects.toThrow('choose one first');
+      each.keepMine();
+      expect(each.getText()).toBe('second one two three');
+      expect(each.conflict.get()).toBeUndefined();
+    }
+  });
+
+  it('asks for the waiting text and for what was typed since, after a rename to another doc', async () => {
+    const old = await open({ kept: { text: 'waiting', baseHash: 'h-old', time: 0 } });
+    old.shared.dirty.set(true);
+    old.model.type(0, 'typed ');
+    const next = await open({ generation: 'g2' });
+    next.document.takeOver(old.document);
+    expect(next.document.conflict.get()?.diskText).toBe('waiting');
+    next.document.loadDisk();
+    expect(next.document.conflict.get()?.diskText).toBe('typed one two three');
+    await Promise.resolve();
+    expect(old.store.size).toBe(0);
+    expect(next.store.get('src/main.ts')?.text).toBe('typed one two three');
+  });
+
+  it('stops the save when a text is set aside during the actions on save', async () => {
+    const { document, shared, model, host } = await open();
+    model.type(0, 'a');
+    vi.mocked(host.beforeSave).mockImplementationOnce(async () => shared.reset('theirs'));
+    await expect(document.save()).rejects.toThrow('choose one first');
+    expect(shared.save).not.toHaveBeenCalled();
+  });
+
+  it('drops the kept text of a deleted file once it is saved again', async () => {
+    const { document, shared, model, store, files } = await open();
+    shared.dirty.set(true);
+    shared.connected.set(false);
+    model.type(0, 'a');
+    document.dispose();
+    const again = await open({ store });
+    expect(store.size).toBe(1);
+    again.shared.dirty.set(true);
+    files.disk = null;
+    again.files.disk = null;
+    again.shared.delete();
+    again.document.keepMine();
+    await again.document.save();
+    await Promise.resolve();
+    expect(store.size).toBe(0);
   });
 
   it('does not drop a text set aside while a save was under way', async () => {
