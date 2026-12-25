@@ -1,15 +1,25 @@
+/** A text that could not be merged into the shared one: the user has still to choose. */
+export interface AsideText {
+  readonly text: string;
+  /** The shared doc it comes from: tells once the doc has it after all. */
+  readonly copy?: { readonly generation: string; readonly update: Uint8Array };
+}
+
 /** Unsaved text of a file, and the disk version it was based on. */
 export interface UnsavedText {
   readonly text: string;
-  /** Hash of the file on disk when editing started (detects disk changes meanwhile). */
+  /**
+   * Hash of the file on disk when editing started (detects disk changes meanwhile). Null of a
+   * shared file: the text is only the first of `asides`.
+   */
   readonly baseHash: string | null;
   readonly time: number;
   /** Tells this copy from one another tab of the browser kept since. */
   readonly id?: string;
   /** Of a shared file, its doc: merging it adds only what the shared text lacks. */
   readonly copy?: { readonly generation: string; readonly update: Uint8Array };
-  /** Of a shared file, other texts that could not be merged: the user has still to choose. */
-  readonly asides?: readonly string[];
+  /** Of a shared file, the texts that could not be merged, of any tab. */
+  readonly asides?: readonly AsideText[];
 }
 
 export interface UnsavedStore {

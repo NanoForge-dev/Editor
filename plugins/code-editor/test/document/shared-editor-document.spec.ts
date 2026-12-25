@@ -339,22 +339,112 @@ describe('SharedEditorDocument', () => {
     }
   });
 
-  it('asks for the text another tab kept without a doc, instead of writing over it', async () => {
+  it('leaves the texts other tabs ask about in the store, and ends a question it has answered', async () => {
     vi.useFakeTimers();
     try {
-      const { document, shared, model, store } = await open();
-      store.set('src/main.ts', { text: 'aside', baseHash: null, time: 0, id: 'other' });
-      shared.connected.set(false);
-      model.type(0, 'a');
+      const kept = { text: 'waiting', baseHash: 'h-old', time: 0, id: 'closed' };
+      const a = await open({ kept });
+      const b = await open({ store: a.store });
+      await vi.advanceTimersByTimeAsync(3000);
+      a.document.loadDisk();
+      a.store.set('src/main.ts', { text: 'another', baseHash: null, time: 0 });
+      a.shared.connected.set(false);
+      a.model.type(0, 'a');
       await vi.advanceTimersByTimeAsync(1000);
-      expect(document.conflict.get()?.diskText).toBe('aside');
-      expect(store.get('src/main.ts')).toMatchObject({
+      /** Only its own typing: neither what it answered nor what another tab asks. */
+      expect(a.document.conflict.get()).toBeUndefined();
+      expect(a.store.get('src/main.ts')).toMatchObject({
         text: 'aone two three',
-        asides: ['aside'],
+        asides: [{ text: 'another' }],
       });
+
+      /** Closed without an answer: the one given in the other tab holds. */
+      b.document.dispose();
+      const reloaded = await open({ store: a.store });
+      expect(reloaded.document.getText()).toBe('aone two three');
+      expect(reloaded.document.conflict.get()?.diskText).toBe('another');
+      reloaded.document.loadDisk();
+      expect(reloaded.document.conflict.get()).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('leaves what another tab typed offline alone while it asks about a text of its own', async () => {
+    vi.useFakeTimers();
+    try {
+      const a = await open();
+      const b = await open({ store: a.store });
+      b.shared.connected.set(false);
+      b.model.type(0, 'b ');
+      await vi.advanceTimersByTimeAsync(1000);
+      a.model.type(0, 'a ');
+      a.shared.reset('one two three');
+      a.document.loadDisk();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(a.document.conflict.get()).toBeUndefined();
+      expect(a.store.get('src/main.ts')).toMatchObject({ text: 'b one two three' });
+      expect(a.store.get('src/main.ts')?.asides).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops asking about a text once the doc has it, in every tab', async () => {
+    vi.useFakeTimers();
+    try {
+      const b = await open();
+      b.shared.dirty.set(true);
+      b.shared.connected.set(false);
+      b.model.type(0, 'b ');
+      await vi.advanceTimersByTimeAsync(1000);
+      const a = await open({ store: b.store, join: { hash: 'h0', dirty: true } });
+      expect(a.document.conflict.get()?.diskText).toBe('b one two three');
+      await vi.advanceTimersByTimeAsync(3000);
+
+      /** B is back, and types on: A gets it all. */
+      b.shared.connected.set(true);
+      b.model.type(0, 'more ');
+      a.shared.merge(b.shared.copy());
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(a.document.getText()).toBe('more b one two three');
+      expect(a.document.conflict.get()).toBeUndefined();
+      b.shared.connected.set(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(b.document.conflict.get()).toBeUndefined();
+      expect(b.store.get('src/main.ts')?.asides).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps what was typed offline when its tab is reopened offline and a question answered', async () => {
+    const kept = await open();
+    kept.shared.connected.set(false);
+    kept.model.type(0, 'typed ');
+    kept.document.dispose();
+    await Promise.resolve();
+    const typed = kept.store.get('src/main.ts')!;
+    kept.store.set('src/main.ts', { ...typed, asides: [{ text: 'waiting' }] });
+    const again = await open({
+      store: kept.store,
+      /** The lease lingers after a close: same doc, still offline. */
+      reading: (shared) => {
+        shared.merge(kept.shared.copy());
+        shared.connected.set(false);
+      },
+    });
+    again.document.loadDisk();
+    await Promise.resolve();
+    expect(kept.store.get('src/main.ts')).toMatchObject({ text: 'typed one two three' });
+    expect(kept.store.get('src/main.ts')?.asides).toBeUndefined();
+  });
+
+  it('still asks after a revert', async () => {
+    const { document } = await open({ kept: { text: 'waiting', baseHash: 'h-old', time: 0 } });
+    await document.revert();
+    expect(document.getText()).toBe('disk text');
+    expect(document.conflict.get()?.diskText).toBe('waiting');
   });
 
   it('keeps what is typed offline while a kept text waits for an answer', async () => {
