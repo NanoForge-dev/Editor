@@ -12,6 +12,8 @@ const entities = (page: Page) => page.getByRole('tree', { name: 'Entities' });
 const entity = (page: Page, name: string) =>
   entities(page).getByRole('treeitem', { name: new RegExp(`^${name}\\b`) });
 const main = () => readFileSync(MAIN, 'utf8');
+/** The text of a file about to be created: `expect.poll` gives up at once when a read throws. */
+const created = (path: string) => () => (existsSync(path) ? readFileSync(path, 'utf8') : undefined);
 
 test.beforeEach(async ({ page }) => {
   original = readFileSync(MAIN, 'utf8');
@@ -171,7 +173,7 @@ test('creates a shared library, uses its component and moves an app component in
     await page.getByRole('menuitem', { name: /New component in shared library/ }).click();
     await prompt('Name', 'Player', 'Create');
     await expect
-      .poll(() => readFileSync(join(libs, 'shared/src/components/player.ts'), 'utf8'))
+      .poll(created(join(libs, 'shared/src/components/player.ts')))
       .toContain('@side shared');
 
     await showPanel(page, 'Hierarchy');
@@ -187,7 +189,7 @@ test('creates a shared library, uses its component and moves an app component in
     await components.getByRole('button', { name: 'New' }).click();
     await page.getByRole('menuitem', { name: /New component in app/ }).click();
     await prompt('Name', 'Health', 'Create');
-    await expect.poll(() => readFileSync(health, 'utf8')).toContain('export class Health');
+    await expect.poll(created(health)).toContain('export class Health');
     await showPanel(page, 'Components');
     await components.getByRole('button', { name: 'C Health', exact: true }).click();
     await components.getByRole('button', { name: 'Move to shared library' }).click();
