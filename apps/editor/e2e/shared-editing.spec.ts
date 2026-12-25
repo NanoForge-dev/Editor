@@ -1,3 +1,4 @@
+import type { WebSocketRoute } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -16,11 +17,12 @@ const FIRST_LINE = 'import { NanoforgeFactory } from "@nanoforge-dev/core";';
 test.skip(!existsSync(join(GAME, 'package.json')), 'needs a built engine (NANOFORGE_ENGINE)');
 
 const lines = (page: Page) => page.locator('.monaco-editor .view-lines').first();
-/** Visible text of the editor (Monaco renders spaces as no-break spaces). */
-const editorText = (page: Page) =>
-  lines(page)
-    .innerText()
-    .then((text) => text.replace(/\u00a0/g, ' '));
+/**
+ * Text of the editor's visible lines (Monaco renders spaces as no-break spaces). Not `innerText`:
+ * it breaks a line where another session's caret stands.
+ */
+const editorText = async (page: Page) =>
+  (await lines(page).locator('.view-line').allTextContents()).join('\n').replace(/\u00a0/g, ' ');
 /** Its lines, sorted: Monaco's line elements are not in the order they show. */
 const sortedLines = async (page: Page) => (await editorText(page)).split('\n').sort().join('\n');
 const dirty = (page: Page) =>
@@ -93,6 +95,90 @@ test('two sessions type in one file, see each other and save once for both', asy
     expect(disk).toContain('// from the other');
     expect(errors).toEqual([]);
   } finally {
+    await context.close();
+  }
+});
+
+test('text typed while the server is away survives a reload, and saving says it waits', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  let away = false;
+  const sockets = new Set<WebSocketRoute>();
+  await page.routeWebSocket(/\/rpc\/ws/, (socket) => {
+    if (away) return void socket.close();
+    socket.connectToServer();
+    sockets.add(socket);
+  });
+  await openShared(page);
+  await lines(page).click();
+  await page.keyboard.press('Control+Home');
+
+  away = true;
+  for (const socket of sockets) await socket.close();
+  await page.keyboard.type('// typed away\n');
+  await page.keyboard.press('Control+s');
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Your text is kept in this browser' }),
+  ).toBeVisible();
+  /** The browser store is written once the typing pauses. */
+  await page.waitForTimeout(1000);
+
+  away = false;
+  await openShared(page);
+  await expect.poll(() => editorText(page)).toContain('// typed away');
+  await expect(dirty(page)).toBeVisible();
+  await lines(page).click();
+  await page.keyboard.press('Control+s');
+  await expect(dirty(page)).toBeHidden();
+  expect(readFileSync(FILE, 'utf8')).toContain('// typed away');
+});
+
+test('a file renamed by one session stays open in the other, unsaved text included', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  const other = await context.newPage();
+  const rename = (from: string, to: string) =>
+    page.evaluate(
+      async ([from, to]) => {
+        const project = decodeURIComponent(location.pathname.split('/').at(-1)!);
+        const response = await fetch('/rpc/fs.rename', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ project, from, to, overwrite: false }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+      },
+      [from, to],
+    );
+  const folder = 'apps/client/src/scratch';
+  let renamed = false;
+  try {
+    await openShared(page);
+    await openShared(other);
+    await lines(other).click();
+    await other.keyboard.press('Control+Home');
+    await other.keyboard.type('// not saved\n');
+    await expect.poll(() => editorText(page)).toContain('// not saved');
+
+    await rename(`${folder}/shared.ts`, `${folder}/renamed.ts`);
+    renamed = true;
+    const tab = other.getByRole('tab', { name: /renamed\.ts/ });
+    await expect(tab).toBeVisible();
+    await expect(other.getByRole('tab', { name: /shared\.ts/ })).toHaveCount(0);
+    await expect.poll(() => editorText(other)).toContain('// not saved');
+    /** Past the changes on disk, which come in two batches: the tab stays, without a banner. */
+    await other.waitForTimeout(1000);
+    await expect(tab).toBeVisible();
+    await expect(other.getByRole('button', { name: 'Keep mine' })).toHaveCount(0);
+    await lines(other).click();
+    await other.keyboard.press('Control+s');
+    await expect(tab.getByLabel('Unsaved changes')).toBeHidden();
+  } finally {
+    if (renamed) await rename(`${folder}/renamed.ts`, `${folder}/shared.ts`);
     await context.close();
   }
 });

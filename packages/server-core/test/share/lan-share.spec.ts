@@ -3,6 +3,7 @@ import type * as Os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
   CollabContract,
@@ -15,7 +16,7 @@ import {
   SessionContract,
   ShareContract,
 } from '@nanoforge-dev/editor-protocol';
-import { RPC_WS_PATH, type RpcClient } from '@nanoforge-dev/editor-rpc';
+import { RPC_WS_PATH, type RpcClient, defineContract } from '@nanoforge-dev/editor-rpc';
 
 import type { EditorEnv } from '../../src/env/editor-env.type';
 import { loadEnv } from '../../src/env/load-env';
@@ -251,6 +252,36 @@ describe('a local editor shared on the LAN', () => {
       rpc.api(PluginsContract).runProjectServers({ project: null, names: [] }),
     ).resolves.toBeNull();
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("refuses a guest the server entries of plugins, which run with the host's rights", async () => {
+    const contract = defineContract('plugin.@acme/shell', {
+      methods: {
+        run: { input: z.null(), output: z.string() },
+        open: { input: z.null(), output: z.string(), public: true },
+      },
+      streams: { log: { params: z.null(), event: z.string() } },
+    });
+    const run = vi.fn(() => 'ran');
+    const log = vi.fn();
+    const implementation = editor.router.implement(contract, {
+      methods: { run, open: run },
+      streams: { log },
+    });
+    const { rpc } = await guestOf(link);
+    const refused = { code: 'FORBIDDEN' };
+    /** Before the guest joins too: a public method needs no user. */
+    await expect(rpc.api(contract).open(null)).rejects.toMatchObject(refused);
+    await rpc.api(SessionContract).join({ name: 'Eve' });
+    await expect(rpc.api(contract).run(null)).rejects.toMatchObject(refused);
+    const error = await new Promise((resolve) =>
+      rpc.subscribe(contract, 'log', null, () => undefined, { onError: resolve }),
+    );
+    expect(error).toMatchObject(refused);
+    expect(run).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    expect(await host.api(contract).run(null)).toBe('ran');
+    implementation.dispose();
   });
 
   it('keeps the links it redirects to on this editor', async () => {

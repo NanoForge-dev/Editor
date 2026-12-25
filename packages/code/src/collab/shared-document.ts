@@ -98,6 +98,7 @@ export class SharedDocument implements Disposable {
   private _origin: CommandOrigin | undefined;
   private _author: CollabAuthor | null = null;
   private _closed = false;
+  private readonly _online: () => void;
 
   /** Every change of the text, local or remote. */
   readonly onDidChange: Event<SharedTextChange> = this._onDidChange.event;
@@ -121,6 +122,12 @@ export class SharedDocument implements Disposable {
     this._ready = this._waitReady();
     this._watch();
     this._subscribe();
+    /** A lost socket ends no stream: the client subscribes again, and the server says welcome. */
+    this._online = _rpc.state.subscribe((state) => {
+      if (state === 'open') return;
+      this._welcomed = undefined;
+      this._connected.set(false);
+    });
   }
 
   /** Resolves with the shared text there; rejects when the server refuses to share the file. */
@@ -435,6 +442,7 @@ export class SharedDocument implements Disposable {
   private _close(error: unknown): void {
     if (this._closed) return;
     this._closed = true;
+    this._online();
     clearTimeout(this._retry);
     clearTimeout(this._accepted);
     clearTimeout(this._recheck);

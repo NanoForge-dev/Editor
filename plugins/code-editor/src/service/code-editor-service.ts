@@ -47,6 +47,8 @@ export class CodeEditorService implements Disposable {
   );
   private readonly _documents = new Map<string, CodeDocument>();
   private readonly _loading = new Map<string, Promise<CodeDocument>>();
+  /** Files being followed to their new path: told by the server, and by the changes on disk. */
+  private readonly _moving = new Set<string>();
   private readonly _onReveal = new Emitter<Reveal>();
   private readonly _onDidChangeDocuments = new Emitter<void>();
   private readonly _pendingReveals = new Map<number, Reveal>();
@@ -74,15 +76,12 @@ export class CodeEditorService implements Disposable {
         );
         for (const change of changes) {
           const document = this._documents.get(change.path);
-          if (!document) continue;
+          if (!document || this._moving.has(change.path)) continue;
           if (change.type !== 'deleted' || written.has(change.path)) {
             if (change.type !== 'deleted') void document.onDiskChange(false);
           } else if (renames.has(change.path))
-            void this._retarget(change.path, renames.get(change.path)!).catch((error: unknown) =>
-              this._options.logger.warn(`Could not follow ${change.path}`, error),
-            );
-          else if (!document.dirty.get() && !document.readOnly) this._closeEverywhere(change.path);
-          else void document.onDiskChange(true);
+            void this._follow(change.path, renames.get(change.path)!);
+          else this._gone(document);
         }
       }),
     );
@@ -357,14 +356,40 @@ export class CodeEditorService implements Disposable {
     }
   }
 
+  /** The file of a document is no longer there: only unsaved text keeps its tabs. */
+  private _gone(document: CodeDocument): void {
+    if (!document.dirty.get() && !document.readOnly) this._closeEverywhere(document.uri);
+    else void document.onDiskChange(true);
+  }
+
+  /** Retargets a file's tabs, once per move. When the new path can't be opened, it is a deletion. */
+  private async _follow(from: string, to: string): Promise<void> {
+    if (this._moving.has(from)) return;
+    this._moving.add(from);
+    try {
+      await this._retarget(from, to);
+    } catch (error) {
+      this._options.logger.warn(`Could not follow ${from}`, error);
+      const document = this._documents.get(from);
+      if (document) this._gone(document);
+    } finally {
+      this._moving.delete(from);
+    }
+  }
+
   /** A file was renamed or moved: its tabs show the new path, unsaved text included. */
   private async _retarget(from: string, to: string): Promise<void> {
     const old = this._documents.get(from);
+    const before = old?.getText();
     const unsaved = old?.dirty.get() ? old.getText() : undefined;
     const next = await this._load(to);
     /** A shared doc moves with its file, unsaved text included: copying it would repeat it. */
     if (unsaved !== undefined && !isShared(next) && next.getText() !== unsaved)
       next.applyEdits([{ start: 0, end: next.getText().length, text: unsaved }], undefined);
+    /** Typed here while the new path was joined: the old doc no longer takes it. */
+    const typed = old?.getText();
+    if (isShared(next) && typed !== undefined && typed !== before && next.getText() === before)
+      next.applyEdits(textEdits(before, typed), undefined);
     const layout = this._layout.get();
     this._layout.set({
       ...layout,
@@ -425,6 +450,14 @@ export class CodeEditorService implements Disposable {
         }),
       );
       void this.types.resolveImports(path, document.getText());
+      if (document instanceof SharedEditorDocument) {
+        store.add(document.onDidMove(({ path: to }) => void this._follow(path, to)));
+        /** The automatic save that waited for the server. */
+        const unsubscribe = document.connected.subscribe((connected) => {
+          if (connected) this._scheduleAutoSave(path);
+        });
+        store.add({ dispose: unsubscribe });
+      }
     }
     this._documents.set(path, document);
     this._perDocument.set(path, store);
@@ -484,15 +517,23 @@ export class CodeEditorService implements Disposable {
       setTimeout(() => {
         this._autoSaveTimers.delete(path);
         const document = this._documents.get(path);
-        if (document?.dirty.get() && !document.conflict.get()) void this.save(path);
+        if (document && this._canAutoSave(document)) void this.save(path);
       }, this.setting<number>(SETTING.autoSaveDelayMs)),
     );
   }
 
   private async _autoSaveAll(): Promise<void> {
     for (const document of this._documents.values()) {
-      if (document.dirty.get() && !document.conflict.get()) await this.save(document.uri);
+      if (this._canAutoSave(document)) await this.save(document.uri);
     }
+  }
+
+  /** Nobody asked for an automatic save: it waits for the server instead of failing again and again. */
+  private _canAutoSave(document: CodeDocument): boolean {
+    if (!document.dirty.get() || document.conflict.get()) return false;
+    return (
+      !(document instanceof SharedEditorDocument && isShared(document)) || document.connected.get()
+    );
   }
 
   private _updateMarkers(): void {

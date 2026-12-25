@@ -105,7 +105,9 @@ export class RpcSession implements Disposable {
 
   private async _subscribe(message: Extract<ClientMessage, { t: 'sub' }>): Promise<void> {
     const key = `${message.ns}.${message.topic}`;
-    const entry = this._lookup(key);
+    const found = this._lookup(key);
+    /** `authorize` reads the namespace: only the registered one, not another split of the key. */
+    const entry = found?.namespace === message.ns ? found : undefined;
     const call: CallInfo = {
       namespace: message.ns,
       name: message.topic,

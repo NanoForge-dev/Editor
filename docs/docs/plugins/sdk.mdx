@@ -172,7 +172,7 @@ The server context has `name`, `manifest`, `services`, `subscriptions`, `logger`
   shipped in the plugin's folder.
 </Warning>
 
-A server entry runs with the rights of the editor's server. It starts when the plugin is installed and stops when it is uninstalled. A project plugin's server entry never runs in a hosted editor.
+A server entry runs with the rights of the editor's server. So a guest of a [project shared on the LAN](../editor/share-on-the-lan) can't call it: its methods and streams, public ones included, answer `FORBIDDEN`. It starts when the plugin is installed and stops when it is uninstalled. A project plugin's server entry never runs in a hosted editor.
 
 ## Dialogs
 

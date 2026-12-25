@@ -17,7 +17,7 @@ export interface TreeNode {
   readonly detail?: string;
   /** Colors the detail: a state of the item (a changed file…). */
   readonly tone?: 'modified' | 'added' | 'deleted' | 'conflict';
-  /** Tooltip of the detail. */
+  /** Tooltip of the detail, read in its place by assistive tech (the detail is then a sign: `●`, `M`). */
   readonly detailTitle?: string;
   /** Pills after the label and detail. */
   readonly marks?: readonly TreeMark[];

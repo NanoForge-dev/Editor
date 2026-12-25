@@ -150,6 +150,7 @@ export const fakeShared = (initial: string, join = { hash: 'h0', dirty: false })
   const onDidReset = new Emitter<{ aside: string }>();
   const onDidMerge = new Emitter<void>();
   const onDidDelete = new Emitter<{ author: null }>();
+  const onDidMove = new Emitter<{ path: string; author: null }>();
   const dirty = new ObservableValue(join.dirty);
   const connected = new ObservableValue(true);
   const sent: TextEdit[][] = [];
@@ -169,6 +170,7 @@ export const fakeShared = (initial: string, join = { hash: 'h0', dirty: false })
     onDidReset: onDidReset.event,
     onDidMerge: onDidMerge.event,
     onDidDelete: onDidDelete.event,
+    onDidMove: onDidMove.event,
     change: (edits: readonly TextEdit[]) => {
       sent.push([...edits]);
       text = apply(text, edits);
@@ -198,5 +200,6 @@ export const fakeShared = (initial: string, join = { hash: 'h0', dirty: false })
       onDidReset.fire({ aside });
     },
     delete: () => onDidDelete.fire({ author: null }),
+    move: (path: string) => onDidMove.fire({ path, author: null }),
   };
 };

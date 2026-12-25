@@ -240,7 +240,9 @@
       {#if decorate(entry)}
         {@const decoration = decorate(entry)!}
         <span class="mark" data-tone={decoration.tone} title={decoration.tooltip}
-          >{decoration.badge}</span
+          ><span aria-hidden={decoration.tooltip ? 'true' : undefined}>{decoration.badge}</span
+          >{#if decoration.tooltip}<span class="nf-visually-hidden">{decoration.tooltip}</span
+            >{/if}</span
         >
       {/if}
       {#each marks(entry) as mark, index (index)}
