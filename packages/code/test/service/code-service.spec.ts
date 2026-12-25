@@ -206,7 +206,7 @@ describe('CodeService', () => {
     code.dispose();
   });
 
-  it('edits closed files on disk, undoes, and drops undo after an outside change', async () => {
+  it('edits closed files on disk, and undoes around an outside change', async () => {
     const { code, history } = setup();
     await code.loadWorkerPlugin('test/rename', 'memory://plugin');
     const { stack } = history.registerContext({ id: 'file', label: MAIN });
@@ -224,8 +224,8 @@ describe('CodeService', () => {
     writeFileSync(path, `${readFileSync(path, 'utf8')}\n// hand edit\n`);
     /** Watcher → ProjectFs. */
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await stack.undo()).toBe(false);
-    expect(stack.state.canUndo).toBe(false);
+    expect(await stack.undo()).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(`${original}\n// hand edit\n`);
     code.dispose();
   });
 

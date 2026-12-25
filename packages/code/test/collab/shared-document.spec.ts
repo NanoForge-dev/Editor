@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
+import { HistoryService } from '@nanoforge-dev/editor-history';
 import { ObservableValue } from '@nanoforge-dev/editor-kernel';
 import { FsContract, ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
@@ -15,7 +16,7 @@ import {
   until,
 } from '@nanoforge-dev/editor-server-core/testing';
 
-import { DocumentService } from '../../src';
+import { DocumentService, documentHistoryId } from '../../src';
 import { SharedDocument, SharedDocuments, type SharedTextChange } from '../../src/collab';
 
 const REMOVE = { recursive: true, force: true, maxRetries: 20, retryDelay: 20 };
@@ -188,6 +189,47 @@ describe('DocumentService on shared docs', () => {
     await until(() => tab.text.includes('ONE'));
     expect(tab.text).toBe('typed\nONE\ntwo\nthree\n');
     expect(readFileSync(file(), 'utf8')).toBe('typed\nONE\ntwo\nthree\n');
+  });
+
+  it('undoes an edit after someone else typed elsewhere in the file', async () => {
+    const a = await joined();
+    const b = await joined();
+    const history = new HistoryService();
+    const documents = new DocumentService(
+      { onDidChange: () => ({ dispose: () => undefined }), read: never, write: never },
+      history,
+      a.shared,
+    );
+    await documents.edit('main.ts', [{ start: 4, end: 7, text: 'TWO' }], { label: 'Rename' });
+    await until(() => b.document.text.includes('TWO'));
+    b.document.applyEdits([{ start: 0, end: 0, text: 'zero\n' }]);
+    await until(() => a.document.text.startsWith('zero'));
+
+    expect(await history.undo(documentHistoryId('main.ts'))).toBe(true);
+    expect(a.document.text).toBe('zero\none\ntwo\nthree\n');
+    await until(() => b.document.text === a.document.text);
+  });
+
+  it('undoes an edit during whose save someone else typed', async () => {
+    const a = await joined();
+    const b = await joined();
+    const history = new HistoryService();
+    const documents = new DocumentService(
+      { onDidChange: () => ({ dispose: () => undefined }), read: never, write: never },
+      history,
+      a.shared,
+    );
+    const save = a.document.save.bind(a.document);
+    vi.spyOn(a.document, 'save').mockImplementationOnce(async () => {
+      await save();
+      b.document.applyEdits([{ start: 0, end: 0, text: 'zero\n' }]);
+      await until(() => a.document.text.startsWith('zero'));
+    });
+    await documents.edit('main.ts', [{ start: 4, end: 7, text: 'TWO' }], { label: 'Rename' });
+    expect(a.document.text).toBe('zero\none\nTWO\nthree\n');
+
+    expect(await history.undo(documentHistoryId('main.ts'))).toBe(true);
+    expect(a.document.text).toBe('zero\none\ntwo\nthree\n');
   });
 
   it('writes through the backend when no shared doc exists', async () => {

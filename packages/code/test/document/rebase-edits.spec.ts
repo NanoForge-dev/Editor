@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+
+import { type TextEdit, applyTextEdits } from '@nanoforge-dev/editor-history';
+
+import { rebaseEdits } from '../../src/document/rebase-edits';
+
+const TEXT = 'one\ntwo\nthree\n';
+const TWO: TextEdit = { start: 4, end: 7, text: 'TWO' };
+const DROP_TWO: TextEdit = { start: 4, end: 8, text: '' };
+const ADD_AFTER_ONE: TextEdit = { start: 4, end: 4, text: 'new\n' };
+
+/** The text once the edits are applied on `now`, or undefined when they no longer apply. */
+const rebased = (edits: readonly TextEdit[], before: string, now: string) => {
+  const moved = rebaseEdits(edits, before, now);
+  return moved && applyTextEdits(now, moved).text;
+};
+
+describe('rebaseEdits', () => {
+  it.each([
+    ['a line added above', [TWO], 'zero\none\ntwo\nthree\n', 'zero\none\nTWO\nthree\n'],
+    ['a line added just above', [TWO], 'one\nx\ntwo\nthree\n', 'one\nx\nTWO\nthree\n'],
+    ['a line added just below', [TWO], 'one\ntwo\nx\nthree\n', 'one\nTWO\nx\nthree\n'],
+    ['the lines around rewritten', [TWO], '1\ntwo\n3', '1\nTWO\n3'],
+    ['the line below removed', [DROP_TWO], 'one\ntwo\n', 'one\n'],
+    ['text typed at the end', [TWO], `${TEXT}x`, 'one\nTWO\nthree\nx'],
+  ])('moves edits: %s', (_, edits, now, expected) => {
+    expect(rebased(edits, TEXT, now)).toBe(expected);
+  });
+
+  it.each([
+    ['the line itself changed', [TWO], 'one\ntwo!\nthree\n'],
+    ['text typed at the start of the line', [TWO], 'one\nxtwo\nthree\n'],
+    ['the line removed', [TWO], 'one\nthree\n'],
+    ['the line joined with the one above', [TWO], 'onetwo\nthree\n'],
+    ['another line added at the same place', [ADD_AFTER_ONE], 'one\nother\ntwo\nthree\n'],
+    ['the line above an insert rewritten', [ADD_AFTER_ONE], '1\ntwo\nthree\n'],
+    [
+      'text typed at the start of the line below an insert',
+      [ADD_AFTER_ONE],
+      'one\n// two\nthree\n',
+    ],
+    [
+      'the insert already made, and the line below changed',
+      [ADD_AFTER_ONE],
+      'one\nnew\ntwo!\nthree\n',
+    ],
+    ['the line and all those below removed', [DROP_TWO], 'one\ntwo'],
+    ['one edit of several', [{ start: 0, end: 3, text: 'ONE' }, TWO], 'one\ntwo!\nthree\n'],
+  ])('refuses when %s', (_, edits, now) => {
+    expect(rebased(edits, TEXT, now)).toBeUndefined();
+  });
+
+  it('reads the first line of a text that starts with a blank one', () => {
+    const edit = { start: 0, end: 0, text: 'mine' };
+    expect(rebased([edit], '\ntwo\n', 'theirs\ntwo\n')).toBeUndefined();
+    expect(rebased([edit], '\ntwo\n', '\nx\ntwo\n')).toBe('mine\nx\ntwo\n');
+  });
+
+  it('refuses a change already made by other means, wherever the diff puts it', () => {
+    const second = 'spawn({\n  b,\n});\n';
+    const both = `spawn({\n  a,\n});\n${second}`;
+    const first = both.length - second.length;
+    /** The diff sees `  a,\n});\nspawn({\n` added after the first line, not a block before it. */
+    expect(
+      rebased([{ start: 0, end: 0, text: both.slice(0, first) }], second, both),
+    ).toBeUndefined();
+    expect(rebased([{ start: 0, end: first, text: '' }], both, second)).toBeUndefined();
+    expect(rebased([{ start: 0, end: 2, text: '' }], 'x\nx\n', 'x\n')).toBeUndefined();
+  });
+
+  it('refuses to put back lines that are back already, and edited since', () => {
+    const block = (name: string, hp: number) => `spawn({\n  name: '${name}',\n  hp: ${hp},\n});\n`;
+    const edit = { start: 0, end: 0, text: block('a', 1) };
+    const before = block('b', 2);
+    expect(rebased([edit], before, block('a', 1) + block('b', 3))).toBeUndefined();
+    expect(rebased([edit], before, block('a', 5) + before.replace("  name: 'b',\n", ''))).toBe(
+      undefined,
+    );
+    expect(rebased([edit], before, `${before}// end\n`)).toBe(`${block('a', 1)}${before}// end\n`);
+  });
+
+  it.each([
+    ['a line added after the end of another', { start: 7, end: 7, text: '\nnew' }],
+    ['a line added before the text of another', { start: 4, end: 4, text: 'new\n' }],
+    ['text added before a node, on lines of its own', { start: 6, end: 6, text: 'new,\n  ' }],
+    ['a line replaced by two', { start: 4, end: 7, text: 'new\nlines' }],
+    ['a line removed from the line break above it', { start: 3, end: 7, text: '' }],
+  ])('refuses what is made already: %s', (_, edit) => {
+    for (const before of [TEXT, `${TEXT}four\n`]) {
+      const made = applyTextEdits(before, [edit]).text;
+      expect(rebased([edit], before, made)).toBeUndefined();
+      expect(rebased([edit], before, `// top\n${made}// end\n`)).toBeUndefined();
+      expect(rebased([edit], before, `// top\n${before}`)).toBe(`// top\n${made}`);
+    }
+  });
+
+  it('refuses to choose between repeated blocks', () => {
+    const block = (value: number) => `e({\n  ${value},\n});\n`;
+    const before = block(1).repeat(3);
+    const start = before.indexOf('1', before.indexOf('1') + 1);
+    const edit = { start, end: start + 1, text: '2' };
+    expect(rebased([edit], before, block(1).repeat(2))).toBeUndefined();
+    expect(rebased([edit], before, `// top\n${before}`)).toBe(
+      `// top\n${block(1)}${block(2)}${block(1)}`,
+    );
+  });
+
+  it('gives the same text whichever of two far apart changes comes first', () => {
+    let seed = 11;
+    const random = (max: number) => (seed = (seed * 48_271) % 2_147_483_647) % max;
+    for (let round = 0; round < 500; round++) {
+      const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`);
+      const at = random(5);
+      const other = 7 + random(5);
+      const set = (index: number, value: string) => (all: string[]) =>
+        all.map((line, i) => (i === index ? value : line)).join('\n');
+      const before = lines.join('\n');
+      const start = lines.slice(0, at).join('\n').length + (at ? 1 : 0);
+      const edit = { start, end: start + lines[at]!.length, text: 'mine' };
+      const theirs = ['theirs', 'two\nlines', ''][random(3)]!;
+      const now = set(other, theirs)(lines);
+      expect(rebased([edit], before, now)).toBe(
+        set(other, theirs)(set(at, 'mine')(lines).split('\n')),
+      );
+    }
+  });
+});
