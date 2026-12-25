@@ -129,6 +129,20 @@ const bigTree = (): TreeNode[] =>
   }));
 
 describe('Tree', () => {
+  it('reads what the sign of a row means instead of the sign, and a plain detail as it is', async () => {
+    const nodes = [
+      { id: 'a', label: 'a.ts', detail: '●', detailTitle: 'Unsaved shared changes' },
+      { id: 'b', label: 'b.ts', detail: 'hidden' },
+    ];
+    const screen = await render(TreeHarness, { nodes });
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'a.ts Unsaved shared changes', exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'b.ts hidden', exact: true }))
+      .toBeVisible();
+  });
+
   it('reads the words of a mark with its row, and shows its letter', async () => {
     const screen = await render(TreeHarness, {
       nodes: [

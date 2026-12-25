@@ -334,7 +334,9 @@
         {:else}
           <span class="label">{node.label}</span>
           {#if node.detail}<span class="detail" data-tone={node.tone} title={node.detailTitle}
-              >{node.detail}</span
+              ><span aria-hidden={node.detailTitle ? 'true' : undefined}>{node.detail}</span
+              >{#if node.detailTitle}<span class="nf-visually-hidden">{node.detailTitle}</span
+                >{/if}</span
             >{/if}
           {#each node.marks ?? [] as mark, index (index)}
             <span class="mark" style:background={mark.color} title={mark.label}
