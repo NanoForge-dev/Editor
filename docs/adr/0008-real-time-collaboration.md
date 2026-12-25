@@ -60,8 +60,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     session, it joins the file's shared doc if one exists, and otherwise writes through the backend
     as today.
   - `DocumentBackend` stays the store of files that no one shares.
-- **Dependencies:** `yjs` and `y-protocols`, in a `pnpm-workspace.yaml` catalog. Whether to use
-  `y-monaco` or a binding of our own is #231's choice (`y-monaco` pins Monaco versions).
+- **Dependencies:** `yjs` and `y-protocols`, in a `pnpm-workspace.yaml` catalog. The Monaco
+  binding is our own, not `y-monaco`, which pins Monaco versions (#231,
+  `docs/specs/code-editor.md` → Shared documents).
 
 ### Modes and who may join
 
@@ -71,14 +72,15 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   project.
 - **LOCAL (OFFLINE):** a **host** and **guests** (built in #365).
   - The host is a session that opened the **host link**, which the editor prints at start, with a
-    secret of its own. Any other session is a guest. Host status never comes from the peer address:
+    secret of its own, or the one that starts a share. While a share is on, any other session is a
+    guest. Host status never comes from the peer address:
     through an ssh tunnel or a local proxy, every guest would come from loopback.
   - The host shares projects. A guest reaches only the shared projects. Opening another folder,
     trusting a folder, and git (commit, pull, push, which use the host's credentials) stay with the
     host.
-  - Guests connect through the existing guards. Sharing sets a non-loopback `HOST` with
-    `ALLOW_REMOTE_OFFLINE=1`, adds the LAN name to `ALLOWED_HOSTS`, and sets a random
-    `EDITOR_TOKEN`. `ALLOW_REMOTE_OFFLINE` without `EDITOR_TOKEN` is refused at startup.
+  - Guests connect through the existing guards. While a share is on, the host guard also accepts
+    the LAN address, and a guest needs a random token of the share's own. `ALLOW_REMOTE_OFFLINE`
+    without `EDITOR_TOKEN` is refused at startup.
   - Stopping the share replaces the guest token and closes the guests' open sockets. The token is
     checked only before the WebSocket upgrade, so the server closes them itself. The host keeps its
     session.
@@ -218,8 +220,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - **Entity:** `{ file, name }`, the file that defines it, not its app.
   - **Markers:** Files rows (tree and grid) and ECS Hierarchy rows show a colored initial with an
     accessible label ("open by ada", "edited by ada", "... in another of your tabs").
-  - **Limits:** positions are line and column until #231 (follow-up #420); local editors only;
-    the host's own sessions are one user, LAN guests (#365) each have their name.
+  - **Limits:** cursors and selections are sent as line and column, not as Yjs relative
+    positions, so they can point elsewhere while edits are on their way (follow-up #420); local
+    editors only; the host's own sessions are one user, LAN guests (#365) each have their name.
 - **Colors** come from a fixed palette, checked against both themes' editor and panel backgrounds.
 - **Accessibility.**
   - A name always goes with a color.
@@ -316,8 +319,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   removes its doc, except that unsaved changes are kept (with the trash entry, or as a "deleted on
   disk" entry).
 - **Local only for now (#230):** a hosted editor refuses `collab.document`, `collab.awareness`
-  and `collab.files` with `FORBIDDEN`, so #231 does not subscribe there and keeps opening files as
-  before. It turns on
+  and `collab.files` with `FORBIDDEN`, so the client does not subscribe there and keeps opening files
+  as before. It turns on
   once updates are applied in a worker with a time limit: today one doc's edits run on the thread
   that serves everyone.
 - **Hosted disk:** the hosted editor declares no volume (`nanoforge.yaml`). `DATA_DIR` and the
@@ -328,8 +331,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Disk changes merge, with a notification.** A git checkout of another branch merges into open
   shared docs. Revisit if users lose work this way.
 - **Changed rule:** `AGENTS.md` says an operation "never writes a file behind an open document".
-  For a shared file, the open document is the shared doc. #231 updates the rule.
-- **Work items:**
+  For a shared file, the open document is the shared doc. #231 updated the rule.
+- **Work items** (#230, #231, #233 and #365 are built; #232 is not):
   - #230: relay, channels, limits, doc storage and generations, server save, disk merge, and
     delete (trash) and rename handling on the server;
   - #231 must treat each error as the contract says: `UNAVAILABLE` (the doc or project was loaded
