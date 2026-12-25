@@ -133,6 +133,34 @@ describe('SharedDocument', () => {
     await until(() => document.connected.get(), 10_000);
   });
 
+  it('merges a copy of the doc once, for everyone, over a rename too', async () => {
+    const one = await joined();
+    const two = await joined();
+    const before = one.document.copy()!;
+    disconnect(one.client);
+    one.document.change([{ start: 0, end: 0, text: 'offline ' }]);
+    const copy = one.document.copy()!;
+
+    /** Another tab of the browser has the copy first: the text is there once when it is back. */
+    expect(two.document.merge(copy)).toBe(true);
+    expect(two.document.merge(copy)).toBe(true);
+    await until(() => one.document.connected.get(), 10_000);
+    await until(() => two.document.text.startsWith('offline '));
+    expect(one.document.text).toBe(two.document.text);
+    expect(one.document.text.split('offline ')).toHaveLength(2);
+    expect(two.document.merge({ ...before, generation: 'other' })).toBe(false);
+
+    const { project, client } = two;
+    await client
+      .api(FsContract)
+      .rename({ project, from: 'main.ts', to: 'moved.ts', overwrite: false });
+    const moved = new SharedDocument(client, project, 'moved.ts');
+    owned.push(moved);
+    await moved.ready;
+    expect(moved.merge(copy)).toBe(true);
+    expect(moved.text).toBe(one.document.text);
+  });
+
   it('follows a rename and a delete made by another session', async () => {
     const a = await joined();
     const moved = new Promise<string>((resolve) =>

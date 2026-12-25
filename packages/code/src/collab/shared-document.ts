@@ -38,14 +38,22 @@ const MAX_REFUSALS = 2;
 const LOCAL = Symbol('local');
 /** Changes of the server: other sessions, or the disk. */
 const REMOTE = Symbol('remote');
+/** Changes of a copy of the doc (`merge`): new to this document, and maybe to the server. */
+const COPY = Symbol('copy');
 
 /** A change of the shared text, as edits of the text before it. */
 export interface SharedTextChange {
   readonly edits: readonly TextEdit[];
-  /** Made by another session, or on disk (`author` null). */
+  /** Made by another session, or on disk or in a merged copy (`author` null). */
   readonly remote: boolean;
   readonly author: CollabAuthor | null;
   readonly origin: CommandOrigin | undefined;
+}
+
+/** The whole state of a shared doc: merged into the same generation, it repeats nothing. */
+export interface SharedCopy {
+  readonly generation: string;
+  readonly update: Uint8Array;
 }
 
 /** What the server said when this document first joined. */
@@ -200,6 +208,19 @@ export class SharedDocument implements Disposable {
     }
   }
 
+  /** The doc as it is, edits the server does not have included. Undefined before it joins. */
+  copy(): SharedCopy | undefined {
+    if (this._generation === undefined) return undefined;
+    return { generation: this._generation, update: Y.encodeStateAsUpdate(this._doc) };
+  }
+
+  /** Adds what a copy has more, for everyone. False when it is of another doc: nothing changes. */
+  merge(copy: SharedCopy): boolean {
+    if (this._closed || copy.generation !== this._generation) return false;
+    Y.applyUpdate(this._doc, copy.update, COPY);
+    return true;
+  }
+
   /** Asks the server to write the shared text to the file, everyone's edits included. */
   save(): Promise<void> {
     if (this._closed) return Promise.reject(new Error(`${this.path} is not shared anymore`));
@@ -238,7 +259,7 @@ export class SharedDocument implements Disposable {
       this._updateDirty();
       this._scheduleRecheck();
       if (this._aside !== undefined) return;
-      const remote = transaction.origin === REMOTE;
+      const remote = transaction.origin !== LOCAL;
       this._onDidChange.fire({
         edits: editsOfDelta(event.delta),
         remote,
