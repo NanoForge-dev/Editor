@@ -101,8 +101,11 @@ export class SharedDocument implements Disposable {
   private _retry: ReturnType<typeof setTimeout> | undefined;
   private _accepted: ReturnType<typeof setTimeout> | undefined;
   private _recheck: ReturnType<typeof setTimeout> | undefined;
-  /** A new doc is joining, the old text set aside: its first sync is not a change. */
-  private _aside: string | undefined;
+  /**
+   * The doc that replaces this one, joining. Until its first `sync` the old one stays: its text is
+   * the one shown, edited and copied, and nothing of it is sent.
+   */
+  private _next: { doc: Y.Doc; generation: string; hash: string } | undefined;
   private _origin: CommandOrigin | undefined;
   private _author: CollabAuthor | null = null;
   private _closed = false;
@@ -272,7 +275,6 @@ export class SharedDocument implements Disposable {
     this._text().observe((event, transaction) => {
       this._updateDirty();
       this._scheduleRecheck();
-      if (this._aside !== undefined) return;
       const remote = transaction.origin !== LOCAL;
       this._onDidChange.fire({
         edits: editsOfDelta(event.delta),
@@ -299,26 +301,26 @@ export class SharedDocument implements Disposable {
       case 'welcome':
         return this._welcome(event);
       case 'sync':
-        Y.applyUpdate(this._doc, event.update, REMOTE);
+        Y.applyUpdate(this._next?.doc ?? this._doc, event.update, REMOTE);
         return this._synced();
       case 'update':
         this._author = event.author;
         try {
-          Y.applyUpdate(this._doc, event.update, REMOTE);
+          Y.applyUpdate(this._next?.doc ?? this._doc, event.update, REMOTE);
         } finally {
           this._author = null;
         }
         return;
       case 'saved':
         this._settleSave(event.request, undefined);
-        return this._known(event.hash);
+        return this._onFile(event.hash);
       case 'save-failed':
         return this._settleSave(
           event.request,
           new RpcError(event.code as RpcErrorCode, event.message),
         );
       case 'merged':
-        this._known(event.hash);
+        this._onFile(event.hash);
         return this._onDidMerge.fire();
       case 'moved':
         this._onDidMove.fire({ path: event.path, author: event.author });
@@ -330,24 +332,28 @@ export class SharedDocument implements Disposable {
   }
 
   private _welcome(event: Extract<CollabDocumentEvent, { type: 'welcome' }>): void {
-    if (this._generation !== undefined && this._generation !== event.generation) {
+    if (this._next)
+      this._next = { doc: new Y.Doc(), generation: event.generation, hash: event.hash };
+    else if (this._generation !== undefined && this._generation !== event.generation) {
       /** Docs of two generations never merge: the text would be there twice. */
       this._setAside();
       return;
+    } else {
+      this._generation = event.generation;
+      this._welcomed = this._subscription;
+      this._hash = event.hash;
     }
-    this._generation = event.generation;
-    this._welcomed = this._subscription;
-    this._hash = event.hash;
+    const doc = this._next?.doc ?? this._doc;
     this._join ??= { hash: event.hash, dirty: event.dirty };
     this._subscription?.send({
       type: 'sync',
       generation: event.generation,
-      vector: Y.encodeStateVector(this._doc),
+      vector: Y.encodeStateVector(doc),
     });
     this._subscription?.send({
       type: 'update',
       generation: event.generation,
-      update: Y.encodeStateAsUpdate(this._doc, event.vector),
+      update: Y.encodeStateAsUpdate(doc, event.vector),
     });
     clearTimeout(this._accepted);
     this._accepted = setTimeout(() => (this._refusals = 0), ACCEPTED_MS);
@@ -355,23 +361,43 @@ export class SharedDocument implements Disposable {
 
   private _synced(): void {
     const first = !this._connected.get() && this._settle !== undefined;
+    /** Told before the connection: nobody saves, or sends, the old text as the new doc's. */
+    const replaced = this._next !== undefined;
+    if (this._next) this._replace(this._next);
     this._connected.set(true);
     this._tries = 0;
-    if (this._aside !== undefined) {
-      const aside = this._aside;
-      this._aside = undefined;
-      this._clean = undefined;
-      this._known(this._hash!);
-      this._onDidReset.fire({ aside });
-    } else if (first && this._join && !this._join.dirty && this._clean === undefined)
-      this._clean = this.text;
-    else if (this._hash) this._known(this._hash);
+    if (!replaced) {
+      if (first && this._join && !this._join.dirty && this._clean === undefined)
+        this._clean = this.text;
+      else if (this._hash) this._known(this._hash);
+    }
     this._updateDirty();
     for (const request of this._saves.keys()) this._sendSave(request);
     if (first) {
       this._settle!.resolve();
       this._settle = undefined;
     }
+  }
+
+  /** The next doc takes this one's place, and its text the old one's (`onDidReset`). */
+  private _replace(next: { doc: Y.Doc; generation: string; hash: string }): void {
+    const aside = this.text;
+    this._rejectReplaced();
+    this._doc.destroy();
+    this._next = undefined;
+    this._doc = next.doc;
+    this._generation = next.generation;
+    this._welcomed = this._subscription;
+    this._clean = undefined;
+    this._watch();
+    this._known(next.hash);
+    this._onDidReset.fire({ aside });
+  }
+
+  /** The server read or wrote the file: of the doc it shares, which may still be the next one. */
+  private _onFile(hash: string): void {
+    if (this._next) this._next.hash = hash;
+    else this._known(hash);
   }
 
   /** The file holds a text whose sha1 is `hash`: is it this one? */
@@ -429,6 +455,11 @@ export class SharedDocument implements Disposable {
     this._saves.clear();
   }
 
+  /** They were asked for this text, not for the one of the next doc. */
+  private _rejectReplaced(): void {
+    this._rejectSaves(new Error(`${this.path} was not saved: its shared text was replaced`));
+  }
+
   private _onError(error: RpcError): void {
     this._subscription = undefined;
     this._connected.set(false);
@@ -464,20 +495,14 @@ export class SharedDocument implements Disposable {
     }, wait);
   }
 
-  /** Sets the text aside and joins with a new doc: it never merges with this one. */
+  /** Joins with a new doc, which never merges with this one: it replaces it once synced. */
   private _setAside(): void {
-    this._aside = this.text;
     this._refusals = 0;
-    /** They were asked for this text, not for the one of the next doc. */
-    this._rejectSaves(new Error(`${this.path} was not saved: its shared text was replaced`));
+    this._rejectReplaced();
     this._subscription?.dispose();
     this._subscription = undefined;
     this._connected.set(false);
-    this._doc.destroy();
-    this._doc = new Y.Doc();
-    this._generation = undefined;
-    this._clean = undefined;
-    this._watch();
+    this._next = { doc: new Y.Doc(), generation: '', hash: '' };
     this._later();
   }
 

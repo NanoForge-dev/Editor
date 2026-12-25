@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 import { ObservableValue } from '@nanoforge-dev/editor-kernel';
@@ -283,6 +283,57 @@ describe('SharedDocument on a scripted server', () => {
     sync();
     const saving = document.save();
     welcome('g2');
+    await expect(saving).rejects.toThrow(/was not saved/);
+  });
+
+  it('keeps the old text, and what is typed in it, until the new doc is there', () => {
+    const { document, welcome, sync, receive } = scripted('hello world');
+    welcome();
+    sync();
+    receive();
+    const asides: string[] = [];
+    document.onDidReset(({ aside }) => asides.push(aside));
+    vi.useFakeTimers();
+    try {
+      welcome('g2');
+      /** The offsets are those of the text the user still sees. */
+      document.change([{ start: 11, end: 11, text: '!' }]);
+      document.change([{ start: 0, end: 5, text: 'HELLO' }]);
+      expect(document.text).toBe('HELLO world!');
+      expect(document.copy()?.generation).toBe('g1');
+      vi.advanceTimersByTime(250);
+      welcome('g2');
+      document.change([{ start: 0, end: 0, text: '> ' }]);
+      expect(document.copy()?.generation).toBe('g1');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(asides).toEqual([]);
+    sync();
+    expect(asides).toEqual(['> HELLO world!']);
+    expect(document.text).toBe('hello world');
+    expect(document.copy()?.generation).toBe('g2');
+    /** None of it went to the new doc, which takes the edits made from now on. */
+    expect(receive()).toBe('hello world');
+    document.change([{ start: 0, end: 0, text: 'new ' }]);
+    expect(receive()).toBe('new hello world');
+  });
+
+  it('fails a save asked while the new doc joins: it was for the old text', async () => {
+    const { document, welcome, sync } = scripted('hello');
+    welcome();
+    sync();
+    vi.useFakeTimers();
+    let saving: Promise<void>;
+    try {
+      welcome('g2');
+      saving = document.save();
+      vi.advanceTimersByTime(250);
+    } finally {
+      vi.useRealTimers();
+    }
+    welcome('g2');
+    sync();
     await expect(saving).rejects.toThrow(/was not saved/);
   });
 
