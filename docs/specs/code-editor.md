@@ -65,6 +65,7 @@ In a local editor (`session.mode === 'OFFLINE'`), a project file opens as a `Sha
 - **Closing:** no "Save changes?" for a shared file (its text stays with the doc, and Discard would revert everyone's edits). `revert` edits the changed lines to the disk text.
 - **Browser store:** written only while the doc is not connected. At open, once the store is read, its text is applied as the changed lines when its base hash is the doc's current one and the doc is clean (others may have typed during the read), else it is a `shared` conflict (**Keep mine** / **Take the shared one**), kept in the store until chosen. A doc of another generation, or edits refused twice, set the old text aside the same way.
 - **Disk:** a merged change is a notification (`host.merged`); a deleted file detaches the document (a dirty one keeps its text with the "deleted on disk" conflict). Detached, saving writes the file with the hash this tab last wrote or accepted (`null` at first): a file back on disk since the delete gives the disk conflict (**Compare**, **Keep mine**, **Load disk version**), and a file someone else wrote since makes the save fail, so it never overwrites a change unseen. The tab does not join the new shared doc of a file back on disk: reopen it. A rename follows the file without copying its text: the doc moved with it.
+- **Presence (#233):** the other tabs' cursors and selections are drawn with name labels (`src/presence/remote-cursors.ts`, ADR 0008 → Presence).
 - **Operations:** `DocumentService.edit` and `applyEdits` on a file not open here go through its shared doc when `collab.files` lists it (open in a session, or unsaved), then ask the server to save, as a backend write did. `getText` reads that doc too.
 - Known limits: Monaco's undo still runs on shared docs, and can undo a remote edit (#232 replaces it with `Y.UndoManager`); the client does not check its text against the hash of `saved` for divergence it did not cause.
 
@@ -73,7 +74,7 @@ In a local editor (`session.mode === 'OFFLINE'`), a project file opens as a `Sha
 - Debugger and breakpoints (needs the runtime inspector work, phase 11).
 - Git gutter and blame (git plugin, 11.4).
 - Refactorings beyond rename and organize imports; snippets.
-- Real-time collaboration: decided in ADR 0008 (Yjs docs bound to the open document, not to `DocumentBackend`), built in #230 (server) and #231 (this plugin, see below). Undo on shared docs is #232, presence #233.
+- Undo on shared docs (#232). The rest of real-time collaboration (ADR 0008) is built: see Shared documents above.
 
 ## Done when
 

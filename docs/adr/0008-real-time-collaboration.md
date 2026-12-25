@@ -236,6 +236,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 
 ### Undo and history
 
+Not built yet (#232): until then Monaco's own undo runs on shared docs, and can undo a remote
+edit.
+
 - **Undo is local only.**
   - Typing on a shared doc undoes through a `Y.UndoManager` tracking the local origin, in place of
     Monaco's undo.
@@ -279,8 +282,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     again, to the stored doc. A doc that can't be read is set aside and starts a new generation.
   - Known limits: updates are applied on the server's main thread, so the caps fit honest edits and
     do not bound crafted ones. A worker with a time limit would; not built. Yjs promises equal
-    copies for the updates it makes itself, not for crafted ones: a client compares its text with
-    the `hash` of `saved`, and joins again with a new doc when they differ for no edit of its own.
+    copies for the updates it makes itself, not for crafted ones: a client only marks its document
+    unsaved when its text differs from the `hash` of `saved`; joining again with a new doc then is
+    not built.
     A doc that opens takes the text of the file when its own saved text is in another order.
   - A member can write anything they can already write with `fs.write`, and nothing more.
 - **Guards:** the host guard (`ALLOWED_HOSTS`), the origin check and the launch token stay in front
