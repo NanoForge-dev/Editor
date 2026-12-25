@@ -81,7 +81,7 @@ export class OpenProject implements Disposable {
       .catch((error: unknown) => this._logger.warn('Could not empty the old trash', error));
     this._store.add(
       this.watcher.onDidChange((changes) => {
-        if (changes.some((change) => CONFIG_CHANGE.test(change.path))) this._scheduleRediscovery();
+        if (changes.some((change) => CONFIG_CHANGE.test(change.path))) this.scheduleRediscovery();
         if (changes.some((change) => change.path === NFIGNORE_FILE)) void this.fs.refreshIgnore();
       }),
     );
@@ -106,19 +106,20 @@ export class OpenProject implements Disposable {
     return model;
   }
 
-  dispose(): void {
-    clearTimeout(this._rediscovery);
-    this._store.dispose();
-    this.watcher.dispose();
-  }
-
-  private _scheduleRediscovery(): void {
+  /** Reads the project again in a moment, once for several calls. */
+  scheduleRediscovery(): void {
     clearTimeout(this._rediscovery);
     this._rediscovery = setTimeout(() => {
       this.rediscover().catch((error: unknown) =>
         this._logger.error(`Rediscovery of ${this.id} failed`, error),
       );
     }, 200);
+  }
+
+  dispose(): void {
+    clearTimeout(this._rediscovery);
+    this._store.dispose();
+    this.watcher.dispose();
   }
 }
 

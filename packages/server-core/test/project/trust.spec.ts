@@ -17,7 +17,7 @@ import { PluginsContract, ProjectsContract, RuntimeContract } from '@nanoforge-d
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
 import type { EditorServer } from '../../src/server/editor-server.type';
-import { createLoopbackClient, openTrustedProject } from '../../src/testing';
+import { createLoopbackClient, openTrustedProject, until } from '../../src/testing';
 
 const FIXTURES = join(import.meta.dirname, '../fixtures');
 
@@ -78,6 +78,27 @@ describe('installing the dependencies', () => {
       expect(await available()).toContain('@nanoforge-dev/common');
     },
   );
+});
+
+describe('dependencies installed outside the editor', () => {
+  it('are read when a tab loads the project again', async () => {
+    const client = start();
+    const projects = client.api(ProjectsContract);
+    const id = await openTrustedProject(client, 'pong');
+    const available = async () =>
+      (await projects.model({ id })).apps.flatMap((app) => app.availableEngineLibs);
+    expect(await available()).toEqual([]);
+
+    const library = join(workspace, 'pong/node_modules/@nanoforge-dev/common');
+    mkdirSync(library, { recursive: true });
+    writeFileSync(join(library, 'package.json'), '{"version":"1.0.0"}');
+    const models: string[][] = [];
+    client.subscribe(ProjectsContract, 'model', { id }, (model) =>
+      models.push(model.apps.flatMap((app) => app.availableEngineLibs)),
+    );
+    await projects.model({ id });
+    await until(() => models.at(-1)?.includes('@nanoforge-dev/common'));
+  });
 });
 
 describe('folder trust', () => {
