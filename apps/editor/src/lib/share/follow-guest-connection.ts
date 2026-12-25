@@ -27,7 +27,7 @@ export const followGuestConnection = (
     timer ??= setTimeout(() => {
       shown = notifications.notify('error', 'Disconnected from the shared editor', {
         detail:
-          'The host may have stopped sharing, or the network dropped. Changes you make now are not saved or shared. If this message stays, ask the host for a new link.',
+          'The host may have stopped sharing, or the network dropped. Until the connection is back, your changes are not saved or shared. If this message stays, ask the host for a new link.',
       });
     }, GRACE_MS);
   });
