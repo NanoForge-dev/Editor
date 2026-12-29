@@ -44,8 +44,8 @@ The previous editor ran all server logic through SvelteKit form actions and hook
 - ONLINE sessions reuse the `accessToken`/`refreshToken` cookies set by the NanoForge projects
   website. The API client refreshes them through `POST /auth/refresh-token`.
 - Update 2026-12-29: cookies belong to the browser, so an ONLINE page names the user it was opened
-  by (`x-nf-user` header), and the server refuses its non-public HTTP calls with `FORBIDDEN` when
-  another user is signed in. Calls without the header are accepted.
+  by (`x-nf-user` header) on its RPC calls over HTTP, and the server refuses the non-public ones with
+  `FORBIDDEN` when another user is signed in. Calls without the header are accepted.
 
 ## Consequences
 
