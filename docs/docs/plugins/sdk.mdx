@@ -126,6 +126,8 @@ const session = await rpc.api(SessionContract).info(null); // mode, user, featur
 const status = project && (await rpc.api(GitContract).status({ project: project.id }));
 ```
 
+The users of a hosted editor can share a browser. When your plugin keeps a user's data in it (IndexedDB, `localStorage`), start its keys with `context.services.get(BrowserDataPrefixToken)`: one prefix per user, empty in a local editor. The editor does not remove your keys when someone else signs in.
+
 Errors are `RpcError`s with a `code`: `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `PRECONDITION_FAILED`, `PAYLOAD_TOO_LARGE`, `CANCELLED`, `INTERNAL`, `UNAVAILABLE` or `TIMEOUT`. `RpcError.is(error, code)` tests one. A hosted editor refuses with `FORBIDDEN` what only a local editor can do.
 
 ## Server entries

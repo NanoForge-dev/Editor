@@ -217,7 +217,16 @@ if (existsSync(join(donor, 'node_modules/.bin/nf')) && bridge) {
   );
   const scratch = join(game, 'apps/client/src/scratch');
   mkdirSync(scratch, { recursive: true });
-  for (const name of ['edit', 'definition', 'format', 'conflict', 'autosave', 'focus', 'close']) {
+  for (const name of [
+    'edit',
+    'definition',
+    'format',
+    'conflict',
+    'autosave',
+    'focus',
+    'close',
+    'users',
+  ]) {
     writeFileSync(
       join(scratch, `${name}.ts`),
       'import { NanoforgeFactory } from "@nanoforge-dev/core";\n\nexport const factory = NanoforgeFactory;\n',

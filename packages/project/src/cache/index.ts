@@ -4,3 +4,4 @@ export * from './cache.type';
 export * from './memory.content-cache';
 export * from './memory.tree-cache';
 export * from './project-caches';
+export * from './browser-data';
