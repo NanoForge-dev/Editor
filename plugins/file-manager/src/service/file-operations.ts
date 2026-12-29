@@ -91,9 +91,7 @@ export class FileOperations {
       do: async () => {
         await this._fs.write(path, content, { expectedHash: null });
       },
-      undo: async () => {
-        await this._fs.delete(path);
-      },
+      undo: () => this._fs.undoCreate([path]),
     });
     return path;
   }
@@ -103,9 +101,7 @@ export class FileOperations {
     await this._push({
       label: `Create folder ${name}`,
       do: () => this._fs.mkdir(path),
-      undo: async () => {
-        await this._fs.delete(path);
-      },
+      undo: () => this._fs.undoCreate([path]),
     });
     return path;
   }
@@ -128,7 +124,7 @@ export class FileOperations {
     await this._push({
       label: `Create ${template.title.toLowerCase()} ${name}`,
       do: () => runSteps(steps),
-      undo: () => undoSteps(steps),
+      undo: () => this._fs.undoCreate(paths),
     });
     return paths;
   }
@@ -188,7 +184,7 @@ export class FileOperations {
       label:
         copies.length === 1 ? `Copy ${basename(copies[0]![0])}` : `Copy ${copies.length} items`,
       do: () => runSteps(steps),
-      undo: () => undoSteps(steps),
+      undo: () => this._fs.undoCreate(copies.map(([, to]) => to)),
     });
     return copies.map(([, to]) => to);
   }
@@ -244,7 +240,7 @@ export class FileOperations {
           ? `Import ${basename(entries[0]!.path)}`
           : `Import ${entries.length} files`,
       do: () => runSteps(steps),
-      undo: () => undoSteps(steps),
+      undo: () => this._fs.undoCreate(entries.map((entry) => entry.path)),
     });
     return entries.map((entry) => entry.path);
   }
