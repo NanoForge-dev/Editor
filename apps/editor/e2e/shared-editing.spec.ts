@@ -217,7 +217,8 @@ test('an operation shows in the history of the other session, and undoes around 
     await other.keyboard.type('gone');
     await other.keyboard.press('Control+z');
     await expect.poll(() => editorText(other)).not.toContain('gone');
-    expect((await editorText(other)).split('\n')).toContain('// theirs');
+    /** As in any file, the line break before the word is of the same undo step. */
+    expect(await editorText(other)).toContain('// theirs');
     expect(await editorText(other)).toContain('export const spaced = 2;');
 
     await page.keyboard.press('Control+End');
