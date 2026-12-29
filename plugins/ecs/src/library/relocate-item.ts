@@ -97,7 +97,7 @@ export const relocateItem = async (
     },
     undo: async () => {
       if (move) await moveWith(to, from, original);
-      else await fs.delete(to);
+      else await fs.undoCreate([to]);
       applied = false;
     },
     isValid: async () => {
