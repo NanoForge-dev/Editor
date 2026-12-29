@@ -18,7 +18,7 @@ import { textEdits } from '../service/editor-edits';
 import { PERSIST_DELAY_MS } from './editor-document';
 import type { Conflict, DocumentHost } from './editor-document.type';
 import { applyToModel, modelFor } from './model-edits';
-import { undoTypingOnly } from './shared-undo';
+import { undoTypingOnly } from './undo-typing-only';
 import type { AsideText, UnsavedStore, UnsavedText } from './unsaved-store';
 
 /** Origin of the changes other sessions made, or the disk: they schedule no autosave here. */
