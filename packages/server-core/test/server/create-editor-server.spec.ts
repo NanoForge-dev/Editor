@@ -246,6 +246,17 @@ describe('editor server', () => {
     expect((await get('/%E0')).status).toBe(404);
   });
 
+  it('answers a page whoever it says it was opened by: a local editor has one user', async () => {
+    const answer = await editor.fetch(
+      new Request(`${ORIGIN}/rpc/settings.accountGet`, {
+        method: 'POST',
+        body: 'null',
+        headers: { origin: ORIGIN, [USER_HEADER]: 'someone' },
+      }),
+    );
+    expect(answer!.status).toBe(200);
+  });
+
   it('survives WebSocket frames that are not messages', async () => {
     const { id } = await client.api(ProjectsContract).open({ path: 'pong' });
     let rpc: { receive(raw: string): Promise<void> } | undefined;
@@ -352,6 +363,9 @@ describe('hosted editor server', () => {
     const empty = { revision: null, values: {} };
     expect(await page('zoé').api(SettingsContract).accountGet(null)).toEqual(empty);
     expect(await page().api(SettingsContract).accountGet(null)).toEqual(empty);
+
+    signIn('');
+    await expect(adas.accountGet(null)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
 
     signIn('ada');
     expect((await adas.accountGet(null)).values).toEqual({ 'editor.fontSize': 18 });
