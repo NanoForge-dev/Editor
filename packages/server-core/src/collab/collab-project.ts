@@ -151,9 +151,13 @@ export class CollabProject implements Disposable {
 
   /** The files at `paths`, or under them, that other sessions have open. */
   openElsewhere(session: Session, paths: readonly string[]): OpenElsewhere[] {
+    const asked = new Set(paths);
+    const isAsked = (path: string): boolean =>
+      asked.has(path) ||
+      (path !== '' && isAsked(path.slice(0, Math.max(0, path.lastIndexOf('/')))));
     const open: OpenElsewhere[] = [];
     for (const [path, { members }] of this._channels) {
-      if (!paths.some((each) => isUnder(path, each))) continue;
+      if (!isAsked(path)) continue;
       const users = new Map<string, CollabAuthor>();
       for (const { session: other } of members)
         if (other !== session && other.user) users.set(other.user.id, authorOf(other));
