@@ -8,11 +8,17 @@ allowBuilds:
   bun: true
   esbuild: true
 
+# shortcut: a flaw in SvelteKit's remote functions, which the editor does not turn on (a static
+# build, no SvelteKit server). Fixed in SvelteKit 3.1.1: remove this with the migration (#283).
+auditConfig:
+  ignoreGhsas:
+    - GHSA-3r8g-jcqq-3p5j
+
 # Patched versions of transitive deps whose parents pin a vulnerable one: oxfmt (through
 # eslint-plugin-format) pins tinypool, monaco-editor pins dompurify. Monaco never imports that
 # dompurify package: it runs its own bundled copy, which this override does not patch.
 overrides:
-  dompurify: ^3.4.17
+  dompurify: ^3.5.0
   tinypool: ^2.1.2
 
 catalogs:
@@ -37,7 +43,7 @@ catalogs:
   config:
     '@nanoforge-dev/config': ^3.0.1
   core:
-    '@sveltejs/kit': ^2.65.0
+    '@sveltejs/kit': ^2.70.4
     '@sveltejs/vite-plugin-svelte': ^7.3.1
     '@types/bun': ^1.4.4
     '@types/node': ^26.6.6
@@ -46,7 +52,7 @@ catalogs:
     svelte2tsx: ^0.7.63
     vite: ^8.3.8
   adapter:
-    '@sveltejs/adapter-static': ^3.0.10
+    '@sveltejs/adapter-static': ^3.0.11
   libs:
     '@jridgewell/trace-mapping': ^0.3.31
     '@nanoforge-dev/registry': ^3.0.1
