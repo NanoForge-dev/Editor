@@ -18,5 +18,6 @@ export const workspaceIo = (
     const { trashPath } = await project.fs.delete(path);
     return () => project.fs.restore(trashPath, path);
   },
+  assertNotOpenElsewhere: (paths) => project.fs.assertNotOpenElsewhere(paths),
   copy: (from, to) => project.fs.copy(from, to),
 });

@@ -11,10 +11,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type FileChange, FsContract } from '@nanoforge-dev/editor-protocol';
+import {
+  type FileChange,
+  FsContract,
+  ProjectsContract,
+  SessionContract,
+} from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { type EditorServer, createEditorServer, loadEnv } from '@nanoforge-dev/editor-server-core';
-import { createLoopbackClient } from '@nanoforge-dev/editor-server-core/testing';
+import { CollabTab, createLoopbackClient } from '@nanoforge-dev/editor-server-core/testing';
 
 import { MemoryContentCache } from '../../src/cache/memory.content-cache';
 import { MemoryTreeCache } from '../../src/cache/memory.tree-cache';
@@ -195,5 +200,31 @@ describe('ProjectFs', () => {
     await waitFor(() => project.model.get().name === 'pong-after-sweep');
     writeFileSync(manifest, original);
     expect(project.model.get().name).toBe('pong-after-sweep');
+  });
+
+  it('undoes a creation, but nothing of it while another session has one of its files open', async () => {
+    const { fs, id } = service.current.get()!;
+    for (const path of ['made/a.ts', 'made/b.ts']) await fs.write(path, 'x\n');
+    const other = createLoopbackClient(editor);
+    await other.api(ProjectsContract).open({ path: 'pong' });
+    const tab = new CollabTab(other, id, 'made/b.ts');
+    await tab.ready();
+    const { name } = (await other.api(SessionContract).info(null)).user!;
+    await expect(fs.undoCreate(['made/a.ts', 'made/b.ts'])).rejects.toThrow(
+      `made/b.ts is open for ${name}. Undo again once it is closed there.`,
+    );
+    await expect(fs.undoCreate(['made'])).rejects.toThrow('made/b.ts is open for');
+    expect(fs.entry('made/a.ts')).toBeDefined();
+    tab.close();
+    await expect
+      .poll(() =>
+        fs.undoCreate(['made']).then(
+          () => 'undone',
+          () => 'refused',
+        ),
+      )
+      .toBe('undone');
+    expect(fs.entry('made')).toBeUndefined();
+    other.dispose();
   });
 });
