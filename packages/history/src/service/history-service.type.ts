@@ -54,6 +54,7 @@ export interface HistoryServiceOptions {
   readonly now?: () => number;
 }
 
+/** A failed undo or redo, and the context it happened in. */
 export interface ContextFailure extends StepFailure {
   readonly contextId: string;
 }

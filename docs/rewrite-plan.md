@@ -30,7 +30,7 @@ No code from the current repo is kept. Only its tooling conventions carry over (
 | Plugin distribution | Built-in (bundled), user-installed (marketplace), local dev folders with hot reload.                                                                                                                                               |
 | Layout              | Godot style: switchable **main screens** in the center, **dock slots** around them, floating docks.                                                                                                                                |
 | Settings online     | Extend `api.nanoforge.eu` with a settings-sync API. IndexedDB offline cache.                                                                                                                                                       |
-| History             | Per-context stacks, transactional and mergeable commands, configurable limit. Monaco keeps its native text undo.                                                                                                                   |
+| History             | Per-context stacks, transactional and mergeable commands, configurable limit. Monaco keeps its native text undo (shared files: Yjs, ADR 0008).                                                                                     |
 | Codegen             | **AST round-trip** (ts-morph). Only recognised nodes are edited; unknown code is preserved and shown as "code-only".                                                                                                               |
 | No scene lib        | The Scene view edits the app's **entry file (`main.ts`) directly**, through the ECS plugin's default codegen target. Core only defines the extension point. A scene plugin overrides both the codegen target and the scene widget. |
 | Server              | Edit server-side ECS (client/server/lib context) and run/debug the server locally.                                                                                                                                                 |
@@ -144,8 +144,8 @@ Dependency rule: `kernel` ← everything else. `sdk` re-exports the public surfa
   - `HistoryRouter` sends Ctrl+Z/Y to the context of the focused widget;
   - Monaco keeps its native undo;
   - the history panel shows every context.
-- **Limit**: the `history.limit` setting (default 100) applies to each stack, and the oldest entries are dropped.
-- **Codegen consistency**: a document step keeps the text it produced. If the file changed since (typing, git pull, a collaborator), undo and redo move the step to where its lines are now (#366). When those lines changed, that context's history is cleared, with a notice.
+- **Limit**: the `history.limit` setting (default 100) applies to each stack, to your steps and, apart, to the changes of others, and the oldest entries are dropped.
+- **Codegen consistency**: a document step keeps the text it produced. If the file changed since (typing, git pull, a collaborator), undo and redo move the step to where its lines are now (#366). When those lines changed, that context's history is cleared, with a notice. On a shared doc the tab still has joined, undo reverts what is left of the step instead (ADR 0008, #232).
 
 ### 6. Project, FS, RPC and server (`project`, `rpc`, `server-core`, `apps/editor`)
 
