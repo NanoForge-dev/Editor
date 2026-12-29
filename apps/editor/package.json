@@ -96,7 +96,7 @@
     "vitest": "catalog:test",
     "zod": "catalog:libs"
   },
-  "packageManager": "pnpm@12.0.0",
+  "packageManager": "pnpm@12.10.0",
   "engines": {
     "node": "26"
   },
