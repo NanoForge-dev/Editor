@@ -58,6 +58,7 @@ In a local editor the app marks files with unsaved shared text in the Files pane
 ## Core and server additions
 
 - `fs.delete` returns the trash location, and `fs.restore` brings it back (undo).
+- Undoing a creation (new, copy, duplicate, import) deletes through `fs.undoCreate`, which refuses, naming them, while another session has one of the files open (ADR 0008, #232).
 - `fs.reveal` (local only) opens the OS file manager (`open -R` on macOS, which selects the file).
 - `GET /files/<project>/<path>` serves a project file (thumbnails, downloads); on a folder with `?download` it serves a `.zip`.
 - `.nfignore` is read by the server: listings and watch events skip it.

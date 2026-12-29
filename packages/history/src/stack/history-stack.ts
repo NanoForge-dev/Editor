@@ -8,6 +8,7 @@ import type {
   InvalidationReason,
   StackOptions,
   StackState,
+  StepFailure,
   Transaction,
 } from './history-stack.type';
 
@@ -29,9 +30,12 @@ export class HistoryStack {
   private _transaction: HistoryCommand[] | undefined;
   private readonly _onDidChange = new Emitter<StackState>();
   private readonly _onDidInvalidate = new Emitter<InvalidationReason>();
+  private readonly _onDidFail = new Emitter<StepFailure>();
 
   readonly onDidChange: Event<StackState> = this._onDidChange.event;
   readonly onDidInvalidate: Event<InvalidationReason> = this._onDidInvalidate.event;
+  /** An undo or a redo threw, before the caller gets the error. */
+  readonly onDidFail: Event<StepFailure> = this._onDidFail.event;
 
   constructor(private readonly _options: StackOptions) {}
 
@@ -182,6 +186,7 @@ export class HistoryStack {
     this._future = [];
     this._onDidChange.dispose();
     this._onDidInvalidate.dispose();
+    this._onDidFail.dispose();
   }
 
   private async _undoOne(): Promise<boolean> {
@@ -192,7 +197,7 @@ export class HistoryStack {
       this._invalidate('invalid-command');
       return false;
     }
-    if (!(await this._run(() => entry.command.undo()))) return false;
+    if (!(await this._run('undo', entry.command, () => entry.command.undo()))) return false;
     this._past.splice(index, 1);
     this._future.push(entry);
     this._changed();
@@ -206,8 +211,8 @@ export class HistoryStack {
       this._invalidate('invalid-command');
       return false;
     }
-    if (!(await this._run(() => (entry.command.redo ?? entry.command.do).call(entry.command))))
-      return false;
+    const redo = () => (entry.command.redo ?? entry.command.do).call(entry.command);
+    if (!(await this._run('redo', entry.command, redo))) return false;
     this._future.pop();
     this._past.push(entry);
     this._changed();
@@ -218,12 +223,19 @@ export class HistoryStack {
    * Runs an undo or a redo; false when a part of the step changed since (it reverted itself):
    * the history is then dropped, as for a step found invalid beforehand.
    */
-  private async _run(step: () => Promise<void> | void): Promise<boolean> {
+  private async _run(
+    action: StepFailure['action'],
+    { label }: HistoryCommand,
+    step: () => Promise<void> | void,
+  ): Promise<boolean> {
     try {
       await step();
       return true;
     } catch (error) {
-      if (!(error instanceof InvalidCommandError)) throw error;
+      if (!(error instanceof InvalidCommandError)) {
+        this._onDidFail.fire({ action, label, error });
+        throw error;
+      }
       this._invalidate('invalid-command');
       return false;
     }
@@ -262,6 +274,7 @@ export class HistoryStack {
     this._changed();
   }
 
+  /** What others do never pushes a local step out of the history: theirs are counted apart. */
   private _trim(): void {
     const limit = Math.max(1, this._options.limit());
     const budget = this._options.budgetBytes();
@@ -270,12 +283,24 @@ export class HistoryStack {
         (total, entry) => total + (entry.command.sizeBytes ?? 0),
         0,
       );
-    while (this._past.length > limit || (this._past.length > 1 && size() > budget)) {
-      const dropped = this._past.shift()!;
+    const drop = (index: number) => {
+      const [dropped] = this._past.splice(index, 1);
       /** Savepoint no longer reachable. */
-      if (this._savedAt === dropped.id) this._savedAt = null;
-      dropped.command.dispose?.();
+      if (this._savedAt === dropped!.id) this._savedAt = null;
+      dropped!.command.dispose?.();
+    };
+    for (const undoable of [false, true]) {
+      const count = this._past.filter((entry) => entry.undoable === undoable).length;
+      for (let over = count - limit; over > 0; over--)
+        drop(this._past.findIndex((entry) => entry.undoable === undoable));
     }
+    while (this._past.length > 1 && size() > budget)
+      drop(
+        Math.max(
+          0,
+          this._past.findIndex((entry) => !entry.undoable),
+        ),
+      );
     while (this._future.length && size() > budget) this._future.shift()!.command.dispose?.();
   }
 

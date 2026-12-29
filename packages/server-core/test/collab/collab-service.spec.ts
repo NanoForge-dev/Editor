@@ -16,7 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 
-import { CollabContract, FsContract, ProjectsContract } from '@nanoforge-dev/editor-protocol';
+import {
+  COLLAB_TEXT,
+  CollabContract,
+  FsContract,
+  ProjectsContract,
+} from '@nanoforge-dev/editor-protocol';
 import { type RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 
 import { DocStore } from '../../src/collab/doc-store';
@@ -114,6 +119,42 @@ describe('shared docs of a local editor', () => {
     expect(Object.keys(update!.author!).sort()).toEqual(['id', 'name']);
     expect(update!.author!.id).toBe('local');
     expect(readFileSync(file(), 'utf8')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('passes the label of an operation on, with the author it stamps itself', async () => {
+    const { a, b } = await two();
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(a.doc));
+    doc.getText(COLLAB_TEXT).insert(0, 'zero\n');
+    const update = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(a.doc));
+    const operation = { label: 'Format', author: { id: 'mallory', name: 'Mallory' } };
+    a.send({ type: 'update', update, operation });
+    await until(() => b.text.startsWith('zero'));
+    expect(b.of('update')[0]).toMatchObject({
+      author: { id: 'local' },
+      operation: { label: 'Format' },
+    });
+    expect(Object.keys(b.of('update')[0]!.operation!)).toEqual(['label']);
+    a.insert(0, 'typed\n');
+    await until(() => b.text.includes('typed'));
+    expect(b.of('update')[1]).not.toHaveProperty('operation');
+  });
+
+  it('names who has a file open, at a path or under it, never the one who asks', async () => {
+    const { project, first, second, b } = await two();
+    const ask = (client: RpcClient, ...paths: string[]) =>
+      client.api(CollabContract).openElsewhere({ project, paths });
+    const [open] = await ask(first, 'main.ts');
+    expect(open).toMatchObject({ path: 'main.ts', users: [{ id: 'local' }] });
+    expect(await ask(first, 'main.tsx', 'src')).toEqual([]);
+    b.close();
+    await expect.poll(() => ask(first, 'main.ts')).toEqual([]);
+    expect(await ask(second, 'main.ts')).toHaveLength(1);
+
+    writeFileSync(file('src/a.ts'), 'a');
+    const inner = await tab(second, project, 'src/a.ts');
+    expect(await ask(first, 'src')).toMatchObject([{ path: 'src/a.ts' }]);
+    inner.close();
   });
 
   it('merges edits made while disconnected', async () => {

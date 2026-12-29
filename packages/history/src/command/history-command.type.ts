@@ -2,6 +2,8 @@
 export interface CommandOrigin {
   readonly kind: 'user' | 'plugin' | 'remote';
   readonly id: string;
+  /** Shown instead of the id: a collaborator's name. */
+  readonly name?: string;
 }
 
 type MaybePromise<T> = T | Promise<T>;

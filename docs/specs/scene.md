@@ -131,6 +131,7 @@ None in the first version.
 ## As built (2026-10-03)
 
 - Tree operations (new, rename, move, initial, delete) and var changes are steps of one undo context, _Scenes_ (`scene:tree`), the Scenes and Vars panels' history. A step made of several file changes computes each change on the result of the previous one, and saves the files it changed at once (`DocumentService.save`): a file open in the code editor is changed as a document, never written behind it.
+- Undoing _New scene_, or the first _Add var_ (which creates `scene-vars.ts`), is refused while another session has that file open (ADR 0008, #232).
 - Rename moves the file only when it is named after the class and holds nothing else; imports are rewritten (the ECS plugin's `ecs.importers` and `ecs.rewrite-imports`) before the file moves.
 - Prompts ask one value at a time (`PromptOptions.optional` for the optional ones: a var's default and description, optional params).
 - The scenes panel follows the ECS plugin's app selector (the `activeApp` context key).

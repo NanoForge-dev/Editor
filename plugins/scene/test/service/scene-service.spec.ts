@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { HistoryService } from '@nanoforge-dev/editor-history';
 import {
   CodeServiceToken,
   DocumentServiceToken,
+  HistoryServiceToken,
   ObservableValue,
   ProjectServiceToken,
 } from '@nanoforge-dev/editor-sdk';
 
 import type { AppScenesModel, SceneModel } from '../../src/model/scene-model.type';
+import { SCENES_HISTORY } from '../../src/service/scene-history.const';
 import { SceneService } from '../../src/service/scene-service';
 
 const { NOTIFICATIONS } = vi.hoisted(() => ({ NOTIFICATIONS: { id: 'notifications' } }));
@@ -53,13 +56,16 @@ const setup = ({ analyze }: { analyze?: (analyzer: string) => Promise<unknown> }
       entry: (path: string) => (files.has(path) ? { path, kind: 'file' } : undefined),
       write: vi.fn(async (path: string, text: string) => void files.set(path, text)),
       delete: vi.fn(async (path: string) => void files.delete(path)),
+      undoCreate: async ([path]: [string]) => void files.delete(path),
+      assertNotOpenElsewhere: vi.fn(async () => undefined),
       onDidChange: () => ({ dispose: () => undefined }),
     },
   };
+  const undoEdit = vi.fn(async () => undefined);
   const edit = vi.fn(async (path: string, transformer: string, op: unknown) => ({
     label: transformer,
     do: async () => void files.set(path, JSON.stringify(op)),
-    undo: async () => undefined,
+    undo: undoEdit,
   }));
   const code = {
     analyze: vi.fn(async (_path: string, analyzer: string) =>
@@ -67,6 +73,7 @@ const setup = ({ analyze }: { analyze?: (analyzer: string) => Promise<unknown> }
     ),
     edit,
   };
+  const history = new HistoryService();
   const documents = { onDidChange: () => ({ dispose: () => undefined }), save: vi.fn() };
   const notify = vi.fn();
   const services = new Map<unknown, unknown>([
@@ -74,6 +81,7 @@ const setup = ({ analyze }: { analyze?: (analyzer: string) => Promise<unknown> }
     [CodeServiceToken, code],
     [DocumentServiceToken, documents],
     [NOTIFICATIONS, { notify }],
+    [HistoryServiceToken, history],
   ]);
   const keys = new Map<string, unknown>();
   const executeCommand = vi.fn(async () => undefined);
@@ -92,7 +100,7 @@ const setup = ({ analyze }: { analyze?: (analyzer: string) => Promise<unknown> }
     executeCommand,
   };
   const service = new SceneService(context as never);
-  return { service, code, files, notify, executeCommand, context };
+  return { service, code, files, notify, executeCommand, context, history, project, undoEdit };
 };
 
 afterEach(() => vi.useRealTimers());
@@ -159,6 +167,22 @@ describe('SceneService', () => {
       'apps/client/src/scenes/victory.ts',
       { line: 11 },
     );
+  });
+
+  it('undoes a new scene, but touches nothing while another session has its file open', async () => {
+    const { service, files, history, project, undoEdit } = setup();
+    await flush();
+    await flush();
+    await service.newScene('Victory');
+    const { stack } = history.get(SCENES_HISTORY)!;
+    const refused = new Error('victory.ts is open for Bob');
+    project.fs.assertNotOpenElsewhere.mockRejectedValueOnce(refused);
+    await expect(stack.undo()).rejects.toThrow(refused);
+    expect(files.has('apps/client/src/scenes/victory.ts')).toBe(true);
+    expect(undoEdit).not.toHaveBeenCalled();
+    expect(await stack.undo()).toBe(true);
+    expect(files.has('apps/client/src/scenes/victory.ts')).toBe(false);
+    expect(undoEdit).toHaveBeenCalledOnce();
   });
 
   it('refuses a scene whose file exists, and a parent inside the scene', async () => {

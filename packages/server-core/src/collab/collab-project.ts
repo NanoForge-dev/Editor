@@ -1,10 +1,12 @@
 import type { Disposable, Logger } from '@nanoforge-dev/editor-kernel';
 import type {
+  CollabAuthor,
   CollabDocumentEvent,
   CollabDocumentMessage,
   CollabFiles,
   FileChange,
   FileEntry,
+  OpenElsewhere,
   UnsavedText,
 } from '@nanoforge-dev/editor-protocol';
 import { RpcError, type StreamSink } from '@nanoforge-dev/editor-rpc';
@@ -147,6 +149,23 @@ export class CollabProject implements Disposable {
     return this._run(() => this._docs.recoverText(id));
   }
 
+  /** The files at `paths`, or under them, that other sessions have open. */
+  openElsewhere(session: Session, paths: readonly string[]): OpenElsewhere[] {
+    const asked = new Set(paths);
+    const isAsked = (path: string): boolean =>
+      asked.has(path) ||
+      (path !== '' && isAsked(path.slice(0, Math.max(0, path.lastIndexOf('/')))));
+    const open: OpenElsewhere[] = [];
+    for (const [path, { members }] of this._channels) {
+      if (!isAsked(path)) continue;
+      const users = new Map<string, CollabAuthor>();
+      for (const { session: other } of members)
+        if (other !== session && other.user) users.set(other.user.id, authorOf(other));
+      if (users.size) open.push({ path, users: [...users.values()] });
+    }
+    return open;
+  }
+
   /** Ends every subscription of a session that may no longer see the project. */
   leave(session: Session): void {
     const error = new RpcError('FORBIDDEN', 'Your access to this project ended');
@@ -184,7 +203,13 @@ export class CollabProject implements Disposable {
         return;
       case 'update': {
         const update = this._orReload(channel, () => doc.apply(message.update));
-        if (update) this._emit(channel, { type: 'update', update, author }, member);
+        const { operation } = message;
+        if (update)
+          this._emit(
+            channel,
+            { type: 'update', update, author, ...(operation && { operation }) },
+            member,
+          );
         this.files.changed();
         return;
       }

@@ -15,6 +15,8 @@ import {
   CollabContract,
   type CollabDocumentEvent,
   type CollabDocumentMessage,
+  type CollabOperation,
+  MAX_OPERATION_LABEL,
 } from '@nanoforge-dev/editor-protocol';
 import {
   type RpcClient,
@@ -23,7 +25,10 @@ import {
   type RpcSubscription,
 } from '@nanoforge-dev/editor-rpc';
 
+import { type OperationHost, sharedOperation } from './shared-operation';
+import type { SharedOperation } from './shared-operation.type';
 import { editsOfDelta, textSha1 } from './shared-text';
+import { OPERATION, type SharedChange, SharedUndo, TYPING } from './shared-undo';
 
 /** Waits between tries to join again, longer while the server keeps refusing. */
 const RETRY_MS = [250, 1000, 3000, 10_000];
@@ -34,8 +39,6 @@ const RECHECK_MS = 300;
 /** Refusals of the same edits after which the text is set aside and a new doc joined (ADR 0008). */
 const MAX_REFUSALS = 2;
 
-/** Changes made by this document, sent to the server. */
-const LOCAL = Symbol('local');
 /** Changes of the server: other sessions, or the disk. */
 const REMOTE = Symbol('remote');
 /** Changes of a copy of the doc (`merge`): new to this document, and maybe to the server. */
@@ -46,8 +49,18 @@ export interface SharedTextChange {
   readonly edits: readonly TextEdit[];
   /** Made by another session, or on disk or in a merged copy (`author` null). */
   readonly remote: boolean;
+  /** An undo or a redo of this tab: made in the doc, for the editor showing it to follow. */
+  readonly undone: boolean;
   readonly author: CollabAuthor | null;
   readonly origin: CommandOrigin | undefined;
+}
+
+/** An operation another session made on the shared text. */
+export interface RemoteOperation {
+  readonly label: string;
+  readonly author: CollabAuthor;
+  readonly before: string;
+  readonly after: string;
 }
 
 /** The whole state of a shared doc: merged into the same generation, it repeats nothing. */
@@ -73,6 +86,8 @@ export interface SharedJoin {
  */
 export class SharedDocument implements Disposable {
   private _doc = new Y.Doc();
+  private _undo!: SharedUndo;
+  private _operations: OperationHost = {};
   private _subscription: RpcSubscription<CollabDocumentMessage> | undefined;
   /** The subscription the server welcomed: edits go to it before its `sync`, after the catch-up. */
   private _welcomed: RpcSubscription<CollabDocumentMessage> | undefined;
@@ -81,6 +96,7 @@ export class SharedDocument implements Disposable {
   private readonly _connected = new ObservableValue(false);
   private readonly _dirty = new ObservableValue(true);
   private readonly _onDidChange = new Emitter<SharedTextChange>();
+  private readonly _onDidReceiveOperation = new Emitter<RemoteOperation>();
   private readonly _onDidMerge = new Emitter<void>();
   private readonly _onDidMove = new Emitter<{ path: string; author: CollabAuthor | null }>();
   private readonly _onDidDelete = new Emitter<{ author: CollabAuthor | null }>();
@@ -107,12 +123,19 @@ export class SharedDocument implements Disposable {
    */
   private _next: { doc: Y.Doc; generation: string; hash: string } | undefined;
   private _origin: CommandOrigin | undefined;
+  /** The operation being made, with the label the others get, if any. */
+  private _operation: { readonly told?: CollabOperation } | undefined;
   private _author: CollabAuthor | null = null;
   private _closed = false;
   private readonly _online: () => void;
 
   /** Every change of the text, local or remote. */
   readonly onDidChange: Event<SharedTextChange> = this._onDidChange.event;
+  /**
+   * Another session made an operation. Those made while either side was away are not told: they
+   * come merged with the rest.
+   */
+  readonly onDidReceiveOperation: Event<RemoteOperation> = this._onDidReceiveOperation.event;
   /** The file changed on disk, and that change was merged into the text. */
   readonly onDidMerge: Event<void> = this._onDidMerge.event;
   /** The file was renamed or moved: this document is closed, join `path`. */
@@ -194,21 +217,62 @@ export class SharedDocument implements Disposable {
     return inverse;
   }
 
-  /** Applies edits of the current text, non-overlapping, without computing their inverse. */
+  /**
+   * Applies edits of the current text, non-overlapping, without computing their inverse. Outside
+   * of `operate` they are typing.
+   */
   change(edits: readonly TextEdit[], origin?: CommandOrigin): void {
     if (!edits.length) return;
     const text = this._text();
     this._origin = origin;
     try {
-      this._doc.transact(() => {
-        for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
-          if (edit.end > edit.start) text.delete(edit.start, edit.end - edit.start);
-          if (edit.text) text.insert(edit.start, edit.text);
-        }
-      }, LOCAL);
+      this._doc.transact(
+        () => {
+          for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+            if (edit.end > edit.start) text.delete(edit.start, edit.end - edit.start);
+            if (edit.text) text.insert(edit.start, edit.text);
+          }
+        },
+        this._operation ? OPERATION : TYPING,
+      );
     } finally {
       this._origin = undefined;
     }
+  }
+
+  /**
+   * Runs `run`, whose changes of this doc are one operation: Ctrl+Z leaves it, `operation` undoes
+   * it (undefined when nothing changed here). With a label, the others list it in their history.
+   */
+  operate<T>(
+    label: string | undefined,
+    run: () => T,
+  ): { result: T; operation: SharedOperation | undefined } {
+    const result: T[] = [];
+    const change = this._undo.capture(() => this._operating(label, () => void result.push(run())));
+    return { result: result[0]!, operation: change && sharedOperation(this._operations, change) };
+  }
+
+  get canUndo(): boolean {
+    return !this._closed && this._undo.canUndo;
+  }
+
+  get canRedo(): boolean {
+    return !this._closed && this._undo.canRedo;
+  }
+
+  /** What is typed next is another undo step: the code editor says where one ends. */
+  breakTyping(): void {
+    this._undo.breakTyping();
+  }
+
+  /** Undoes the last typing of this tab: never an operation, nor what others did. */
+  undo(): boolean {
+    return !this._closed && this._undo.undo();
+  }
+
+  redo(): boolean {
+    return !this._closed && this._undo.redo();
   }
 
   /** The doc as it is, edits the server does not have included. Undefined before it joins. */
@@ -251,6 +315,7 @@ export class SharedDocument implements Disposable {
   dispose(): void {
     this._close(new Error(`${this.path} was closed`));
     this._onDidChange.dispose();
+    this._onDidReceiveOperation.dispose();
     this._onDidMerge.dispose();
     this._onDidMove.dispose();
     this._onDidDelete.dispose();
@@ -261,6 +326,31 @@ export class SharedDocument implements Disposable {
     return this._doc.getText(COLLAB_TEXT);
   }
 
+  private _operating(label: string | undefined, run: () => void): void {
+    this._operation =
+      label === undefined ? {} : { told: { label: label.slice(0, MAX_OPERATION_LABEL) } };
+    try {
+      run();
+    } finally {
+      this._operation = undefined;
+    }
+  }
+
+  private _revert(
+    change: SharedChange,
+    label: string | undefined,
+    origin: CommandOrigin | undefined,
+  ): SharedChange | undefined {
+    let reverted: SharedChange | undefined;
+    this._origin = origin;
+    try {
+      this._operating(label, () => (reverted = this._undo.revert(change)));
+    } finally {
+      this._origin = undefined;
+    }
+    return reverted;
+  }
+
   private _waitReady(): Promise<void> {
     const ready = new Promise<void>((resolve, reject) => (this._settle = { resolve, reject }));
     ready.catch(() => undefined);
@@ -269,16 +359,28 @@ export class SharedDocument implements Disposable {
 
   /** Follows the doc: changes go out, and are told as edits. */
   private _watch(): void {
+    this._undo = new SharedUndo(this._doc, this._text());
+    this._operations = {
+      doc: {
+        overwritten: (change) => this._undo.overwritten(change),
+        revert: (change, label, origin) => this._revert(change, label, origin),
+        drop: (change) => this._undo.drop(change),
+      },
+    };
     this._doc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== REMOTE) this._send({ type: 'update', update });
+      if (origin === REMOTE) return;
+      const operation = this._operation?.told;
+      this._send({ type: 'update', update, ...(operation && { operation }) });
     });
     this._text().observe((event, transaction) => {
       this._updateDirty();
       this._scheduleRecheck();
-      const remote = transaction.origin !== LOCAL;
+      const { origin } = transaction;
+      const remote = origin === REMOTE || origin === COPY;
       this._onDidChange.fire({
         edits: editsOfDelta(event.delta),
         remote,
+        undone: origin instanceof Y.UndoManager,
         author: remote ? this._author : null,
         origin: remote ? undefined : this._origin,
       });
@@ -304,13 +406,7 @@ export class SharedDocument implements Disposable {
         Y.applyUpdate(this._next?.doc ?? this._doc, event.update, REMOTE);
         return this._synced();
       case 'update':
-        this._author = event.author;
-        try {
-          Y.applyUpdate(this._next?.doc ?? this._doc, event.update, REMOTE);
-        } finally {
-          this._author = null;
-        }
-        return;
+        return this._update(event);
       case 'saved':
         this._settleSave(event.request, undefined);
         return this._onFile(event.hash);
@@ -329,6 +425,26 @@ export class SharedDocument implements Disposable {
         this._onDidDelete.fire({ author: event.author });
         return this._close(new Error(`${this.path} was deleted`));
     }
+  }
+
+  private _update({
+    update,
+    author,
+    operation,
+  }: Extract<CollabDocumentEvent, { type: 'update' }>): void {
+    /** Of the text shown: the next doc's is not there yet. */
+    const listed = operation && author && !this._next;
+    const before = listed ? this.text : '';
+    this._author = author;
+    try {
+      Y.applyUpdate(this._next?.doc ?? this._doc, update, REMOTE);
+    } finally {
+      this._author = null;
+    }
+    if (!listed) return;
+    const after = this.text;
+    if (after !== before)
+      this._onDidReceiveOperation.fire({ label: operation.label, author, before, after });
   }
 
   private _welcome(event: Extract<CollabDocumentEvent, { type: 'welcome' }>): void {
@@ -383,6 +499,7 @@ export class SharedDocument implements Disposable {
   private _replace(next: { doc: Y.Doc; generation: string; hash: string }): void {
     const aside = this.text;
     this._rejectReplaced();
+    this._operations.doc = undefined;
     this._doc.destroy();
     this._next = undefined;
     this._doc = next.doc;
@@ -432,7 +549,11 @@ export class SharedDocument implements Disposable {
     );
   }
 
-  private _send(message: { type: 'update'; update: Uint8Array }): void {
+  private _send(message: {
+    type: 'update';
+    update: Uint8Array;
+    operation?: CollabOperation;
+  }): void {
     if (this._subscription && this._subscription === this._welcomed && this._generation)
       this._subscription.send({ ...message, generation: this._generation });
   }
@@ -519,6 +640,7 @@ export class SharedDocument implements Disposable {
     this._rejectSaves(error);
     this._settle?.reject(error);
     this._settle = undefined;
+    this._operations.doc = undefined;
     this._doc.destroy();
   }
 }

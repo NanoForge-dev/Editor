@@ -84,6 +84,11 @@ describe('document history', () => {
   });
 });
 
+it('previews the start of a very long line only', () => {
+  const { before, after } = previewOf('a.js', 'x'.repeat(100_000), 'y'.repeat(100_000));
+  expect([before, after]).toEqual([`${'x'.repeat(300)}…`, `${'y'.repeat(300)}…`]);
+});
+
 describe('undo after a change made outside the history', () => {
   const FILE = 'const a = 1;\nconst b = 2;\nconst c = 3;\n// end\n';
 

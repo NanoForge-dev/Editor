@@ -17,6 +17,16 @@ export type CollabAuthor = z.output<typeof CollabAuthor>;
  */
 const Generation = z.string().max(64);
 
+/** Longest label of an operation. */
+export const MAX_OPERATION_LABEL = 200;
+
+/**
+ * An operation (`DocumentService.edit`, or its undo), as the others list it in their history: an
+ * update without one is typing. The label is the client's: shown as text, never trusted.
+ */
+export const CollabOperation = z.object({ label: z.string().max(MAX_OPERATION_LABEL) });
+export type CollabOperation = z.output<typeof CollabOperation>;
+
 /**
  * What a session sends on `collab.document`, after `welcome`. Every message names the generation
  * of the doc it is about: the server refuses another one.
@@ -29,7 +39,12 @@ export const CollabDocumentMessage = z.discriminatedUnion('type', [
    * text of `COLLAB_TEXT` only, on edits the server has: 50,000 separate inserts at most, 4000 of
    * them at one spot.
    */
-  z.object({ type: z.literal('update'), generation: Generation, update: Bytes }),
+  z.object({
+    type: z.literal('update'),
+    generation: Generation,
+    update: Bytes,
+    operation: CollabOperation.optional(),
+  }),
   /**
    * Writes the doc to its file, with the updates sent before this message. Answered by a `saved`
    * or a `save-failed` carrying `request`.
@@ -62,6 +77,7 @@ export const CollabDocumentEvent = z.discriminatedUnion('type', [
     update: Bytes,
     /** Null for a change made on disk. */
     author: CollabAuthor.nullable(),
+    operation: CollabOperation.optional(),
   }),
   /**
    * The file holds the shared text, whose sha1 is `hash`: a doc with another text has unsaved
@@ -101,6 +117,13 @@ export const CollabFiles = z.object({
   unsaved: z.array(ProjectPath),
 });
 export type CollabFiles = z.output<typeof CollabFiles>;
+
+/** Most paths asked about at once (`openElsewhere`). */
+export const MAX_OPEN_PATHS = 1000;
+
+/** A file other sessions have open, and their users. */
+export const OpenElsewhere = z.object({ path: ProjectPath, users: z.array(CollabAuthor) });
+export type OpenElsewhere = z.output<typeof OpenElsewhere>;
 
 /**
  * Unsaved shared text of a file that was deleted on disk, or that a save cut by a server stop may

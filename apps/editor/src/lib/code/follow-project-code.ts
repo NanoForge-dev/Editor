@@ -12,13 +12,15 @@ import {
   DocumentEditorSchema,
   DocumentService,
   DocumentServiceToken,
+  REMOTE_EDIT,
   type SharedDocuments,
   createBrowserWorker,
   editorsFor,
   isCodeFile,
   projectFsBackend,
+  remoteEdit,
 } from '@nanoforge-dev/editor-code';
-import type { HistoryService } from '@nanoforge-dev/editor-history';
+import type { CommandPreview, HistoryService } from '@nanoforge-dev/editor-history';
 import {
   type Container,
   CoreServices,
@@ -92,6 +94,11 @@ export const followProjectCode = (options: {
       scope.add(
         options.history.registerDeserializer(DOCUMENT_EDITS, (data, label) =>
           documents.restoreEditCommand(data, label),
+        ),
+      );
+      scope.add(
+        options.history.registerDeserializer(REMOTE_EDIT, (data, label) =>
+          remoteEdit(label, data as CommandPreview | undefined),
         ),
       );
       scope.add(

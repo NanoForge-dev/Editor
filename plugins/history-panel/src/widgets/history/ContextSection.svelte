@@ -3,10 +3,10 @@
     CommandOrigin,
     HistoryCommand,
     HistoryContextInfo,
-    HistoryEntry,
   } from '@nanoforge-dev/editor-sdk';
   import { Icon, IconButton } from '@nanoforge-dev/editor-sdk/ui';
 
+  import { originOf } from './origin-of';
   import { relativeTime } from './relative-time';
 
   interface Props {
@@ -37,15 +37,6 @@
     [...context.state.future].reverse().filter((entry) => matches(entry.command)),
   );
   const current = $derived(context.state.past.at(-1)?.id ?? 0);
-
-  const originOf = (entry: HistoryEntry) =>
-    entry.origin.kind === local.kind && entry.origin.id === local.id
-      ? undefined
-      : entry.origin.kind === 'plugin'
-        ? entry.origin.id
-        : entry.origin.kind === 'remote'
-          ? `${entry.origin.id} (remote)`
-          : entry.origin.id;
 
   const toggle = (id: number) => {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -95,7 +86,7 @@
         </li>
       {/if}
       {#each [...past.map( (entry) => ({ entry, undone: false }) ), ...future.map( (entry) => ({ entry, undone: true }) )] as { entry, undone } (entry.id)}
-        {@const origin = originOf(entry)}
+        {@const origin = originOf(entry.origin, local)}
         {@const children = entry.command.children ?? []}
         <li
           onmouseenter={() => (previewed = entry.id)}
@@ -123,7 +114,7 @@
               onblur={() => previewed === entry.id && (previewed = undefined)}
             >
               <span class="label">{entry.command.label}</span>
-              {#if origin}<span class="origin">{origin}</span>{/if}
+              {#if origin}<span class="origin" title={origin}>{origin}</span>{/if}
               <time datetime={new Date(entry.time).toISOString()}
                 >{relativeTime(entry.time, now)}</time
               >
@@ -225,6 +216,9 @@
   .entry.foreign .label {
     font-style: italic;
   }
+  .entry.foreign:not(.current) .label {
+    color: var(--nf-color-text-muted);
+  }
   .label {
     flex: 1;
     overflow: hidden;
@@ -232,6 +226,10 @@
     white-space: nowrap;
   }
   .origin {
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 0 var(--nf-space-1);
     border-radius: var(--nf-radius-control);
     background: var(--nf-color-sunken);

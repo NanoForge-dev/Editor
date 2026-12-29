@@ -399,6 +399,241 @@ describe('SharedDocument on a scripted server', () => {
   });
 });
 
+describe('operations and undo of a shared doc', () => {
+  const edit = (document: SharedDocument, find: string, text: string) => {
+    const start = document.text.indexOf(find);
+    document.applyEdits([{ start, end: start + find.length, text }]);
+  };
+  const operation = (document: SharedDocument, label: string, find: string, text: string) =>
+    document.operate(label, () => edit(document, find, text)).operation!;
+  const same = (...documents: SharedDocument[]) =>
+    until(() => new Set(documents.map((each) => each.text)).size === 1);
+
+  it('tells the operations of others with their label, never their typing', async () => {
+    const a = await joined();
+    const b = await joined();
+    const seen: unknown[] = [];
+    b.shared.onDidReceiveOperation((each) => seen.push(each));
+    edit(a.document, 'one', 'ONE');
+    const done = operation(a.document, 'x'.repeat(500), 'two', 'TWO');
+    done.revert('Undo: x');
+    await until(() => seen.length === 2);
+    const author = expect.objectContaining({ id: 'local' });
+    expect(seen).toEqual([
+      {
+        path: 'main.ts',
+        label: 'x'.repeat(200),
+        author,
+        before: 'ONE\ntwo\nthree\n',
+        after: 'ONE\nTWO\nthree\n',
+      },
+      {
+        path: 'main.ts',
+        label: 'Undo: x',
+        author,
+        before: 'ONE\nTWO\nthree\n',
+        after: 'ONE\ntwo\nthree\n',
+      },
+    ]);
+  });
+
+  it('undoes only the typing of this tab, never an operation nor the edits of others', async () => {
+    const a = await joined();
+    const b = await joined();
+    edit(a.document, 'one', '1');
+    operation(a.document, 'Set two', 'two', '2');
+    edit(b.document, 'three', '3');
+    await same(a.document, b.document);
+    expect(a.document.text).toBe('1\n2\n3\n');
+
+    expect(a.document.undo()).toBe(true);
+    expect(a.document.text).toBe('one\n2\n3\n');
+    expect(a.document.canUndo).toBe(false);
+    expect(a.document.undo()).toBe(false);
+    expect(a.document.redo()).toBe(true);
+    await same(a.document, b.document);
+    expect(b.document.text).toBe('1\n2\n3\n');
+  });
+
+  it('undoes typing by the steps the code editor tells', async () => {
+    const { document } = await joined();
+    const type = (at: number, text: string) => document.change([{ start: at, end: at, text }]);
+    type(0, 'a');
+    type(1, 'b');
+    document.breakTyping();
+    type(2, 'c');
+    document.undo();
+    expect(document.text).toBe('abone\ntwo\nthree\n');
+    document.undo();
+    expect(document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('does not revert an operation this tab has overwritten, until that is undone', async () => {
+    const { document } = await joined();
+    const done = operation(document, 'Set', 'two', '200');
+    edit(document, '200', '300');
+    expect(done.revertible).toBe(false);
+    document.undo();
+    expect(document.text).toBe('one\n200\nthree\n');
+    expect(done.revertible).toBe(true);
+
+    const over = operation(document, 'Set again', '200', '400');
+    expect(done.revertible).toBe(false);
+    over.revert('Undo');
+    expect(done.revertible).toBe(true);
+    done.revert('Undo');
+    expect(document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('leaves alone what others put in place of the whole operation', async () => {
+    const a = await joined();
+    const b = await joined();
+    const done = operation(a.document, 'Set', 'two', '200');
+    await same(a.document, b.document);
+    edit(b.document, '200', '300');
+    await same(a.document, b.document);
+    expect(done.revertible).toBe(true);
+    done.revert('Undo');
+    done.revert('Redo');
+    expect(a.document.text).toBe('one\n300\nthree\n');
+  });
+
+  it('undoes operations in any order, and makes them again', async () => {
+    const a = await joined();
+    const b = await joined();
+    const first = operation(a.document, 'first', 'one', '1');
+    const second = operation(a.document, 'second', 'two', '2');
+    first.revert('Undo');
+    expect(a.document.text).toBe('one\n2\nthree\n');
+    second.revert('Undo');
+    expect(a.document.text).toBe('one\ntwo\nthree\n');
+    first.revert('Redo');
+    second.revert('Redo');
+    first.revert('Undo');
+    expect(a.document.text).toBe('one\n2\nthree\n');
+    await same(a.document, b.document);
+    expect(b.document.text).toBe('one\n2\nthree\n');
+  });
+
+  it('reverts what is left of an operation others typed in, and nothing of theirs', async () => {
+    const a = await joined();
+    const b = await joined();
+    const done = operation(a.document, 'Set', 'two', 'alpha beta');
+    await same(a.document, b.document);
+    edit(b.document, 'beta', 'THEIRS');
+    await same(a.document, b.document);
+    done.revert('Undo');
+    expect(a.document.text).toBe('one\ntwoTHEIRS\nthree\n');
+    await same(a.document, b.document);
+  });
+
+  it('forgets the text of an operation dropped, or undone and made again', async () => {
+    const { document } = await joined();
+    const size = () => document.copy()!.update.length;
+    const long = 'x'.repeat(50_000);
+    const empty = size();
+    operation(document, 'add', 'two', long).dispose();
+    operation(document, 'remove', long, 'two').dispose();
+    expect(size()).toBeLessThan(empty + 1000);
+    const added = operation(document, 'add', 'two', long);
+    for (let i = 0; i < 6; i++) added.revert('Again');
+    expect(document.text).toContain(long);
+    expect(size()).toBeLessThan(empty + 51_000);
+    added.revert('Undo');
+    expect(document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('has nothing to revert once dropped or closed', async () => {
+    const { document, shared } = await joined();
+    const dropped = operation(document, 'dropped', 'one', '1');
+    const closed = operation(document, 'closed', 'two', '2');
+    dropped.dispose();
+    dropped.revert('Undo');
+    expect(document.text).toBe('1\n2\nthree\n');
+    expect(closed.revertible).toBe(true);
+    shared.dispose();
+    expect(closed.revertible).toBe(false);
+    expect(() => closed.revert('Undo')).not.toThrow();
+    expect(document.canUndo).toBe(false);
+  });
+});
+
+describe('document history on a shared doc', () => {
+  /** A tab with its documents and their history. */
+  const tab = async () => {
+    const { shared, document } = await joined();
+    const history = new HistoryService();
+    const documents = new DocumentService(
+      { read: never, write: never, onDidChange: () => ({ dispose: () => undefined }) },
+      history,
+      shared,
+    );
+    owned.push(documents);
+    const past = () => history.get(documentHistoryId('main.ts'))?.stack.state.past ?? [];
+    const stack = () => history.get(documentHistoryId('main.ts'))!.stack;
+    return { document, documents, past, stack };
+  };
+  const set = (documents: DocumentService, start: number, text: string) =>
+    documents.edit('main.ts', [{ start, end: start + 3, text }], { label: `Set ${text}` });
+
+  it('lists the operations of others with their author, which nobody else can undo', async () => {
+    const a = await tab();
+    const b = await tab();
+    await set(a.documents, 0, 'ONE');
+    await until(() => b.past().length === 1);
+    const [entry] = b.past();
+    expect(entry!.command.label).toBe('Set ONE');
+    expect(entry!.origin).toMatchObject({ kind: 'remote', id: 'local' });
+    expect(entry!.origin.name).toBeTruthy();
+    expect(entry!.command.preview?.after).toContain('ONE');
+    expect(entry!.undoable).toBe(false);
+    expect(b.stack().state.canUndo).toBe(false);
+    expect(await b.stack().undo()).toBe(false);
+    /** Or the local steps around it would not be kept over a reload. */
+    expect(entry!.command.serialize?.()).toBeDefined();
+
+    await a.stack().undo();
+    await until(() => b.past().length === 2);
+    expect(b.past()[1]!.command.label).toBe('Undo: Set ONE');
+    expect(b.document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('refuses to undo a step typed over, rather than write both texts', async () => {
+    const { documents, document, stack } = await tab();
+    await set(documents, 4, '200');
+    document.change([{ start: 4, end: 7, text: '300' }]);
+    expect(await stack().undo()).toBe(false);
+    expect(document.text).toBe('one\n300\nthree\n');
+  });
+
+  it('takes an operation back when it could not be saved: no step would undo it', async () => {
+    const { documents, document, past } = await tab();
+    vi.spyOn(document, 'save').mockRejectedValueOnce(new Error('Disk full'));
+    await expect(set(documents, 0, 'ONE')).rejects.toThrow('Disk full');
+    expect(document.text).toBe('one\ntwo\nthree\n');
+    expect(past()).toEqual([]);
+  });
+
+  it('undoes and redoes a step after a remote change of the same line, and keeps the history', async () => {
+    const a = await tab();
+    const b = await tab();
+    await set(a.documents, 0, 'ONE');
+    await set(a.documents, 4, 'TWO');
+    await until(() => b.document.text === a.document.text);
+    b.document.applyEdits([{ start: 7, end: 7, text: ' theirs' }]);
+    await until(() => a.document.text.includes('theirs'));
+
+    expect(await a.stack().undo()).toBe(true);
+    expect(a.document.text).toBe('ONE\ntwo theirs\nthree\n');
+    expect(await a.stack().undo()).toBe(true);
+    expect(await a.stack().redo()).toBe(true);
+    expect(await a.stack().redo()).toBe(true);
+    expect(a.document.text).toBe('ONE\nTWO theirs\nthree\n');
+    expect(a.past()).toHaveLength(2);
+    expect(readFileSync(file(), 'utf8')).toBe(a.document.text);
+  });
+});
+
 const never = (): never => {
   throw new Error('The backend must not be used');
 };

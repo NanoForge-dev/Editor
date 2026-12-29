@@ -237,24 +237,54 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 
 ### Undo and history
 
-Not built yet (#232): until then Monaco's own undo runs on shared docs, and can undo a remote
-edit.
+As built (#232), with where it differs from the plan.
 
 - **Undo is local only.**
-  - Typing on a shared doc undoes through a `Y.UndoManager` tracking the local origin, in place of
-    Monaco's undo.
-  - An operation (`DocumentService.edit`) on a shared doc is one Yjs transaction with an origin of
-    its own. One `Y.UndoManager` per doc tracks the operations, and maps its stack items to their
-    `HistoryStack` steps. An item is dropped when its step leaves the stack.
-  - A step's check looks at that transaction's own items, not at a fingerprint of the whole file,
-    so remote edits elsewhere in the file leave it undoable.
-  - The typing manager leaves out the operations' origin, so Ctrl+Z never undoes an operation
-    twice.
-  - Where a remote change touched the same range, undo reverts what is left of yours.
-- **Remote operations go into the history.** Each relayed `DocumentService.edit` carries its label
-  and author. Other sessions add it with `HistoryStack.record` and
-  `{ kind: 'remote', id: <author id> }`, so it shows muted, with the author's name, and can't be
-  undone. Remote typing stays out of the history, as local typing does.
+  - Each shared doc has two `Y.UndoManager`s (`packages/code/src/collab/shared-undo.ts`): one tracks
+    the typing origin, one the operation origin, and neither sees the other's changes. So Ctrl+Z
+    never undoes an operation, nor what others did.
+  - Typing replaces Monaco's undo on shared docs. Its steps end where Monaco ends its own
+    (`model.pushStackElement`).
+  - An operation (`DocumentService.edit`) on a shared doc is one change of its own
+    (`SharedDocument.operate`). The plan mapped the stack items of one manager to `HistoryStack`
+    steps; as built, the manager's stacks are empty between calls and each step holds its own item,
+    since steps of several histories (the file's, _Scenes_) are undone in any order. The item is
+    dropped when its step leaves the history.
+  - While this tab keeps the doc joined, a step's check looks at its own items: undo and redo revert
+    what is left of them, so remote edits, in the same range too, leave it undoable.
+  - Old text does not come back next to what replaced it (`left-of-change.ts`, for typing and for
+    operations). Where all the text a change had put is gone and something later stands in its place,
+    that place stays as it is: `100` set to `200`, which someone replaced with `300`, stays `300`,
+    not `100300`. When that leaves nothing to revert, undo changes nothing and the step is kept as
+    it was, so a later undo can still revert it.
+  - A step whose text this tab itself deleted, by typing or by another operation, takes the
+    text-based undo below, which refuses when the lines changed. Undoing what covers it makes it
+    revertible again.
+  - Yjs 13.6 follows a text brought back by an undo to its first piece only, and leaves the others
+    in the file once that text was split. `leftOf` gives it all the pieces.
+  - Once the tab has let go of the doc (about 5 s after nothing here uses it), after a reload, or
+    when the doc was replaced, a step falls back to the text-based undo (`rebaseEdits`, #366), which
+    clears the history when the place of the edit is uncertain.
+- **Remote operations go into the history.**
+  - The `update` message carries an optional `operation` label (200 characters at most). The server
+    relays it with the author it stamped. Undo and redo are told too, as _Undo: …_ and _Redo: …_.
+  - A tab records it in the file's history with `HistoryStack.record` and
+    `{ kind: 'remote', id, name }`: muted, with the author's name, never undone. Remote typing
+    stays out of the history.
+  - Only for docs this tab has joined, and only for operations received live: those made while
+    either side was disconnected come merged, unlisted. Only document edits are operations: a file
+    created, renamed or deleted is not listed.
+  - `history.limit` keeps that many local steps and, apart, as many of others, so theirs never push
+    a local step out.
+- **Undoing a creation is refused while another session has the file open.** Not in the plan:
+  `collab.openElsewhere` names the users, `ProjectFs.undoCreate` and `assertNotOpenElsewhere` ask it
+  before deleting, and the step stays. "Open" means joined to its shared doc. The sessions are
+  compared, not the users or tabs: two tabs of one browser are one session and don't refuse each
+  other. The check and the deletion are two calls, so a file opened in between is still deleted.
+  A tab that reads an open file in the background joins its doc for about 5 s too: just after a
+  creation, the undo may name someone who does not show the file.
+- **Known limit:** the server takes 50,000 inserts in one update, so undoing the deletion of a very
+  large text made of more pieces is refused, and the text goes to the conflict dialog.
 
 ## Security
 
@@ -337,7 +367,7 @@ edit.
   shared docs. Revisit if users lose work this way.
 - **Changed rule:** `AGENTS.md` says an operation "never writes a file behind an open document".
   For a shared file, the open document is the shared doc. #231 updated the rule.
-- **Work items** (#230, #231, #233 and #365 are built; #232 is not):
+- **Work items** (all built):
   - #230: relay, channels, limits, doc storage and generations, server save, disk merge, and
     delete (trash) and rename handling on the server;
   - #231 must treat each error as the contract says: `UNAVAILABLE` (the doc or project was loaded

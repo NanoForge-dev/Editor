@@ -1,8 +1,8 @@
 import type { WebSocketRoute } from '@playwright/test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { openProject } from './helpers';
+import { openProject, showPanel } from './helpers';
 import { type Page, expect, test } from './test';
 import { GAME } from './workspace';
 
@@ -180,5 +180,108 @@ test('a file renamed by one session stays open in the other, unsaved text includ
   } finally {
     if (renamed) await rename(`${folder}/renamed.ts`, `${folder}/shared.ts`);
     await context.close();
+  }
+});
+
+test('an operation shows in the history of the other session, and undoes around its edits', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  const other = await context.newPage();
+  const history = (each: Page) => each.getByRole('region', { name: 'History of shared.ts' });
+  const before = readFileSync(FILE, 'utf8');
+  const step = (each: Page) => history(each).getByRole('button', { name: /^Format with Prettier/ });
+  try {
+    await openShared(page);
+    await openShared(other);
+    for (const each of [page, other]) {
+      await showPanel(each, 'History');
+      await lines(each).click();
+    }
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('export const   spaced   =   2');
+    await page.keyboard.press('Shift+Alt+F');
+    await expect(step(page)).toBeVisible({ timeout: 20_000 });
+    await expect(step(page)).not.toContainText('another tab');
+
+    await expect(step(other)).toContainText('You, in another tab');
+    await expect(step(other)).toHaveClass(/foreign/);
+    await expect.poll(() => editorText(other)).toContain('export const spaced = 2;');
+
+    /** The other session types elsewhere in the file: Ctrl+Z there leaves the operation. */
+    await other.keyboard.press('Control+Home');
+    await other.keyboard.type('// theirs\n');
+    await expect.poll(() => editorText(page)).toContain('// theirs');
+    await other.keyboard.type('gone');
+    await other.keyboard.press('Control+z');
+    await expect.poll(() => editorText(other)).not.toContain('gone');
+    /** As in any file, the line break before the word is of the same undo step. */
+    expect(await editorText(other)).toContain('// theirs');
+    expect(await editorText(other)).toContain('export const spaced = 2;');
+
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('mine');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => editorText(page)).not.toContain('mine');
+    expect(await editorText(page)).toContain('// theirs');
+    expect(await editorText(page)).toContain('export const spaced = 2;');
+
+    /** The operation is undone from the history, around what the other typed. */
+    await history(page).getByRole('button').and(page.locator('.initial')).click();
+    for (const each of [page, other])
+      await expect.poll(() => editorText(each)).toContain('export const   spaced   =   2');
+    expect(await editorText(page)).toContain('// theirs');
+    await expect(step(page)).toBeVisible();
+
+    await lines(page).click();
+    await page.keyboard.press('Control+s');
+    await expect(dirty(page)).toBeHidden();
+  } finally {
+    await context.close();
+    writeFileSync(FILE, before);
+  }
+});
+
+test('undoing a file creation is refused while another session has the file open', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  const other = await context.newPage();
+  const copy = join(GAME, 'apps/client/src/scratch/shared copy.ts');
+  const row = (each: Page, name: RegExp) => each.getByRole('treeitem', { name });
+  try {
+    await openShared(page);
+    await row(page, /^shared\.ts( |$)/).click();
+    await page.keyboard.press('Control+d');
+    await expect.poll(() => existsSync(copy)).toBe(true);
+    await openShared(other);
+    await row(other, /^shared copy\.ts( |$)/).dblclick();
+    await expect(other.getByRole('tab', { name: /shared copy\.ts/ })).toBeVisible();
+    await expect.poll(() => editorText(other)).toContain('NanoforgeFactory');
+
+    await row(page, /^shared copy\.ts( |$)/).click();
+    await page.keyboard.press('Control+z');
+    const refused = page.getByRole('alert').filter({ hasText: 'Could not undo: Copy shared.ts' });
+    await expect(refused).toContainText('shared copy.ts is open for ');
+    expect(existsSync(copy)).toBe(true);
+
+    /** Gone from the other session, the file goes with the undo. */
+    await context.close();
+    await expect
+      .poll(async () => {
+        await row(page, /^shared copy\.ts( |$)/)
+          .click({ timeout: 1000 })
+          .catch(() => undefined);
+        await page.keyboard.press('Control+z');
+        return existsSync(copy);
+      })
+      .toBe(false);
+  } finally {
+    await context.close();
+    rmSync(copy, { force: true });
   }
 });

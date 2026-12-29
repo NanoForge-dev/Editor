@@ -13,6 +13,7 @@ import {
 import type { CommandOrigin, HistoryCommand } from '../command/history-command.type';
 import { HistoryStack } from '../stack/history-stack';
 import type {
+  ContextFailure,
   ContextInvalidation,
   Deserializer,
   HistoryContext,
@@ -28,6 +29,7 @@ export class HistoryService implements Disposable {
   private readonly _contexts = new Map<string, HistoryContext>();
   private readonly _onDidChange = new Emitter<string>();
   private readonly _onDidInvalidate = new Emitter<ContextInvalidation>();
+  private readonly _onDidFail = new Emitter<ContextFailure>();
   private readonly _list = new ObservableValue<readonly HistoryContextInfo[]>([]);
   private readonly _store = new DisposableStore();
   private readonly _limit: Observable<number>;
@@ -39,6 +41,8 @@ export class HistoryService implements Disposable {
   /** Fires with the id of the context whose stack changed. */
   readonly onDidChange: Event<string> = this._onDidChange.event;
   readonly onDidInvalidate: Event<ContextInvalidation> = this._onDidInvalidate.event;
+  /** An undo or a redo threw (refused, or it went wrong): its step stays. */
+  readonly onDidFail: Event<ContextFailure> = this._onDidFail.event;
 
   constructor(private readonly _options: HistoryServiceOptions = {}) {
     this._limit = _options.limit ?? constant(100);
@@ -84,6 +88,9 @@ export class HistoryService implements Disposable {
       stack.onDidInvalidate((reason) =>
         this._onDidInvalidate.fire({ contextId: options.id, reason }),
       ),
+    );
+    subscriptions.add(
+      stack.onDidFail((failure) => this._onDidFail.fire({ contextId: options.id, ...failure })),
     );
     const context: HistoryContext = {
       id: options.id,
@@ -157,6 +164,7 @@ export class HistoryService implements Disposable {
     this._store.dispose();
     this._onDidChange.dispose();
     this._onDidInvalidate.dispose();
+    this._onDidFail.dispose();
   }
 
   private _persistContext(context: HistoryContext, store: HistoryStore): Disposable {

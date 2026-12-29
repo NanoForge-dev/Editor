@@ -1,8 +1,14 @@
-import { type Disposable, type Observable, ObservableValue } from '@nanoforge-dev/editor-kernel';
+import {
+  type Disposable,
+  Emitter,
+  type Event,
+  type Observable,
+  ObservableValue,
+} from '@nanoforge-dev/editor-kernel';
 import { CollabContract, type CollabFiles } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 
-import { SharedDocument } from './shared-document';
+import { type RemoteOperation, SharedDocument } from './shared-document';
 
 /** A shared document held by someone: dispose it when done. */
 export interface SharedLease extends Disposable {
@@ -24,6 +30,11 @@ export class SharedDocuments implements Disposable {
   >();
   private readonly _files = new ObservableValue<CollabFiles>(NONE);
   private readonly _watching: Disposable;
+  private readonly _onDidReceiveOperation = new Emitter<RemoteOperation & { path: string }>();
+
+  /** Another session made an operation on a doc this tab joined. */
+  readonly onDidReceiveOperation: Event<RemoteOperation & { path: string }> =
+    this._onDidReceiveOperation.event;
 
   constructor(
     private readonly _rpc: RpcClient,
@@ -47,11 +58,20 @@ export class SharedDocuments implements Disposable {
     return this._files.get().unsaved.includes(path);
   }
 
+  /** The shared doc of a file, when this tab joined it. */
+  joined(path: string): SharedDocument | undefined {
+    const document = this._documents.get(path)?.document;
+    return document?.closed ? undefined : document;
+  }
+
   /** Joins the shared doc of a file, or takes the one this tab already joined. */
   acquire(path: string): SharedLease {
     let entry = this._documents.get(path);
     if (!entry || entry.document.closed) {
       entry = { document: new SharedDocument(this._rpc, this.project, path), holders: 0 };
+      entry.document.onDidReceiveOperation((operation) =>
+        this._onDidReceiveOperation.fire({ ...operation, path }),
+      );
       this._documents.set(path, entry);
     }
     clearTimeout(entry.timer);
@@ -74,6 +94,7 @@ export class SharedDocuments implements Disposable {
   dispose(): void {
     this._watching.dispose();
     for (const [path, entry] of [...this._documents]) this._forget(path, entry);
+    this._onDidReceiveOperation.dispose();
   }
 
   private _forget(

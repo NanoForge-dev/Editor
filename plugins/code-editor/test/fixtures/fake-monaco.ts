@@ -20,6 +20,10 @@ export const fakeModel = (initial: string) => {
     },
     getFullModelRange: () => ({}),
     pushStackElement: () => undefined,
+    undo: () => undefined,
+    redo: () => undefined,
+    canUndo: () => false,
+    canRedo: () => false,
     pushEditOperations: (_selection: unknown, operations: { text: string }[]) => {
       text = operations.map((operation) => operation.text).join('');
       changed();
