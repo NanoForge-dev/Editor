@@ -114,7 +114,7 @@
               onblur={() => previewed === entry.id && (previewed = undefined)}
             >
               <span class="label">{entry.command.label}</span>
-              {#if origin}<span class="origin">{origin}</span>{/if}
+              {#if origin}<span class="origin" title={origin}>{origin}</span>{/if}
               <time datetime={new Date(entry.time).toISOString()}
                 >{relativeTime(entry.time, now)}</time
               >
@@ -226,6 +226,10 @@
     white-space: nowrap;
   }
   .origin {
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 0 var(--nf-space-1);
     border-radius: var(--nf-radius-control);
     background: var(--nf-color-sunken);

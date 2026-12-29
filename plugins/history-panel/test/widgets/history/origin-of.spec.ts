@@ -7,8 +7,11 @@ describe('originOf', () => {
 
   it('names who made a change, by its id when the name is not known', () => {
     expect(originOf(local, local)).toBeUndefined();
-    expect(originOf({ kind: 'remote', id: 'bob', name: 'Bob' }, local)).toBe('Bob');
-    expect(originOf({ kind: 'remote', id: 'bob' }, local)).toBe('bob');
+    expect(originOf({ kind: 'remote', id: 'bob', name: 'Bob' }, local)).toBe('by Bob');
+    expect(originOf({ kind: 'remote', id: 'bob' }, local)).toBe('by bob');
+    expect(originOf({ kind: 'remote', id: 'eve', name: 'You, in another tab' }, local)).toBe(
+      'by You, in another tab',
+    );
     expect(originOf({ kind: 'plugin', id: '@acme/hello' }, local)).toBe('@acme/hello');
   });
 
