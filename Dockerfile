@@ -4,7 +4,7 @@ ENV PNPM_HOME="/pnpm"
 ENV CI="true"
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN npm install -g pnpm@12.0.0 bun@1.3.14
+RUN npm install -g pnpm@12.10.0 bun@1.3.14
 
 WORKDIR /app
 

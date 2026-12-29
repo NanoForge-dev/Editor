@@ -4,6 +4,7 @@ import type { User } from '@nanoforge-dev/editor-protocol';
 import { RpcError, type RpcErrorCode } from '@nanoforge-dev/editor-rpc';
 
 import type { EditorEnv } from '../env/editor-env.type';
+import { assertSameUser } from '../session/auth';
 import type { AuthTokens, Session } from '../session/session-store';
 
 /** How long a call to the NanoForge API may take: a request waiting on it waits no longer. */
@@ -91,7 +92,8 @@ const parseResponse = <T>(schema: z.ZodType<T>, value: unknown, what: string): T
 
 /**
  * Client of api.nanoforge.eu. Authenticated calls refresh the access token once on 401 and
- * update the session tokens (the caller forwards them as cookies).
+ * update the session tokens (the caller forwards them as cookies). A session is its browser's: a
+ * call begun for a user is never sent again as the one who signed in meanwhile.
  */
 export class ApiClient {
   /** One refresh at a time per session: with rotation, a second one would use a spent token. */
@@ -106,12 +108,14 @@ export class ApiClient {
   async request<T>(session: Session | null, path: string, request: ApiRequest = {}): Promise<T> {
     const auth = request.auth ?? true;
     if (auth && !session?.tokens) throw new RpcError('UNAUTHORIZED', 'Not signed in');
+    const userId = session?.user?.id;
     const sent = auth ? session!.tokens!.accessToken : null;
     let response = await this._send(path, request, sent);
     if (auth && response.status === 401) {
       if (session!.tokens?.accessToken === sent) await this.refresh(session!);
       else await this._refreshing.get(session!);
       if (!session!.tokens) throw new RpcError('UNAUTHORIZED', 'Session expired, sign in again');
+      assertSameUser(session!, userId);
       response = await this._send(path, request, session!.tokens.accessToken);
     }
     if (!response.ok) {
@@ -178,12 +182,17 @@ export class ApiClient {
       },
       null,
     );
-    if (!response.ok) {
+    const tokens = response.ok ? ((await response.json()) as TokenResponse) : undefined;
+    /** Signed out, or signed in again (maybe as someone else), meanwhile: this answer is not for them. */
+    if (session.tokens?.refreshToken !== refreshToken) {
+      if (session.tokens) return session.tokens;
+      throw new RpcError('UNAUTHORIZED', 'Session expired, sign in again');
+    }
+    if (!tokens) {
       session.tokens = null;
       session.user = null;
       throw new RpcError('UNAUTHORIZED', 'Session expired, sign in again');
     }
-    const tokens = (await response.json()) as TokenResponse;
     session.tokens = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
     return session.tokens;
   }

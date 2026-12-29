@@ -27,7 +27,7 @@ import {
   keepBrowserDataOf,
 } from '@nanoforge-dev/editor-project';
 import { PluginsContract, SessionContract, type SessionInfo } from '@nanoforge-dev/editor-protocol';
-import { RpcClient, RpcClientToken } from '@nanoforge-dev/editor-rpc';
+import { RpcClient, RpcClientToken, USER_HEADER } from '@nanoforge-dev/editor-rpc';
 import { RuntimeSettings } from '@nanoforge-dev/editor-runtime';
 import { version as sdkVersion } from '@nanoforge-dev/editor-sdk/package.json';
 import {
@@ -132,7 +132,15 @@ export const createEditor = async (
   store.add(logs.addSink((entry) => entry.level >= LogLevel.Info && consoleSink(entry)));
   const logger = logs.getLogger('editor');
 
-  const rpc = store.add(new RpcClient({ baseUrl: location.origin }));
+  /** Who this page is for: a hosted editor refuses its calls once someone else signs in. */
+  let pageUser: SessionInfo['user'] = null;
+  const rpc = store.add(
+    new RpcClient({
+      baseUrl: location.origin,
+      headers: (): Record<string, string> =>
+        pageUser ? { [USER_HEADER]: encodeURIComponent(pageUser.id) } : {},
+    }),
+  );
   const projects = store.add(new ProjectService(rpc));
   services.provide(RpcClientToken, rpc);
   services.provide(ProjectServiceToken, projects);
@@ -147,6 +155,7 @@ export const createEditor = async (
   });
 
   const session = await rpc.api(SessionContract).info(null, { timeoutMs: STARTUP_TIMEOUT_MS });
+  pageUser = session.user;
   /** A hosted editor answers signed-in users only: signed out, the home page asks to sign in. */
   const signedOut = session.mode === 'ONLINE' && !session.user;
   onProgress(

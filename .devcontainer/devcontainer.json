@@ -9,7 +9,7 @@
       "version": "1.3.14"
     }
   },
-  "postCreateCommand": "corepack enable && corepack prepare pnpm@12.0.0 --activate && pnpm install && pnpm --filter @nanoforge-dev/editor exec playwright install --with-deps chromium firefox && pnpm setup:check",
+  "postCreateCommand": "corepack enable && corepack prepare pnpm@12.10.0 --activate && pnpm install && pnpm --filter @nanoforge-dev/editor exec playwright install --with-deps chromium firefox && pnpm setup:check",
   "forwardPorts": [5174, 4800],
   "portsAttributes": {
     "4800": {
