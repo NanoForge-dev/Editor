@@ -132,9 +132,12 @@ export class SharedUndo {
    */
   drop(change: SharedChange): void {
     this._held.delete(change);
-    this._operations.undoStack = [change];
-    this._operations.clear();
-    Y.tryGc(change.deletions, this._doc.store, this._doc.gcFilter);
+    /** At once: after a transaction, Yjs merges the text with what other changes keep beside it. */
+    this._doc.transact(() => {
+      this._operations.undoStack = [change];
+      this._operations.clear();
+      Y.tryGc(change.deletions, this._doc.store, this._doc.gcFilter);
+    });
   }
 
   private _hold(change: SharedChange | undefined): SharedChange | undefined {
