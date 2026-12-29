@@ -23,12 +23,18 @@ export interface OperationHost {
 
 export const sharedOperation = (host: OperationHost, made: SharedChange): SharedOperation => {
   let change: SharedChange | undefined = made;
+  /** The last revert changed nothing: the next one, that undoes it, has nothing to do either. */
+  let skipped = false;
   return {
     get revertible() {
-      return host.doc !== undefined && !(change && host.doc.overwritten(change));
+      return host.doc !== undefined && (skipped || !change || !host.doc.overwritten(change));
     },
     revert: (label, origin) => {
-      if (change && host.doc) change = host.doc.revert(change, label, origin);
+      if (!change || !host.doc) return;
+      if (skipped) return void (skipped = false);
+      const reverted = host.doc.revert(change, label, origin);
+      if (reverted) change = reverted;
+      else skipped = true;
     },
     dispose: () => {
       if (change) host.doc?.drop(change);
