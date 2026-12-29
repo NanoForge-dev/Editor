@@ -145,7 +145,7 @@ Dependency rule: `kernel` ← everything else. `sdk` re-exports the public surfa
   - Monaco keeps its native undo;
   - the history panel shows every context.
 - **Limit**: the `history.limit` setting (default 100) applies to each stack, and the oldest entries are dropped.
-- **Codegen consistency**: file-backed commands record the file's content hash after `do`. If the file changed outside the editor (hand edit, git pull), that context's stack is invalidated past that point, with a notice. This matches Godot and Unity behaviour.
+- **Codegen consistency**: a document step keeps the text it produced. If the file changed since (typing, git pull, a collaborator), undo and redo move the step to where its lines are now (#366). When those lines changed, that context's history is cleared, with a notice.
 
 ### 6. Project, FS, RPC and server (`project`, `rpc`, `server-core`, `apps/editor`)
 
@@ -558,7 +558,7 @@ Implementation notes:
 4.5 ✅ **File-backed commands.**
 
 - `FileEditCommand(uri, edits)` applies edits through `TextDocumentService` (phase 6) and records the file hash afterwards.
-- `ProjectFs` change events whose hash doesn't match mean the file was changed from outside. The context is invalidated from that point, and a notification is shown.
+- A file changed from outside is found at the next undo or redo (section 5, Codegen consistency). The `FileHistoryTracker` that watched `ProjectFs` events is gone.
 
 4.6 ✅ **Change events.** `onDidChange(contextId)` with the entries, labels and current index, for the History panel.
 
@@ -665,8 +665,8 @@ Implementation notes:
   from the importing file).
 - Plugin worker entries receive an owner-bound sdk in `activate(sdk)`; `ts-morph` and
   `@nanoforge-dev/editor-sdk/worker` are shared modules of the worker.
-- Undo validity uses a fingerprint of the document content; the `FileHistoryTracker` of phase 4
-  stays for callers editing without the DocumentService.
+- Undo validity uses a fingerprint of the document content, then looks for the step's lines in
+  the changed text (#366).
 - Temporary `code.check` command (double click a code file in Files) until the code editor plugin.
 
 6.1 ✅ **Worker.**

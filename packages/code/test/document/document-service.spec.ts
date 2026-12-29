@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { HistoryService } from '@nanoforge-dev/editor-history';
+import { HistoryService, applyTextEdits, compositeCommand } from '@nanoforge-dev/editor-history';
 import { Emitter } from '@nanoforge-dev/editor-kernel';
 
 import { DOCUMENT_EDITS } from '../../src/document/document-contributions';
@@ -81,6 +81,139 @@ describe('document history', () => {
       before: 'line 14\nline 15\nline 16',
       after: 'line 14\nline fifteen\nline 16',
     });
+  });
+});
+
+describe('undo after a change made outside the history', () => {
+  const FILE = 'const a = 1;\nconst b = 2;\nconst c = 3;\n// end\n';
+
+  /** `a.ts` with three steps, one per line: a = 7, b = 8, c = 9. */
+  const edited = async () => {
+    const files: Record<string, string> = { 'a.ts': FILE };
+    const history = new HistoryService();
+    const documents = new DocumentService(memoryBackend(files), history);
+    for (const [index, start] of [10, 23, 36].entries())
+      await documents.edit('a.ts', [{ start, end: start + 1, text: `${7 + index}` }], {
+        label: `Set ${index}`,
+      });
+    const { stack } = history.get(documentHistoryId('a.ts'))!;
+    const change = (from: string, to: string) =>
+      void (files['a.ts'] = files['a.ts']!.replace(from, () => to));
+    return { files, history, documents, stack, change };
+  };
+
+  it('undoes and redoes every step around changes to other lines', async () => {
+    const { files, stack, change } = await edited();
+    change('const a', '// first\nconst a');
+    change('// end', '// END');
+    for (let i = 0; i < 3; i++) expect(await stack.undo()).toBe(true);
+    const changed = `// first\n${FILE.replace('// end', '// END')}`;
+    expect(files['a.ts']).toBe(changed);
+
+    change('// first\n', '');
+    for (let i = 0; i < 3; i++) expect(await stack.redo()).toBe(true);
+    expect(files['a.ts']).toBe('const a = 7;\nconst b = 8;\nconst c = 9;\n// END\n');
+  });
+
+  it('undoes steps with changes made between them', async () => {
+    const { files, documents, stack, change } = await edited();
+    change('const a', '// first\nconst a');
+    const start = files['a.ts']!.indexOf('// end');
+    await documents.edit('a.ts', [{ start, end: start + 6, text: '// END' }], { label: 'End' });
+    change('const c', '// third\nconst c');
+    for (let i = 0; i < 4; i++) expect(await stack.undo()).toBe(true);
+    expect(files['a.ts']).toBe(
+      '// first\nconst a = 1;\nconst b = 2;\n// third\nconst c = 3;\n// end\n',
+    );
+  });
+
+  it('clears the history when the lines of the step changed', async () => {
+    const { files, stack, change } = await edited();
+    change('c = 9', 'c = 95');
+    expect(await stack.undo()).toBe(false);
+    expect(files['a.ts']).toContain('const c = 95;');
+    expect(stack.state.past).toHaveLength(0);
+  });
+
+  it('clears the history of a very long file changed anywhere', async () => {
+    const files = { 'long.ts': `const a = 1;\n${'// line\n'.repeat(8_000)}` };
+    const history = new HistoryService();
+    const documents = new DocumentService(memoryBackend(files), history);
+    await documents.edit('long.ts', [{ start: 10, end: 11, text: '7' }], { label: 'Set a' });
+    const { stack } = history.get(documentHistoryId('long.ts'))!;
+    expect(await stack.undo()).toBe(true);
+    expect(await stack.redo()).toBe(true);
+    files['long.ts'] += '// end\n';
+    expect(await stack.undo()).toBe(false);
+    expect(files['long.ts']).toContain('const a = 7;');
+  });
+
+  it('keeps the steps of an open file the user types in', async () => {
+    const history = new HistoryService();
+    const documents = new DocumentService(memoryBackend({}), history);
+    let text = FILE;
+    documents.register({
+      uri: 'open.ts',
+      kind: 'text',
+      onDidChange: () => ({ dispose: () => undefined }),
+      dirty: { get: () => true, subscribe: () => () => undefined },
+      getText: () => text,
+      applyEdits: (edits) => {
+        const result = applyTextEdits(text, edits);
+        text = result.text;
+        return result.inverse;
+      },
+      save: async () => undefined,
+      revert: async () => undefined,
+    });
+    await documents.edit('open.ts', [{ start: 10, end: 11, text: '7' }], { label: 'Set a' });
+    text += 'typed';
+    expect(await history.undo(documentHistoryId('open.ts'))).toBe(true);
+    expect(text).toBe(`${FILE}typed`);
+  });
+
+  it('does not redo a line the code editor put back already', async () => {
+    const { files, documents, stack } = await edited();
+    const line = '\nconst d = 4;';
+    const end = files['a.ts']!.indexOf('\n// end');
+    await documents.edit('a.ts', [{ start: end, end, text: line }], { label: 'Add d' });
+    const added = files['a.ts']!;
+    await stack.undo();
+    files['a.ts'] = added;
+    expect(await stack.redo()).toBe(false);
+    expect(files['a.ts']).toBe(added);
+  });
+
+  it('keeps the steps of the other files in a history of several', async () => {
+    const { files, history, documents } = await edited();
+    files['b.ts'] = 'const x = 1;\n';
+    const { stack } = history.registerContext({ id: 'scenes', label: 'Scenes' });
+    const set = (uri: string) =>
+      compositeCommand(`Set ${uri}`, [
+        documents.editCommand(uri, [{ start: 10, end: 11, text: '5' }], { label: 'Set' }),
+      ]);
+    await stack.push(set('a.ts'));
+    await stack.push(set('b.ts'));
+    files['b.ts'] += '// by hand\n';
+    expect(await stack.undo()).toBe(true);
+    expect(await stack.undo()).toBe(true);
+    expect(files['b.ts']).toBe('const x = 1;\n// by hand\n');
+    expect(files['a.ts']).toContain('const a = 7;');
+  });
+
+  it('restores steps without the text of the file, for the very text they left', async () => {
+    const { files, stack, change } = await edited();
+    const { data, label } = stack.state.past.at(-1)!.command.serialize!()!;
+    expect(JSON.stringify(data)).not.toContain('const a');
+    const restore = () =>
+      new DocumentService(memoryBackend(files)).restoreEditCommand(data, label)!;
+    change('// end', '// END');
+    expect(await restore().isValid!()).toBe(false);
+    await expect(restore().undo()).rejects.toThrow('changed since');
+    expect(files['a.ts']).toContain('const c = 9;');
+    change('// END', '// end');
+    await restore().undo();
+    expect(files['a.ts']).toContain('const c = 3;');
   });
 });
 

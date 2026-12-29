@@ -4,6 +4,7 @@ import {
   type HistoryCommand,
   type HistoryContext,
   type HistoryService,
+  InvalidCommandError,
   type TextEdit,
   applyTextEdits,
 } from '@nanoforge-dev/editor-history';
@@ -22,6 +23,15 @@ import type { SharedDocuments } from '../collab/shared-documents';
 import { DOCUMENT_EDITS } from './document-contributions';
 import { previewOf } from './document-preview';
 import type { DocumentBackend, DocumentChange, OpenDocument } from './document.type';
+import { rebaseEdits } from './rebase-edits';
+
+/**
+ * Longest text (UTF-16 units) a step remembers, in memory only: the browser's storage outlives a
+ * hosted session, and would be written whole after each step.
+ * shortcut: past it, any other change to the file still clears the history, store the changes
+ * between steps instead of whole texts if files this large are edited by operations.
+ */
+const MAX_STEP_TEXT = 64_000;
 
 export const projectFsBackend = (fs: ProjectFs): DocumentBackend => ({
   onDidChange: (listener, disposables) =>
@@ -132,25 +142,7 @@ export class DocumentService implements Disposable {
     edits: readonly TextEdit[],
     origin?: CommandOrigin,
   ): Promise<TextEdit[]> {
-    if (!edits.length) return [];
-    const open = this._open.get(uri);
-    if (open) return open.applyEdits(edits, origin);
-    const shared = await this._withShared(uri, async (document) => {
-      const inverse = document.applyEdits(edits, origin);
-      /** As a write through the backend: the file has the edit, and everyone's text with it. */
-      await document.save();
-      return inverse;
-    });
-    if (shared) {
-      this._onDidChange.fire({ uri, edits, origin });
-      return shared;
-    }
-    const current = await this._backend.read(uri);
-    const { text, inverse } = applyTextEdits(current.text, edits);
-    const { hash } = await this._backend.write(uri, text, current.hash);
-    this._written.set(uri, hash);
-    this._onDidChange.fire({ uri, edits, origin });
-    return inverse;
+    return (await this._apply(uri, edits, origin)).inverse;
   }
 
   /** The undo context of a document (`file:<uri>`), created on first use. */
@@ -183,9 +175,11 @@ export class DocumentService implements Disposable {
   }
 
   /**
-   * An undoable edit. Undo/redo check that the document still has the content the edit
-   * produced; otherwise the step is dropped by the history. It carries a preview of the changed
-   * lines and can be serialized (history kept across reloads, see `restoreEditCommand`).
+   * An undoable edit. Undo/redo apply around what else changed in the document since (typing, a
+   * git pull…); when that leaves the place of the edit uncertain (see `rebaseEdits`), the step is
+   * invalid and its history is cleared. It carries a preview of the changed lines and can be
+   * serialized (history kept across reloads, see `restoreEditCommand`: a restored step needs the
+   * very text it left).
    * With `basedOn` (the `fingerprint` of the text the edits were computed on), the edit fails
    * when the text changed since: offsets would land elsewhere.
    */
@@ -229,42 +223,97 @@ export class DocumentService implements Disposable {
     this._onDidOpen.dispose();
   }
 
+  /** Applies edits; gives the text right after them, before anyone else's change. */
+  private async _apply(
+    uri: string,
+    edits: readonly TextEdit[],
+    origin: CommandOrigin | undefined,
+  ): Promise<{ inverse: TextEdit[]; after: string }> {
+    if (!edits.length) return { inverse: [], after: await this.getText(uri) };
+    const open = this._open.get(uri);
+    if (open) {
+      const inverse = open.applyEdits(edits, origin);
+      return { inverse, after: open.getText() };
+    }
+    const shared = await this._withShared(uri, async (document) => {
+      const inverse = document.applyEdits(edits, origin);
+      const after = document.text;
+      /** As a write through the backend: the file has the edit, and everyone's text with it. */
+      await document.save();
+      return { inverse, after };
+    });
+    if (shared) {
+      this._onDidChange.fire({ uri, edits, origin });
+      return shared;
+    }
+    const current = await this._backend.read(uri);
+    const { text, inverse } = applyTextEdits(current.text, edits);
+    const { hash } = await this._backend.write(uri, text, current.hash);
+    this._written.set(uri, hash);
+    this._onDidChange.fire({ uri, edits, origin });
+    return { inverse, after: text };
+  }
+
   private _editCommand(
     state: EditState,
     options: { label: string; origin?: CommandOrigin; mergeKey?: string },
     applied: boolean,
     basedOn?: string,
   ): HistoryCommand {
+    /** The document after the command, to find the lines of the edit after other changes. */
+    let known: string | undefined;
     const run = async (operations: readonly TextEdit[]) => {
       const before = await this.getText(state.uri);
-      const result = await this.applyEdits(state.uri, operations, options.origin);
-      const after = await this.getText(state.uri);
+      const { inverse, after } = await this._apply(state.uri, operations, options.origin);
       state.expected = fingerprint(after);
-      return { result, before, after };
+      known = after.length <= MAX_STEP_TEXT ? after : undefined;
+      return { inverse, before, after };
     };
+    /** The last edits moved: checked (`isValid`), then run, usually on the same text. */
+    let last: { edits: readonly TextEdit[]; text: string; moved: TextEdit[] | undefined };
+    /** The edits where their lines are now; undefined when those changed. */
+    const current = async (edits: readonly TextEdit[]) => {
+      const text = await this.getText(state.uri);
+      if (fingerprint(text) === state.expected) return edits;
+      if (known === undefined) return undefined;
+      if (last?.edits !== edits || last.text !== text)
+        last = { edits, text, moved: rebaseEdits(edits, known, text) };
+      return last.moved;
+    };
+    const again = async (edits: readonly TextEdit[]) => {
+      const operations = await current(edits);
+      if (!operations) throw new InvalidCommandError(options.label);
+      return (await run(operations)).inverse;
+    };
+    let undone = false;
     const command: HistoryCommand & { preview?: CommandPreview } = {
       label: options.label,
       ...(options.origin && { origin: options.origin }),
       ...(options.mergeKey && { mergeKey: options.mergeKey }),
-      sizeBytes: state.forward.reduce((total, edit) => total + edit.text.length * 2 + 16, 0),
+      get sizeBytes() {
+        const edits = state.forward.reduce((total, edit) => total + edit.text.length * 2 + 16, 0);
+        return edits + (known?.length ?? 0) * 2;
+      },
       ...(state.preview && { preview: state.preview }),
       do: async () => {
         if (applied) return;
         if (basedOn !== undefined && fingerprint(await this.getText(state.uri)) !== basedOn)
           throw new Error(`${state.uri} changed while the edit was prepared: try again`);
-        const { result, before, after } = await run(state.forward);
-        state.inverse = result;
+        const { inverse, before, after } = await run(state.forward);
+        state.inverse = inverse;
         state.preview = previewOf(state.uri, before, after);
         (command as { preview?: CommandPreview }).preview = state.preview;
       },
       undo: async () => {
         applied = false;
-        state.forward = (await run(state.inverse)).result;
+        state.forward = await again(state.inverse);
+        undone = true;
       },
       redo: async () => {
-        state.inverse = (await run(state.forward)).result;
+        state.inverse = await again(state.forward);
+        undone = false;
       },
-      isValid: async () => fingerprint(await this.getText(state.uri)) === state.expected,
+      isValid: async () => (await current(undone ? state.forward : state.inverse)) !== undefined,
       serialize: () => ({ type: DOCUMENT_EDITS, label: options.label, data: { ...state } }),
     };
     return command;

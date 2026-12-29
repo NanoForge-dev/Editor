@@ -1,6 +1,6 @@
 /**
- * A step of a grouped command no longer matches the state it left (an edit made in between):
- * what already ran was reverted, and the history drops the step instead of undoing it.
+ * A command no longer matches the state it left (an edit made in between): what a grouped step
+ * already ran was reverted, and the history of the context is cleared.
  */
 export class InvalidCommandError extends Error {
   constructor(readonly command: string) {
