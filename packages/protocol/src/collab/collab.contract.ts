@@ -9,6 +9,7 @@ import {
   CollabDocumentEvent,
   CollabDocumentMessage,
   CollabFiles,
+  OpenElsewhere,
   UnsavedText,
 } from './collab.schema';
 
@@ -31,6 +32,14 @@ export const CollabContract = defineContract('collab', {
     recoverText: {
       input: z.object({ project: ProjectId, id: z.string().max(64) }),
       output: FileEntry,
+    },
+    /**
+     * The files at these paths, or under them, that other sessions have open: undoing their
+     * creation would delete them there.
+     */
+    openElsewhere: {
+      input: z.object({ project: ProjectId, paths: z.array(ProjectPath).max(1000) }),
+      output: z.array(OpenElsewhere),
     },
   },
   streams: {
