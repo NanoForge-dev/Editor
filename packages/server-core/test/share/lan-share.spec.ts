@@ -211,6 +211,14 @@ describe('a local editor shared on the LAN', () => {
     /** The server names the author, from the session. */
     expect(hosts.of('update').at(-1)?.author).toMatchObject({ id, name: 'Ada' });
 
+    const asked = { project: pong, paths: ['apps'] };
+    expect(await host.api(CollabContract).openElsewhere(asked)).toEqual([
+      { path, users: [{ id, name: 'Ada' }] },
+    ]);
+    await expect(
+      rpc.api(CollabContract).openElsewhere({ ...asked, project: other }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
     expect(await guests.save()).toMatchObject({ type: 'saved', author: { id } });
     await until(() => files?.unsaved.length === 0);
     expect(readFileSync(join(workspace, 'pong', path), 'utf8')).toBe(hosts.text);

@@ -14,6 +14,8 @@ export const implementCollabRpc = (
     methods: {
       unsavedTexts: ({ project }, { session }) => collab.of(session, project).unsavedTexts(),
       recoverText: ({ project, id }, { session }) => collab.of(session, project).recoverText(id),
+      openElsewhere: ({ project, paths }, { session }) =>
+        collab.of(session, project).openElsewhere(session, paths),
     },
     streams: {
       document: (params, { session }, sink) => collab.joinDocument(session, params, sink),
