@@ -9,6 +9,7 @@ import type { ApiClient } from '../api/api-client';
 import type { EditorEnv } from '../env/editor-env.type';
 import type { GitService } from '../git/git-service';
 import type { CliService } from '../process/cli-service';
+import { assertSameUser } from '../session/auth';
 import type { Session } from '../session/session-store';
 import { type NewProjectOptions, newProject, projectSlug } from './new-project';
 import type { OpenProject, ProjectRegistry } from './project-registry';
@@ -77,7 +78,8 @@ export class ProjectSetup {
   }
 
   private async _run(session: Session, project: OpenProject, choice: SetupChoice): Promise<void> {
-    if (!('gatewayId' in project.ref) || !session.user)
+    const { user } = session;
+    if (!('gatewayId' in project.ref) || !user)
       throw new RpcError('FORBIDDEN', 'Only projects of your NanoForge account are set up here');
     const { gatewayId } = project.ref;
     const state = await this.state(project);
@@ -89,7 +91,8 @@ export class ProjectSetup {
      * clone still waiting for its setup then means those commits are on another branch than the
      * repository's default one, which a new clone does not check out.
      */
-    if (await this._git.remoteHasCommits(clone, await this._auth(session, gatewayId))) {
+    if (await this._git.remoteHasCommits(clone, await this._auth(session, user, gatewayId))) {
+      assertSameUser(session, user.id);
       this._projects.close(project.id);
       const reopened = await this._projects.open(session, project.ref);
       if ((await this.state(reopened)).needed)
@@ -105,15 +108,17 @@ export class ProjectSetup {
     /** A first commit whose push failed is only pushed again. */
     if (!state.pushOnly) {
       await this._generate(project, choice);
-      await this._git.firstCommit(clone, FIRST_COMMIT, author(session.user));
+      assertSameUser(session, user.id);
+      await this._git.firstCommit(clone, FIRST_COMMIT, author(user));
     }
     /** Never forced: a repository that got commits since rejects it, and the next call follows them. */
-    await this._git.push(clone, await this._auth(session, gatewayId));
+    await this._git.push(clone, await this._auth(session, user, gatewayId));
     await project.rediscover();
   }
 
-  /** The remote and a token asked of the API now: the one of the clone may have expired. */
-  private async _auth(session: Session, gatewayId: string) {
+  /** The remote and a token asked of the API now, as `user`: the one of the clone may have expired. */
+  private async _auth(session: Session, user: User, gatewayId: string) {
+    assertSameUser(session, user.id);
     const gateway = await this._api.gatewayProject(session, gatewayId);
     return { url: gateway.gatewayProjectRegistryUrl, token: gateway.token };
   }
