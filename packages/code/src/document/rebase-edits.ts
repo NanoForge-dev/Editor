@@ -184,6 +184,11 @@ export const rebaseEdits = (
       return undefined;
     moved.push({ from: edit.from + shift, to: edit.to + shift, lines: edit.lines });
   }
+  /** At the end of the text, an edit takes the line break before it too: one with the edit there. */
+  while (moved.at(-1)?.to === current.length && moved.at(-2)?.to === moved.at(-1)!.from) {
+    const [previous, last] = moved.splice(-2) as [LineEdit, LineEdit];
+    moved.push({ from: previous.from, to: last.to, lines: [...previous.lines, ...last.lines] });
+  }
   const starts = startsOf([...current, '']);
   return joined(moved.flatMap((edit) => textEditsOf(edit, now, starts)));
 };

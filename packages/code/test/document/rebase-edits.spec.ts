@@ -164,6 +164,53 @@ describe('rebaseEdits', () => {
     expect(rebased(two, TEXT, `zero\n${TEXT}`)).toBe('zero\none\nnew\nmore\ntwo\nthree\n');
   });
 
+  it.each([
+    [
+      'a line added above',
+      TEXT,
+      [
+        { start: 3, end: 3, text: '\nnew' },
+        { start: 4, end: 8, text: '' },
+      ],
+      'one\ntwo',
+      'one\nnew',
+    ],
+    [
+      'a line added above, the removed one being blank',
+      'one\n\nlast',
+      [
+        { start: 3, end: 3, text: '\nnew' },
+        { start: 4, end: 5, text: '' },
+      ],
+      'one\n',
+      'one\nnew',
+    ],
+    [
+      'other lines removed, those between them being gone',
+      'one\ntwo\nthree\nfour\nfive\n',
+      [
+        { start: 4, end: 8, text: '' },
+        { start: 14, end: 19, text: '' },
+      ],
+      'one\ntwo\nfour',
+      'one',
+    ],
+    [
+      'two lines changed in a row above',
+      'one\ntwo\nthree\nfour\n',
+      [
+        { start: 0, end: 3, text: 'ONE' },
+        { start: 4, end: 7, text: 'TWO' },
+        { start: 8, end: 14, text: '' },
+      ],
+      'one\ntwo\nthree',
+      'ONE\nTWO',
+    ],
+  ])('removes what became the last line, with %s', (_, before, edits, now, expected) => {
+    expect(rebased(edits, before, now)).toBe(expected);
+    expect(rebased(edits.toReversed(), before, now)).toBe(expected);
+  });
+
   it('refuses to choose between repeated blocks', () => {
     const block = (value: number) => `e({\n  ${value},\n});\n`;
     const before = block(1).repeat(3);
