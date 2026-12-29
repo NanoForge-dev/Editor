@@ -10,6 +10,15 @@ export interface RequestContext {
   readonly responseCookies: string[];
 }
 
+const userChanged = () =>
+  new RpcError('FORBIDDEN', 'Another user signed in since this page was opened: reload it');
+
+/** Stops work begun for a user (after a wait) when its session is not theirs anymore. */
+export const assertSameUser = (session: Session, userId: string | undefined): void => {
+  if (session.user?.id === userId) return;
+  throw session.user ? userChanged() : new RpcError('UNAUTHORIZED', 'Not signed in');
+};
+
 /**
  * RPC guard: every non public method needs a signed-in user. Hosted, it must be the one the page
  * was opened by: cookies are the browser's, and another user may have signed in since.
@@ -25,6 +34,6 @@ export const authorize = (context: RequestContext, call: CallInfo): void => {
     context.pageUser !== undefined &&
     context.pageUser !== encodeURIComponent(user.id)
   ) {
-    throw new RpcError('FORBIDDEN', 'Another user signed in since this page was opened: reload it');
+    throw userChanged();
   }
 };

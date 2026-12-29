@@ -22,6 +22,7 @@ import { MAX_READ_BYTES, NFIGNORE_FILE, ProjectFileSystem } from '../fs/fs-servi
 import { PathJail, gitReason } from '../fs/path-jail';
 import { ProjectWatcher } from '../fs/watcher';
 import type { GitService } from '../git/git-service';
+import { assertSameUser } from '../session/auth';
 import type { Session } from '../session/session-store';
 import { shortHash } from '../util/hash';
 import { KeyedMutex } from '../util/keyed-mutex';
@@ -194,13 +195,15 @@ export class ProjectRegistry implements Disposable {
   }
 
   async open(session: Session, ref: ProjectRef): Promise<OpenProject> {
+    const { user } = session;
     const project =
       'path' in ref
         ? await this._openLocal(ref.path)
         : await this._openGateway(session, ref.gatewayId);
+    assertSameUser(session, user?.id);
     session.projects.add(project.id);
     this._lastUsed.set(project.id, Date.now());
-    if (session.user) await this._remember(session.user, project);
+    if (user) await this._remember(user, project);
     return project;
   }
 
