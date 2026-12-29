@@ -94,6 +94,29 @@ describe('rebaseEdits', () => {
     }
   });
 
+  it('leaves the line above an added line out of the edit', () => {
+    const before = 'pos(a, 1);\ndraw(a);\nend();\n';
+    const add = { start: 10, end: 10, text: '\nvel(a, 1);' };
+    const { text: added, inverse } = applyTextEdits(before, [add]);
+    expect(rebased(inverse, added, added.replace('pos(a, 1)', 'pos(a, 5)'))).toBe(
+      'pos(a, 5);\ndraw(a);\nend();\n',
+    );
+    /** Put back by the code editor's own undo, then edited. */
+    expect(rebased([add], before, added.replace('vel(a, 1)', 'vel(a, 9)'))).toBeUndefined();
+  });
+
+  it.each([
+    ['in the order of the text', (edits: TextEdit[]) => edits],
+    ['in any order', (edits: TextEdit[]) => edits.toReversed()],
+  ])('moves edits that share a line, given %s', (_, order) => {
+    const edits = order([
+      { start: 0, end: 3, text: 'ONE' },
+      { start: 3, end: 3, text: '\nnew' },
+      { start: 4, end: 7, text: 'TWO' },
+    ]);
+    expect(rebased(edits, TEXT, `zero\n${TEXT}`)).toBe('zero\nONE\nnew\nTWO\nthree\n');
+  });
+
   it('refuses to choose between repeated blocks', () => {
     const block = (value: number) => `e({\n  ${value},\n});\n`;
     const before = block(1).repeat(3);
