@@ -101,7 +101,15 @@ export const relocateItem = async (
       applied = false;
     },
     isValid: async () => {
-      if (applied) return (await textOf(to)) === relocated.text;
+      /** Open elsewhere, the undo is refused with a name, whatever was typed there. */
+      const refused =
+        applied &&
+        !move &&
+        (await fs.assertNotOpenElsewhere([to]).then(
+          () => false,
+          () => true,
+        ));
+      if (applied) return refused || (await textOf(to)) === relocated.text;
       return move ? (await textOf(from)) === original : (await textOf(to)) === undefined;
     },
   };

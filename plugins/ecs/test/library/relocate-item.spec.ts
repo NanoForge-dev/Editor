@@ -30,6 +30,7 @@ const setup = () => {
       if (fs.failWrites) throw new Error('Disk full');
       files.set(path, text);
     },
+    assertNotOpenElsewhere: async () => undefined,
     undoCreate: async (paths: string[]) => paths.forEach((path) => files.delete(path)),
   };
   const services = new Map<unknown, unknown>([
