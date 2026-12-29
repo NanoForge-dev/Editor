@@ -17,6 +17,7 @@ import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 
 import { type EditorServer, createEditorServer, loadEnv } from '../../src';
 import { ApiClient } from '../../src/api/api-client';
+import { GitService } from '../../src/git/git-service';
 import { TemplateCatalog } from '../../src/project/template-catalog';
 import type { Session } from '../../src/session/session-store';
 import { createLoopbackClient } from '../../src/testing';
@@ -114,6 +115,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const created of clients) created.dispose();
   editor.dispose();
+  vi.restoreAllMocks();
   rmSync(workspace, { recursive: true, force: true });
   rmSync(tools, { recursive: true, force: true });
 });
@@ -362,18 +364,34 @@ describe('setting up a hosted project', () => {
     const api = client();
     const { id } = await api.open({ gatewayId: PROJECT.id });
     const asked = vi.spyOn(ApiClient.prototype, 'gatewayProject');
-    const list = vi.spyOn(TemplateCatalog.prototype, 'list').mockImplementation(async () => {
+    vi.spyOn(TemplateCatalog.prototype, 'list').mockImplementation(async () => {
       asked.mock.lastCall![0].user = next as Session['user'];
       return { templates: [{ name: 'default' }] };
     });
     await expect(
       api.initialize({ id, kind: 'template', template: 'default' }),
     ).rejects.toMatchObject({ code });
-    list.mockRestore();
     expect(nfRuns(tools)).toHaveLength(1);
     expect(asked).toHaveBeenCalledTimes(1);
-    asked.mockRestore();
+    expect(existsSync(join(workspace, id, 'package.json'))).toBe(false);
     expect(gitCalls(tools).filter(({ args }) => /\b(commit|push)\b/.test(args))).toEqual([]);
+    expect(pushed()).toEqual([]);
+  });
+
+  it('does not push its first commit once another user signed in', async () => {
+    const api = client();
+    const { id } = await api.open({ gatewayId: PROJECT.id });
+    const asked = vi.spyOn(ApiClient.prototype, 'gatewayProject');
+    const { firstCommit } = GitService.prototype;
+    vi.spyOn(GitService.prototype, 'firstCommit').mockImplementation(async function (
+      this: GitService,
+      ...args
+    ) {
+      await firstCommit.apply(this, args);
+      asked.mock.lastCall![0].user = { id: 'bob', name: 'bob', email: 'bob@test' };
+    });
+    await expect(api.initialize({ id, ...BLANK })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(raw(join(workspace, id), 'log', '--format=%an')).toBe('ada');
     expect(pushed()).toEqual([]);
   });
 

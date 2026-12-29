@@ -107,7 +107,7 @@ export class ProjectSetup {
     }
     /** A first commit whose push failed is only pushed again. */
     if (!state.pushOnly) {
-      await this._generate(project, choice);
+      await this._generate(project, choice, () => assertSameUser(session, user.id));
       assertSameUser(session, user.id);
       await this._git.firstCommit(clone, FIRST_COMMIT, author(user));
     }
@@ -126,9 +126,14 @@ export class ProjectSetup {
   /**
    * Runs `nf new` in a folder of its own, out of the clone (never `cwd` inside it: the clone may
    * hold an `nf` of its own), then copies what it wrote into the project. Links are left out,
-   * and files already there are kept.
+   * and files already there are kept. `check` may refuse before anything is copied: files left
+   * there would mix with those of the next setup.
    */
-  private async _generate(project: OpenProject, choice: SetupChoice): Promise<void> {
+  private async _generate(
+    project: OpenProject,
+    choice: SetupChoice,
+    check: () => void,
+  ): Promise<void> {
     if (choice.kind === 'template') {
       const list = await this._templates.list();
       if (!list?.templates.some((template) => template.name === choice.template))
@@ -152,6 +157,7 @@ export class ProjectSetup {
               template: `${this._env.templatesRepo}/${choice.template}`,
             }),
       });
+      check();
       await mkdir(project.root, { recursive: true });
       await cp(temp, project.root, {
         recursive: true,
