@@ -19,8 +19,9 @@ import {
 import type { ProjectFs } from '@nanoforge-dev/editor-project';
 import { textHunks } from '@nanoforge-dev/editor-protocol';
 
-import type { SharedDocument, SharedOperation } from '../collab/shared-document';
+import type { SharedDocument } from '../collab/shared-document';
 import type { SharedDocuments } from '../collab/shared-documents';
+import type { SharedOperation } from '../collab/shared-operation.type';
 import { DOCUMENT_EDITS } from './document-contributions';
 import { previewOf } from './document-preview';
 import type { DocumentBackend, DocumentChange, OpenDocument } from './document.type';

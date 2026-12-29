@@ -20,9 +20,9 @@ export class SharedUndo {
    */
   private readonly _operations: Y.UndoManager;
 
-  constructor(text: Y.Text) {
-    this._typing = new Y.UndoManager(text, { trackedOrigins: new Set([TYPING]) });
-    this._operations = new Y.UndoManager(text, {
+  constructor(private readonly _text: Y.Text) {
+    this._typing = new Y.UndoManager(_text, { trackedOrigins: new Set([TYPING]) });
+    this._operations = new Y.UndoManager(_text, {
       trackedOrigins: new Set([OPERATION]),
       captureTimeout: Infinity,
     });
@@ -66,18 +66,27 @@ export class SharedUndo {
   revert(change: SharedChange): SharedChange | undefined {
     this.breakTyping();
     this._operations.undoStack = [change];
+    let reverted: SharedChange | undefined;
     try {
       this._operations.undo();
-      return this._operations.redoStack.pop();
+      reverted = this._operations.redoStack.pop();
     } finally {
       this._operations.undoStack = [];
       this._operations.redoStack = [];
     }
+    /** The text it brought back is a copy. */
+    this.drop(change);
+    return reverted;
   }
 
-  /** Lets Yjs forget the text a change deleted: it is never reverted. */
+  /**
+   * Frees the text a change deleted: it is never reverted. Yjs only does so in the transaction
+   * that deletes, where the manager kept it.
+   */
   drop(change: SharedChange): void {
     this._operations.undoStack = [change];
     this._operations.clear();
+    const { doc } = this._text;
+    if (doc) Y.tryGc(change.deletions, doc.store, doc.gcFilter);
   }
 }

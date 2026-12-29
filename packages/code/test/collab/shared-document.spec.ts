@@ -496,6 +496,22 @@ describe('operations and undo of a shared doc', () => {
     await same(a.document, b.document);
   });
 
+  it('forgets the text of an operation dropped, or undone and made again', async () => {
+    const { document } = await joined();
+    const size = () => document.copy()!.update.length;
+    const long = 'x'.repeat(50_000);
+    const empty = size();
+    operation(document, 'add', 'two', long).dispose();
+    operation(document, 'remove', long, 'two').dispose();
+    expect(size()).toBeLessThan(empty + 1000);
+    const added = operation(document, 'add', 'two', long);
+    for (let i = 0; i < 6; i++) added.revert('Again');
+    expect(document.text).toContain(long);
+    expect(size()).toBeLessThan(empty + 51_000);
+    added.revert('Undo');
+    expect(document.text).toBe('one\ntwo\nthree\n');
+  });
+
   it('has nothing to revert once dropped or closed', async () => {
     const { document, shared } = await joined();
     const dropped = operation(document, 'dropped', 'one', '1');

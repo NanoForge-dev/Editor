@@ -25,6 +25,8 @@ import {
   type RpcSubscription,
 } from '@nanoforge-dev/editor-rpc';
 
+import { type OperationHost, sharedOperation } from './shared-operation';
+import type { SharedOperation } from './shared-operation.type';
 import { editsOfDelta, textSha1 } from './shared-text';
 import { OPERATION, type SharedChange, SharedUndo, TYPING } from './shared-undo';
 
@@ -61,16 +63,6 @@ export interface RemoteOperation {
   readonly after: string;
 }
 
-/** An operation of this tab, undone by what is left of its own changes. */
-export interface SharedOperation {
-  /** False once its doc is closed or replaced: nothing can be reverted then. */
-  readonly live: boolean;
-  /** Undoes the operation, or makes it again when it was undone; told to the others by `label`. */
-  revert(label: string, origin?: CommandOrigin): void;
-  /** It left the history. */
-  dispose(): void;
-}
-
 /** The whole state of a shared doc: merged into the same generation, it repeats nothing. */
 export interface SharedCopy {
   readonly generation: string;
@@ -95,6 +87,7 @@ export interface SharedJoin {
 export class SharedDocument implements Disposable {
   private _doc = new Y.Doc();
   private _undo!: SharedUndo;
+  private _operations: OperationHost = {};
   private _subscription: RpcSubscription<CollabDocumentMessage> | undefined;
   /** The subscription the server welcomed: edits go to it before its `sync`, after the catch-up. */
   private _welcomed: RpcSubscription<CollabDocumentMessage> | undefined;
@@ -262,7 +255,7 @@ export class SharedDocument implements Disposable {
   ): { result: T; operation: SharedOperation | undefined } {
     const result: T[] = [];
     const change = this._undo.capture(() => this._operating(label, () => void result.push(run())));
-    return { result: result[0]!, operation: change && this._operationOf(change) };
+    return { result: result[0]!, operation: change && sharedOperation(this._operations, change) };
   }
 
   get canUndo(): boolean {
@@ -343,29 +336,19 @@ export class SharedDocument implements Disposable {
     }
   }
 
-  private _operationOf(made: SharedChange): SharedOperation {
-    const undo = this._undo;
-    const isLive = () => !this._closed && undo === this._undo;
-    let change: SharedChange | undefined = made;
-    return {
-      get live() {
-        return isLive();
-      },
-      revert: (label, origin) => {
-        if (!change || !isLive()) return;
-        const reverted = change;
-        this._origin = origin;
-        try {
-          this._operating(label, () => (change = undo.revert(reverted)));
-        } finally {
-          this._origin = undefined;
-        }
-      },
-      dispose: () => {
-        if (change && isLive()) undo.drop(change);
-        change = undefined;
-      },
-    };
+  private _revert(
+    change: SharedChange,
+    label: string,
+    origin: CommandOrigin | undefined,
+  ): SharedChange | undefined {
+    let reverted: SharedChange | undefined;
+    this._origin = origin;
+    try {
+      this._operating(label, () => (reverted = this._undo.revert(change)));
+    } finally {
+      this._origin = undefined;
+    }
+    return reverted;
   }
 
   private _waitReady(): Promise<void> {
@@ -377,6 +360,12 @@ export class SharedDocument implements Disposable {
   /** Follows the doc: changes go out, and are told as edits. */
   private _watch(): void {
     this._undo = new SharedUndo(this._text());
+    this._operations = {
+      doc: {
+        revert: (change, label, origin) => this._revert(change, label, origin),
+        drop: (change) => this._undo.drop(change),
+      },
+    };
     this._doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === REMOTE) return;
       const operation = this._operation?.told;
@@ -509,6 +498,7 @@ export class SharedDocument implements Disposable {
   private _replace(next: { doc: Y.Doc; generation: string; hash: string }): void {
     const aside = this.text;
     this._rejectReplaced();
+    this._operations.doc = undefined;
     this._doc.destroy();
     this._next = undefined;
     this._doc = next.doc;
@@ -649,6 +639,7 @@ export class SharedDocument implements Disposable {
     this._rejectSaves(error);
     this._settle?.reject(error);
     this._settle = undefined;
+    this._operations.doc = undefined;
     this._doc.destroy();
   }
 }
