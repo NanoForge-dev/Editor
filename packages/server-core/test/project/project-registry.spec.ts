@@ -85,7 +85,7 @@ const gateway: GatewayProject = {
   token: 'git-token',
 } as GatewayProject;
 
-const create = (mode: Session['mode']) => {
+const create = (mode: Session['mode'], opening?: () => void) => {
   const env = loadEnv(
     {
       NODE_ENV: 'test',
@@ -102,7 +102,12 @@ const create = (mode: Session['mode']) => {
   );
   const logs = new LoggerService();
   logs.addSink((entry) => entries.push(entry));
-  const api = { gatewayProject: async () => gateway } as unknown as ApiClient;
+  const api = {
+    gatewayProject: async () => {
+      opening?.();
+      return gateway;
+    },
+  } as unknown as ApiClient;
   const registry = new ProjectRegistry(env, fakeGit, api, logs.getLogger('projects'));
   registries.push(registry);
   return registry;
@@ -139,6 +144,17 @@ describe('ProjectRegistry', () => {
     await expect(create('ONLINE').open(session('ONLINE'), { path: 'pong' })).rejects.toMatchObject({
       code: 'FORBIDDEN',
     });
+  });
+
+  it('gives a project to the user who opened it, not to who signed in meanwhile', async () => {
+    const bob: User = { id: 'user-2', name: 'Bob' };
+    const shared = session('ONLINE');
+    const registry = create('ONLINE', () => (shared.user = bob));
+    await expect(registry.open(shared, { gatewayId: 'p1' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect([...shared.projects]).toEqual([]);
+    expect(await registry.recent(bob)).toEqual([]);
   });
 
   it('sweeps only the projects nobody uses and nobody asked for lately', async () => {

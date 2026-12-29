@@ -16,6 +16,10 @@ import { ProjectsContract } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 
 import { type EditorServer, createEditorServer, loadEnv } from '../../src';
+import { ApiClient } from '../../src/api/api-client';
+import { GitService } from '../../src/git/git-service';
+import { TemplateCatalog } from '../../src/project/template-catalog';
+import type { Session } from '../../src/session/session-store';
 import { createLoopbackClient } from '../../src/testing';
 import { PROJECT, createMockApi } from '../mocks/nanoforge-api';
 import { gitCalls, nfRuns, writeFakeGit, writeFakeNf } from '../mocks/setup-tools';
@@ -111,6 +115,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const created of clients) created.dispose();
   editor.dispose();
+  vi.restoreAllMocks();
   rmSync(workspace, { recursive: true, force: true });
   rmSync(tools, { recursive: true, force: true });
 });
@@ -350,6 +355,44 @@ describe('setting up a hosted project', () => {
     expect(error).toMatchObject({ message: 'nf new failed: error: the schematic failed' });
     expect((error as { data?: unknown }).data).toBeUndefined();
     expect(warn.mock.calls.flat().map(String).join('\n')).toContain('/srv/secret/path');
+  });
+
+  it.each([
+    ['another user signed in', { id: 'bob', name: 'bob', email: 'bob@test' }, 'FORBIDDEN'],
+    ['its user signed out', null, 'UNAUTHORIZED'],
+  ])('commits nothing once %s while it generates', async (_, next, code) => {
+    const api = client();
+    const { id } = await api.open({ gatewayId: PROJECT.id });
+    const asked = vi.spyOn(ApiClient.prototype, 'gatewayProject');
+    vi.spyOn(TemplateCatalog.prototype, 'list').mockImplementation(async () => {
+      asked.mock.lastCall![0].user = next as Session['user'];
+      return { templates: [{ name: 'default' }] };
+    });
+    await expect(
+      api.initialize({ id, kind: 'template', template: 'default' }),
+    ).rejects.toMatchObject({ code });
+    expect(nfRuns(tools)).toHaveLength(1);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(workspace, id, 'package.json'))).toBe(false);
+    expect(gitCalls(tools).filter(({ args }) => /\b(commit|push)\b/.test(args))).toEqual([]);
+    expect(pushed()).toEqual([]);
+  });
+
+  it('does not push its first commit once another user signed in', async () => {
+    const api = client();
+    const { id } = await api.open({ gatewayId: PROJECT.id });
+    const asked = vi.spyOn(ApiClient.prototype, 'gatewayProject');
+    const { firstCommit } = GitService.prototype;
+    vi.spyOn(GitService.prototype, 'firstCommit').mockImplementation(async function (
+      this: GitService,
+      ...args
+    ) {
+      await firstCommit.apply(this, args);
+      asked.mock.lastCall![0].user = { id: 'bob', name: 'bob', email: 'bob@test' };
+    });
+    await expect(api.initialize({ id, ...BLANK })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(raw(join(workspace, id), 'log', '--format=%an')).toBe('ada');
+    expect(pushed()).toEqual([]);
   });
 
   it('is never needed nor allowed in a local editor', async () => {

@@ -9,6 +9,7 @@ import {
   RPC_WS_PATH,
   RpcError,
   RpcRouter,
+  USER_HEADER,
 } from '@nanoforge-dev/editor-rpc';
 
 import { ApiClient } from '../api/api-client';
@@ -136,7 +137,12 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     const cookie = request.headers.get('cookie');
     const before = parseCookies(cookie)[ACCESS_TOKEN_COOKIE];
     const { session, setCookies } = await sessions.resolve(cookie);
-    const context: RequestContext = { session, responseCookies: [] };
+    const userId = session.user?.id;
+    const context: RequestContext = {
+      session,
+      pageUser: request.headers.get(USER_HEADER) ?? undefined,
+      responseCookies: [],
+    };
     const result = await router.handle(path, body, context, request.signal);
     const response = new Response(result.body, {
       status: result.status,
@@ -145,7 +151,8 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     return withCookies(response, [
       ...setCookies,
       ...context.responseCookies,
-      ...tokenCookies(session, before),
+      /** The tokens of someone else, or of nobody, since: not for this answer. */
+      ...(session.user?.id === userId ? tokenCookies(session, before) : []),
     ]);
   };
 
