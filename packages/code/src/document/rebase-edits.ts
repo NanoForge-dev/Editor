@@ -1,5 +1,12 @@
-import type { TextEdit } from '@nanoforge-dev/editor-history';
+import { type TextEdit, applyTextEdits } from '@nanoforge-dev/editor-history';
 import { textHunks } from '@nanoforge-dev/editor-protocol';
+
+/** Lines `[from, to)` of a text replaced by `lines`. */
+interface LineEdit {
+  readonly from: number;
+  readonly to: number;
+  readonly lines: readonly string[];
+}
 
 /** Lines `[from, to)` of a text replaced by `size` others; an empty range is between two lines. */
 interface LineChange {
@@ -7,6 +14,9 @@ interface LineChange {
   readonly to: number;
   readonly size: number;
 }
+
+/** The text of whole lines: the last one of a text counts as ending with a line break too. */
+const textOf = (lines: readonly string[]) => lines.map((line) => `${line}\n`).join('');
 
 const startsOf = (lines: readonly string[]): number[] => {
   let at = 0;
@@ -35,55 +45,88 @@ const linesOf = (starts: readonly number[], { start, end, text }: TextEdit): Lin
   return { from, to, size: to - from - (last - from) + text.split('\n').length - 1 };
 };
 
-/** The lines an edit replaces, once it is made. */
-const resultOf = (replaced: readonly string[], at: number, { start, end, text }: TextEdit) => {
-  const source = replaced.map((line) => `${line}\n`).join('');
-  return source.slice(0, at) + text + source.slice(at + end - start);
-};
-
-/**
- * The edit without the lines it leaves as they are: `\nnew` after the end of a line adds a line
- * between two others, and does not change the first one. Kept as it is next to another edit, which
- * it could then overlap, and on the last line, which ends with no line break.
- */
-const withoutKeptLines = (
-  edit: TextEdit,
-  edits: readonly TextEdit[],
-  old: readonly string[],
-  starts: readonly number[],
-): TextEdit => {
-  const { from, to } = linesOf(starts, edit);
-  if (from === to || to >= old.length) return edit;
-  const replaced = old.slice(from, to);
-  const result = resultOf(replaced, edit.start - starts[from]!, edit)
-    .split('\n')
-    .slice(0, -1);
-  const max = Math.min(replaced.length, result.length);
-  let first = 0;
-  while (first < max && replaced[first] === result[first]) first++;
-  let last = 0;
-  while (last < max - first && replaced.at(-1 - last) === result.at(-1 - last)) last++;
-  const alone = () =>
-    edits.every((it) => it === edit || it.end < starts[from]! || it.start > starts[to]!);
-  if (!(first || last) || !alone()) return edit;
-  const text = result.slice(first, result.length - last).map((line) => `${line}\n`);
-  return { start: starts[from + first]!, end: starts[to - last]!, text: text.join('') };
-};
-
 /** The changed lines between two texts, the first or the last of repeated lines being kept. */
 const changesOf = (before: readonly string[], now: readonly string[]): LineChange[] => {
   const starts = startsOf([...before, '']);
-  const whole = (lines: readonly string[]) => lines.map((line) => `${line}\n`).join('');
-  return textHunks(whole(before), whole(now)).map(({ index, remove, insert }) =>
+  return textHunks(textOf(before), textOf(now)).map(({ index, remove, insert }) =>
     linesOf(starts, { start: index, end: index + remove, text: insert }),
   );
+};
+
+/** The edits in order, those that touch made one: two at the same place have no order. */
+const joined = (edits: readonly TextEdit[]): TextEdit[] => {
+  const all: TextEdit[] = [];
+  for (const edit of edits.toSorted((a, b) => a.start - b.start)) {
+    const previous = all.at(-1);
+    if (previous?.end === edit.start)
+      all.splice(-1, 1, { ...previous, end: edit.end, text: previous.text + edit.text });
+    else all.push(edit);
+  }
+  return all;
+};
+
+/**
+ * The edits as the lines they change, in order: `\nnew` after the end of a line adds a line
+ * between two others, and does not change the first one. Edits that share a line are one.
+ */
+const lineEditsOf = (edits: readonly TextEdit[], old: readonly string[]): LineEdit[] => {
+  const starts = startsOf([...old, '']);
+  const groups: { from: number; to: number; edits: TextEdit[] }[] = [];
+  for (const edit of joined(edits)) {
+    const { from, to } = linesOf(starts, edit);
+    const group = groups.at(-1);
+    if (group && from < group.to) {
+      group.to = Math.max(group.to, to);
+      group.edits.push(edit);
+    } else groups.push({ from, to, edits: [edit] });
+  }
+  return groups.map((group) => {
+    const at = starts[group.from]!;
+    const replaced = old.slice(group.from, group.to);
+    const made = applyTextEdits(
+      textOf(replaced),
+      group.edits.map(({ start, end, text }) => ({ start: start - at, end: end - at, text })),
+    );
+    const result = made.text.split('\n').slice(0, -1);
+    const max = Math.min(replaced.length, result.length);
+    let first = 0;
+    while (first < max && replaced[first] === result[first]) first++;
+    let last = 0;
+    while (last < max - first && replaced.at(-1 - last) === result.at(-1 - last)) last++;
+    return {
+      from: group.from + first,
+      to: group.to - last,
+      lines: result.slice(first, result.length - last),
+    };
+  });
+};
+
+/** A line edit of a text as edits of its characters, leaving out what does not change. */
+const textEditsOf = (
+  { from, to, lines }: LineEdit,
+  text: string,
+  starts: readonly number[],
+): TextEdit[] => {
+  /** The last line ends with no line break: the one before the first line goes with them. */
+  const toEnd = starts[to]! > text.length;
+  const lead = toEnd && from > 0 ? '\n' : '';
+  const start = starts[from]! - lead.length;
+  const result = toEnd ? (lead + textOf(lines)).slice(0, -1) : textOf(lines);
+  return textHunks(text.slice(start, starts[to]), result).map(({ index, remove, insert }) => ({
+    start: start + index,
+    end: start + index + remove,
+    text: insert,
+  }));
 };
 
 /**
  * How many lines further `lines` are after the changes; undefined when one touches them. Lines to
  * put back between two others have no text to be found by: both neighbours must be unchanged.
  */
-const shiftOf = ({ from, to }: LineChange, changes: readonly LineChange[]): number | undefined => {
+const shiftOf = (
+  { from, to }: Pick<LineChange, 'from' | 'to'>,
+  changes: readonly LineChange[],
+): number | undefined => {
   let shift = 0;
   for (const change of changes) {
     const touches =
@@ -122,8 +165,6 @@ export const rebaseEdits = (
 ): TextEdit[] | undefined => {
   const old = before.split('\n');
   const current = now.split('\n');
-  const starts = startsOf(old);
-  const currentStarts = startsOf(current);
   const changes = changesOf(old, current);
   const mirrored = changesOf(old.toReversed(), current.toReversed()).map(({ from, to, size }) => ({
     from: old.length - to,
@@ -132,23 +173,17 @@ export const rebaseEdits = (
   }));
   const counts = countsOf(old);
   const currentCounts = countsOf(current);
-  const moved: TextEdit[] = [];
-  for (const each of edits) {
-    const edit = withoutKeptLines(each, edits, old, starts);
-    const lines = linesOf(starts, edit);
-    const shift = shiftOf(lines, changes);
-    if (shift === undefined || shift !== shiftOf(lines, mirrored)) return undefined;
+  const moved: LineEdit[] = [];
+  for (const edit of lineEditsOf(edits, old)) {
+    const shift = shiftOf(edit, changes);
+    if (shift === undefined || shift !== shiftOf(edit, mirrored)) return undefined;
     /** The edit may be made already, next to its lines or among repeated ones. */
-    const replaced = old.slice(lines.from, lines.to);
-    const result = resultOf(replaced, edit.start - starts[lines.from]!, edit);
-    const from = countsOf(replaced);
-    const to = countsOf(result.split('\n'));
+    const from = countsOf(old.slice(edit.from, edit.to));
+    const to = countsOf(edit.lines);
     if (gainsAlike(from, to, counts, currentCounts) || gainsAlike(to, from, currentCounts, counts))
       return undefined;
-    const by = currentStarts[lines.from + shift]! - starts[lines.from]!;
-    /** The line after them is gone, and the line break the edit ends with. */
-    if (edit.end + by > now.length) return undefined;
-    moved.push({ start: edit.start + by, end: edit.end + by, text: edit.text });
+    moved.push({ from: edit.from + shift, to: edit.to + shift, lines: edit.lines });
   }
-  return moved;
+  const starts = startsOf([...current, '']);
+  return joined(moved.flatMap((edit) => textEditsOf(edit, now, starts)));
 };

@@ -22,6 +22,7 @@ describe('rebaseEdits', () => {
     ['a line added just below', [TWO], 'one\ntwo\nx\nthree\n', 'one\nTWO\nx\nthree\n'],
     ['the lines around rewritten', [TWO], '1\ntwo\n3', '1\nTWO\n3'],
     ['the line below removed', [DROP_TWO], 'one\ntwo\n', 'one\n'],
+    ['the lines below removed, and the last line break', [DROP_TWO], 'one\ntwo', 'one'],
     ['text typed at the end', [TWO], `${TEXT}x`, 'one\nTWO\nthree\nx'],
   ])('moves edits: %s', (_, edits, now, expected) => {
     expect(rebased(edits, TEXT, now)).toBe(expected);
@@ -44,7 +45,6 @@ describe('rebaseEdits', () => {
       [ADD_AFTER_ONE],
       'one\nnew\ntwo!\nthree\n',
     ],
-    ['the line and all those below removed', [DROP_TWO], 'one\ntwo'],
     ['one edit of several', [{ start: 0, end: 3, text: 'ONE' }, TWO], 'one\ntwo!\nthree\n'],
   ])('refuses when %s', (_, edits, now) => {
     expect(rebased(edits, TEXT, now)).toBeUndefined();
@@ -115,6 +115,53 @@ describe('rebaseEdits', () => {
       { start: 4, end: 7, text: 'TWO' },
     ]);
     expect(rebased(edits, TEXT, `zero\n${TEXT}`)).toBe('zero\nONE\nnew\nTWO\nthree\n');
+  });
+
+  it.each([
+    [
+      'two lines added, one before the indented text of the other place',
+      '\n  two\nthree\n',
+      [
+        { start: 3, end: 3, text: '\nnew' },
+        { start: 6, end: 6, text: 'mine\n  ' },
+      ],
+      'one\nnew\n  mine\n  two\nthree\n',
+    ],
+    [
+      'a line added before a removed one',
+      '\ntwo\nthree\n',
+      [
+        { start: 3, end: 3, text: '\nnew' },
+        { start: 4, end: 8, text: '' },
+      ],
+      'one\nnew\nthree\n',
+    ],
+    [
+      'a line added after a removed one, with one kept between',
+      '\ntwo\nthree\n',
+      [
+        { start: 0, end: 4, text: '' },
+        { start: 7, end: 7, text: '\nnew' },
+      ],
+      'two\nnew\nthree\n',
+    ],
+  ])('gives edits a place each: %s', (_, rest, edits, made) => {
+    const before = `one${rest}`;
+    for (const given of [edits, edits.toReversed()]) {
+      const moved = rebaseEdits(given, before, `// top\n${before}`)!;
+      expect(applyTextEdits(`// top\n${before}`, moved).text).toBe(`// top\n${made}`);
+      expect(new Set(moved.map(({ start }) => start)).size).toBe(moved.length);
+    }
+  });
+
+  it('refuses lines that are back already, and edited since, wherever they were added', () => {
+    const last = { start: 3, end: 3, text: '\nnew' };
+    expect(rebased([last], 'one', 'one\nnew!')).toBeUndefined();
+    expect(rebased([last], 'one', 'zero\none')).toBe('zero\none\nnew');
+    expect(rebased([{ start: 5, end: 5, text: '\n}' }], 'f() {', 'f() {\n}')).toBeUndefined();
+    const two = [last, { start: 3, end: 3, text: '\nmore' }];
+    expect(rebased(two, TEXT, 'one\nnew!\nmore!\ntwo\nthree\n')).toBeUndefined();
+    expect(rebased(two, TEXT, `zero\n${TEXT}`)).toBe('zero\none\nnew\nmore\ntwo\nthree\n');
   });
 
   it('refuses to choose between repeated blocks', () => {
