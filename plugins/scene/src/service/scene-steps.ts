@@ -62,6 +62,7 @@ export class SceneSteps {
       undo: () => group?.undo(),
       redo: () => group?.redo?.(),
       isValid: async () => (await group?.isValid?.()) ?? true,
+      dispose: () => group?.dispose?.(),
     };
     try {
       const history = this.history();
