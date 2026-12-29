@@ -71,8 +71,10 @@ export class SceneSteps {
       this._ondone();
       return true;
     } catch (error) {
-      for (const step of [...done].reverse())
+      for (const step of [...done].reverse()) {
         await Promise.resolve(step.undo()).catch(() => undefined);
+        step.dispose?.();
+      }
       return this.fail(label, error instanceof Error ? error.message : String(error));
     }
   }
