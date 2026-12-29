@@ -66,7 +66,7 @@
         {query}
         {now}
         collapsible={all}
-        ongoto={(entryId) => void history.goTo(context.id, entryId)}
+        ongoto={(entryId) => void history.goTo(context.id, entryId).catch(() => undefined)}
         onclear={() => (clearing = context.id)}
       />
     {:else}
