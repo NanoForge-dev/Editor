@@ -314,11 +314,17 @@ describe('hosted editor server', () => {
         DATA_DIR: dataDir,
       }),
       version: '0.0.0-test',
-      fetch: (async (_url: URL, init?: RequestInit) => {
+      fetch: (async (url: URL, init?: RequestInit) => {
+        if (url.pathname === '/projects') {
+          await whileListing?.();
+          return Response.json([]);
+        }
         const id = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '');
         return Response.json({ id: decodeURIComponent(id!), username: 'Someone' });
       }) as typeof fetch,
     });
+    let whileListing: (() => Promise<unknown>) | undefined;
+    const tokenCookies: string[] = [];
     let editorSession = '';
     let signedIn = '';
     const page = (openedBy?: string) =>
@@ -331,13 +337,17 @@ describe('hosted editor server', () => {
           const token = signedIn && `accessToken=${encodeURIComponent(signedIn)}; refreshToken=r`;
           headers.set('cookie', [editorSession, token].filter(Boolean).join('; '));
           const response = (await hosted.fetch(new Request(String(url), { ...init, headers })))!;
-          const created = response.headers.get('set-cookie');
-          if (created) editorSession = created.split(';')[0]!;
+          for (const cookie of response.headers.getSetCookie()) {
+            if (cookie.startsWith('nf_editor_session=')) editorSession = cookie.split(';')[0]!;
+            else tokenCookies.push(cookie);
+          }
           return response;
         },
       });
     return {
       page,
+      tokenCookies,
+      listing: (during: () => Promise<unknown>) => (whileListing = during),
       signIn: (user: string) => (signedIn = user),
       close: () => {
         hosted.dispose();
@@ -369,6 +379,19 @@ describe('hosted editor server', () => {
 
     signIn('ada');
     expect((await adas.accountGet(null)).values).toEqual({ 'editor.fontSize': 18 });
+    close();
+  });
+
+  it('sends no token cookies with an answer begun for another user', async () => {
+    const { page, signIn, listing, tokenCookies, close } = browser();
+    listing(() => {
+      signIn('bob');
+      return page('bob').api(SessionContract).info(null);
+    });
+    signIn('ada');
+    await page('ada').api(SessionContract).info(null);
+    expect(await page('ada').api(ProjectsContract).gateways(null)).toEqual([]);
+    expect(tokenCookies).toEqual([]);
     close();
   });
 });
