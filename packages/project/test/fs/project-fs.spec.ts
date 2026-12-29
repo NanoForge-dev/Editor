@@ -215,6 +215,10 @@ describe('ProjectFs', () => {
     );
     await expect(fs.undoCreate(['made'])).rejects.toThrow('made/b.ts is open for');
     expect(fs.entry('made/a.ts')).toBeDefined();
+    /** More than one call takes: a big import. */
+    const many = Array.from({ length: 1500 }, (_, index) => `other/${index}.ts`);
+    await expect(fs.assertNotOpenElsewhere(many)).resolves.toBeUndefined();
+    await expect(fs.assertNotOpenElsewhere([...many, 'made'])).rejects.toThrow('made/b.ts');
     tab.close();
     await expect
       .poll(() =>

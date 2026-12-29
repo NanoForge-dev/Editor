@@ -14,6 +14,8 @@ import {
   type FileContent,
   type FileEntry,
   FsContract,
+  MAX_OPEN_PATHS,
+  type OpenElsewhere,
 } from '@nanoforge-dev/editor-protocol';
 import { type RpcApi, type RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 
@@ -324,12 +326,17 @@ export class ProjectFs implements Disposable {
 
   /** Throws, naming them, when others have a file at these paths, or under them, open. */
   async assertNotOpenElsewhere(paths: readonly string[]): Promise<void> {
-    const open = await this._rpc
-      .api(CollabContract)
-      .openElsewhere({ project: this.projectId, paths: [...paths] });
+    const { openElsewhere } = this._rpc.api(CollabContract);
+    const open: OpenElsewhere[] = [];
+    for (let at = 0; at < paths.length; at += MAX_OPEN_PATHS)
+      open.push(
+        ...(await openElsewhere({
+          project: this.projectId,
+          paths: paths.slice(at, at + MAX_OPEN_PATHS),
+        })),
+      );
     if (!open.length) return;
-    const names = (users: (typeof open)[number]['users']) =>
-      users.map(({ name }) => name).join(', ');
+    const names = (users: OpenElsewhere['users']) => users.map(({ name }) => name).join(', ');
     throw new Error(
       `${open.map(({ path, users }) => `${path} is open for ${names(users)}`).join('; ')}. Undo again once it is closed there.`,
     );

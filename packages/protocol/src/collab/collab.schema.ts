@@ -118,6 +118,9 @@ export const CollabFiles = z.object({
 });
 export type CollabFiles = z.output<typeof CollabFiles>;
 
+/** Most paths asked about at once (`openElsewhere`). */
+export const MAX_OPEN_PATHS = 1000;
+
 /** A file other sessions have open, and their users. */
 export const OpenElsewhere = z.object({ path: ProjectPath, users: z.array(CollabAuthor) });
 export type OpenElsewhere = z.output<typeof OpenElsewhere>;

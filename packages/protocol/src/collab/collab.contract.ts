@@ -9,6 +9,7 @@ import {
   CollabDocumentEvent,
   CollabDocumentMessage,
   CollabFiles,
+  MAX_OPEN_PATHS,
   OpenElsewhere,
   UnsavedText,
 } from './collab.schema';
@@ -38,7 +39,7 @@ export const CollabContract = defineContract('collab', {
      * creation would delete them there.
      */
     openElsewhere: {
-      input: z.object({ project: ProjectId, paths: z.array(ProjectPath).max(1000) }),
+      input: z.object({ project: ProjectId, paths: z.array(ProjectPath).max(MAX_OPEN_PATHS) }),
       output: z.array(OpenElsewhere),
     },
   },
