@@ -17,13 +17,15 @@ import {
   toDisposable,
 } from '@nanoforge-dev/editor-kernel';
 import type { ProjectFs } from '@nanoforge-dev/editor-project';
+import { textHunks } from '@nanoforge-dev/editor-protocol';
 
-import type { SharedDocument } from '../collab/shared-document';
+import type { SharedDocument, SharedOperation } from '../collab/shared-document';
 import type { SharedDocuments } from '../collab/shared-documents';
 import { DOCUMENT_EDITS } from './document-contributions';
 import { previewOf } from './document-preview';
 import type { DocumentBackend, DocumentChange, OpenDocument } from './document.type';
 import { rebaseEdits } from './rebase-edits';
+import { remoteEdit } from './remote-edit';
 
 /**
  * Longest text (UTF-16 units) a step remembers, in memory only: the browser's storage outlives a
@@ -32,6 +34,14 @@ import { rebaseEdits } from './rebase-edits';
  * between steps instead of whole texts if files this large are edited by operations.
  */
 const MAX_STEP_TEXT = 64_000;
+
+/** The edits that turn `before` into `after`. */
+const editsBetween = (before: string, after: string): TextEdit[] =>
+  textHunks(before, after).map(({ index, remove, insert }) => ({
+    start: index,
+    end: index + remove,
+    text: insert,
+  }));
 
 export const projectFsBackend = (fs: ProjectFs): DocumentBackend => ({
   onDidChange: (listener, disposables) =>
@@ -80,6 +90,13 @@ export class DocumentService implements Disposable {
     readonly shared?: SharedDocuments,
   ) {
     this._store.add(_backend.onDidChange((uris) => void this._checkExternal(uris)));
+    if (shared)
+      this._store.add(
+        shared.onDidReceiveOperation(({ path, label, author, before, after }) => {
+          const command = remoteEdit(label, previewOf(path, before, after), author);
+          void this.historyContext(path)?.stack.record(command);
+        }),
+      );
   }
 
   register(document: OpenDocument): Disposable {
@@ -142,7 +159,9 @@ export class DocumentService implements Disposable {
     edits: readonly TextEdit[],
     origin?: CommandOrigin,
   ): Promise<TextEdit[]> {
-    return (await this._apply(uri, edits, origin)).inverse;
+    const { inverse, operation } = await this._apply(uri, edits, origin);
+    operation?.dispose();
+    return inverse;
   }
 
   /** The undo context of a document (`file:<uri>`), created on first use. */
@@ -175,8 +194,9 @@ export class DocumentService implements Disposable {
   }
 
   /**
-   * An undoable edit. Undo/redo apply around what else changed in the document since (typing, a
-   * git pull…); when that leaves the place of the edit uncertain (see `rebaseEdits`), the step is
+   * An undoable edit. On a shared doc, undo/redo revert what is left of the edit itself, as long
+   * as this tab keeps the doc joined (ADR 0008). Elsewhere they apply around what else changed in
+   * the document since (typing, a git pull…); when that leaves the place of the edit uncertain (see `rebaseEdits`), the step is
    * invalid and its history is cleared. It carries a preview of the changed lines and can be
    * serialized (history kept across reloads, see `restoreEditCommand`: a restored step needs the
    * very text it left).
@@ -223,24 +243,34 @@ export class DocumentService implements Disposable {
     this._onDidOpen.dispose();
   }
 
-  /** Applies edits; gives the text right after them, before anyone else's change. */
+  /**
+   * Applies edits; gives the text right after them, before anyone else's change. On a shared doc
+   * they are one operation, told to the others with the label.
+   */
   private async _apply(
     uri: string,
     edits: readonly TextEdit[],
     origin: CommandOrigin | undefined,
-  ): Promise<{ inverse: TextEdit[]; after: string }> {
+    label?: string,
+  ): Promise<Applied> {
     if (!edits.length) return { inverse: [], after: await this.getText(uri) };
     const open = this._open.get(uri);
     if (open) {
-      const inverse = open.applyEdits(edits, origin);
-      return { inverse, after: open.getText() };
+      const apply = () => open.applyEdits(edits, origin);
+      const joined = this.shared?.joined(uri);
+      const { result: inverse, operation } = joined
+        ? joined.operate(label, apply)
+        : { result: apply(), operation: undefined };
+      return { inverse, after: open.getText(), operation };
     }
-    const shared = await this._withShared(uri, async (document) => {
-      const inverse = document.applyEdits(edits, origin);
+    const shared = await this._withShared(uri, async (document): Promise<Applied> => {
+      const { result, operation } = document.operate(label, () =>
+        document.applyEdits(edits, origin),
+      );
       const after = document.text;
       /** As a write through the backend: the file has the edit, and everyone's text with it. */
       await document.save();
-      return { inverse, after };
+      return { inverse: result, after, operation };
     });
     if (shared) {
       this._onDidChange.fire({ uri, edits, origin });
@@ -254,6 +284,38 @@ export class DocumentService implements Disposable {
     return { inverse, after: text };
   }
 
+  /** Reverts what is left of an operation; undefined when its shared doc is gone. */
+  private async _revert(
+    uri: string,
+    operation: SharedOperation,
+    origin: CommandOrigin | undefined,
+    label: string,
+  ): Promise<Applied | undefined> {
+    const revert = (read: () => string): Applied | undefined => {
+      if (!operation.live) return undefined;
+      const before = read();
+      operation.revert(label, origin);
+      const after = read();
+      return { inverse: editsBetween(after, before), after, operation };
+    };
+    const open = this._open.get(uri);
+    if (open) return revert(() => open.getText());
+    return this._withShared(uri, async (document) => {
+      const before = document.text;
+      const reverted = revert(() => document.text);
+      if (!reverted) return undefined;
+      try {
+        await document.save();
+      } catch (error) {
+        /** The step stays where it was in the history: so does the text. */
+        if (operation.live) operation.revert(label, origin);
+        throw error;
+      }
+      this._onDidChange.fire({ uri, edits: editsBetween(before, reverted.after), origin });
+      return reverted;
+    });
+  }
+
   private _editCommand(
     state: EditState,
     options: { label: string; origin?: CommandOrigin; mergeKey?: string },
@@ -262,13 +324,18 @@ export class DocumentService implements Disposable {
   ): HistoryCommand {
     /** The document after the command, to find the lines of the edit after other changes. */
     let known: string | undefined;
-    const run = async (operations: readonly TextEdit[]) => {
-      const before = await this.getText(state.uri);
-      const { inverse, after } = await this._apply(state.uri, operations, options.origin);
+    /** The edits as last made on a shared doc: reverting it undoes them, then makes them again. */
+    let shared: SharedOperation | undefined;
+    const keep = (applied: Applied) => {
+      const { after, operation } = applied;
+      if (operation !== shared) shared?.dispose();
+      shared = operation;
       state.expected = fingerprint(after);
       known = after.length <= MAX_STEP_TEXT ? after : undefined;
-      return { inverse, before, after };
+      return applied;
     };
+    const run = async (operations: readonly TextEdit[], label: string) =>
+      keep(await this._apply(state.uri, operations, options.origin, label));
     /** The last edits moved: checked (`isValid`), then run, usually on the same text. */
     let last: { edits: readonly TextEdit[]; text: string; moved: TextEdit[] | undefined };
     /** The edits where their lines are now; undefined when those changed. */
@@ -280,10 +347,13 @@ export class DocumentService implements Disposable {
         last = { edits, text, moved: rebaseEdits(edits, known, text) };
       return last.moved;
     };
-    const again = async (edits: readonly TextEdit[]) => {
+    const again = async (edits: readonly TextEdit[], label: string) => {
+      const reverted =
+        shared?.live && (await this._revert(state.uri, shared, options.origin, label));
+      if (reverted) return keep(reverted).inverse;
       const operations = await current(edits);
       if (!operations) throw new InvalidCommandError(options.label);
-      return (await run(operations)).inverse;
+      return (await run(operations, label)).inverse;
     };
     let undone = false;
     const command: HistoryCommand & { preview?: CommandPreview } = {
@@ -299,21 +369,27 @@ export class DocumentService implements Disposable {
         if (applied) return;
         if (basedOn !== undefined && fingerprint(await this.getText(state.uri)) !== basedOn)
           throw new Error(`${state.uri} changed while the edit was prepared: try again`);
-        const { inverse, before, after } = await run(state.forward);
+        const before = await this.getText(state.uri);
+        const { inverse, after } = await run(state.forward, options.label);
         state.inverse = inverse;
         state.preview = previewOf(state.uri, before, after);
         (command as { preview?: CommandPreview }).preview = state.preview;
       },
       undo: async () => {
         applied = false;
-        state.forward = await again(state.inverse);
+        state.forward = await again(state.inverse, `Undo: ${options.label}`);
         undone = true;
       },
       redo: async () => {
-        state.inverse = await again(state.forward);
+        state.inverse = await again(state.forward, `Redo: ${options.label}`);
         undone = false;
       },
-      isValid: async () => (await current(undone ? state.forward : state.inverse)) !== undefined,
+      isValid: async () =>
+        !!shared?.live || (await current(undone ? state.forward : state.inverse)) !== undefined,
+      dispose: () => {
+        shared?.dispose();
+        shared = undefined;
+      },
       serialize: () => ({ type: DOCUMENT_EDITS, label: options.label, data: { ...state } }),
     };
     return command;
@@ -359,6 +435,14 @@ export const DocumentServiceToken = createToken<DocumentService>('code.documents
 
 /** Id of a document's undo context. */
 export const documentHistoryId = (uri: string): string => `file:${uri}`;
+
+/** What applying edits did. */
+interface Applied {
+  readonly inverse: TextEdit[];
+  readonly after: string;
+  /** Set on a shared doc. */
+  readonly operation?: SharedOperation | undefined;
+}
 
 interface EditState {
   uri: string;
