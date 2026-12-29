@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 
 import {
+  type CommandOrigin,
   Emitter,
   ObservableValue,
   type SharedLease,
@@ -40,10 +41,15 @@ type ChangeListener = (event: {
 export const textModel = (initial: string) => {
   let text = initial;
   let eol = initial.includes('\r\n') ? '\r\n' : '\n';
+  let version = 1;
+  /** Monaco's own undo stack: whatever changed the model. */
+  const undone: { text: string; version: number }[] = [];
   const listeners = new Set<ChangeListener>();
   const edit = (edits: readonly TextEdit[]) => {
     const before = text;
+    undone.push({ text, version });
     text = apply(before, edits);
+    version = undone.length + 1;
     const changes = [...edits]
       .sort((a, b) => b.start - a.start)
       .map((change) => ({
@@ -64,7 +70,14 @@ export const textModel = (initial: string) => {
       for (const listener of listeners) listener({ changes: [] });
     },
     getValueLength: () => text.length,
-    getAlternativeVersionId: () => 1,
+    getAlternativeVersionId: () => version,
+    canUndo: () => undone.length > 0,
+    canRedo: () => false,
+    undo: () => {
+      const last = undone.pop();
+      if (last) ({ text, version } = last);
+    },
+    redo: () => undefined,
     getPositionAt: at,
     getOffsetAt: offsetOf,
     onDidChangeContent: (listener: ChangeListener) => {
@@ -107,6 +120,11 @@ export const fakeEditor = (model: TextModel, cursor: number) => {
   let selection = { anchor: cursor, active: cursor };
   return {
     getModel: () => model,
+    hasTextFocus: () => true,
+    setPosition: (position: Position) => {
+      selection = { anchor: offsetOf(position), active: offsetOf(position) };
+    },
+    revealPositionInCenterIfOutsideViewport: () => undefined,
     getSelections: () => [
       { getSelectionStart: () => at(selection.anchor), getPosition: () => at(selection.active) },
     ],
@@ -160,6 +178,7 @@ export const fakeShared = (
   const dirty = new ObservableValue(join.dirty);
   const connected = new ObservableValue(true);
   const sent: TextEdit[][] = [];
+  const typing = { canUndo: false, undo: vi.fn(() => true), redo: vi.fn(() => true) };
   const document = {
     ready: Promise.resolve(),
     join,
@@ -181,8 +200,18 @@ export const fakeShared = (
       sent.push([...edits]);
       own.set(`${Math.random()}`, edits);
       text = apply(text, edits);
-      onDidChange.fire({ edits, remote: false, author: null, origin: undefined });
+      onDidChange.fire({ edits, remote: false, undone: false, author: null, origin: undefined });
     },
+    operate: <T>(_label: string | undefined, run: () => T) => ({
+      result: run(),
+      operation: { live: true, revert: vi.fn(), dispose: vi.fn() },
+    }),
+    get canUndo() {
+      return typing.canUndo;
+    },
+    canRedo: false,
+    undo: typing.undo,
+    redo: typing.redo,
     save: vi.fn(async () => dirty.set(false)),
     copy: () => ({ generation, update: new Map(own) }),
     combine: (copy: { generation: string; update: typeof own }) => {
@@ -197,7 +226,7 @@ export const fakeShared = (
         if (own.has(id)) continue;
         own.set(id, edits);
         text = apply(text, edits);
-        onDidChange.fire({ edits, remote: true, author: null, origin: undefined });
+        onDidChange.fire({ edits, remote: true, undone: false, author: null, origin: undefined });
       }
       return true;
     },
@@ -208,6 +237,7 @@ export const fakeShared = (
     sent,
     dirty,
     connected,
+    typing,
     save: document.save,
     copy: document.copy,
     merge: document.merge,
@@ -217,7 +247,18 @@ export const fakeShared = (
     /** Another session's edit. */
     remote(edits: TextEdit[]) {
       text = apply(text, edits);
-      onDidChange.fire({ edits, remote: true, author: { id: 'bob', name: 'Bob' }, origin: undefined });
+      onDidChange.fire({
+        edits,
+        remote: true,
+        undone: false,
+        author: { id: 'bob', name: 'Bob' },
+        origin: undefined,
+      });
+    },
+    /** An undo of this tab, made in the doc. */
+    undone(edits: TextEdit[], origin?: CommandOrigin) {
+      text = apply(text, edits);
+      onDidChange.fire({ edits, remote: false, undone: true, author: null, origin });
     },
     /** Another generation: the text is the new doc's, the old one set aside. */
     reset(next: string) {

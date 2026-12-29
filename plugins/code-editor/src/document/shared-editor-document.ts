@@ -8,6 +8,7 @@ import {
   ObservableValue,
   type OpenDocument,
   type SharedLease,
+  type SharedTextChange,
   type TextEdit,
   offsetAfter,
 } from '@nanoforge-dev/editor-sdk';
@@ -17,6 +18,7 @@ import { textEdits } from '../service/editor-edits';
 import { PERSIST_DELAY_MS } from './editor-document';
 import type { Conflict, DocumentHost } from './editor-document.type';
 import { applyToModel, modelFor } from './model-edits';
+import { undoTypingOnly } from './shared-undo';
 import type { AsideText, UnsavedStore, UnsavedText } from './unsaved-store';
 
 /** Origin of the changes other sessions made, or the disk: they schedule no autosave here. */
@@ -67,7 +69,8 @@ export class SharedEditorDocument implements OpenDocument {
   private readonly _onDidChange = new Emitter<DocumentChange>();
   private readonly _subscriptions: Disposable[] = [];
   private _origin: CommandOrigin | undefined;
-  private _remote = false;
+  /** The model follows the doc: what changes in it is not to be sent there. */
+  private _following: 'remote' | 'undone' | undefined;
   /** Typed here: some of it may not have reached the server when the connection drops. */
   private _typed = false;
   /**
@@ -88,6 +91,8 @@ export class SharedEditorDocument implements OpenDocument {
    * version fails, so a change by someone else is never overwritten unseen.
    */
   private _written: string | null | undefined;
+
+  private readonly _undo: { detach(): void };
 
   readonly onDidChange: Event<DocumentChange> = this._onDidChange.event;
   /** The file was renamed or moved, by any session: open the new path instead. */
@@ -141,18 +146,22 @@ export class SharedEditorDocument implements OpenDocument {
         end: change.rangeOffset + change.rangeLength,
         text: change.text,
       }));
-      if (!this._remote && !this._detached) shared.change(edits, this._origin);
+      const remote = this._following === 'remote';
+      if (!this._following && !this._detached) shared.change(edits, this._origin);
       if (this._detached) this._dirty.set(true);
-      this._onDidChange.fire({ uri, edits, origin: this._remote ? REMOTE : this._origin });
-      if (this._remote) return;
+      this._onDidChange.fire({ uri, edits, origin: remote ? REMOTE : this._origin });
+      if (remote) return;
       this._typed = true;
       this._schedulePersist();
     });
+    this._undo = undoTypingOnly(model, shared);
     this._subscriptions.push(
       listener,
       shared.onDidChange((change) => {
-        if (!change.remote || this._detached) return;
-        this._applyRemote(change.edits);
+        if (this._detached) return;
+        if (change.undone) this._applyUndone(change);
+        if (!change.remote) return;
+        this._follow('remote', change.edits);
         if (this._asides.length) this._scheduleRecheck();
       }),
       shared.onDidReset(({ aside }) => {
@@ -261,6 +270,7 @@ export class SharedEditorDocument implements OpenDocument {
   onDiskChange(deleted: boolean): Promise<void> {
     if (!deleted || this._detached) return Promise.resolve();
     this._detached = true;
+    this._undo.detach();
     clearTimeout(this._accepted);
     if (this._dirty.get()) this._conflict.set({ diskText: null, diskHash: null });
     return Promise.resolve();
@@ -331,8 +341,29 @@ export class SharedEditorDocument implements OpenDocument {
     if (edits.length) this.applyEdits(edits, origin);
   }
 
-  /** Applies remote edits without moving the local cursors, and checks the texts still match. */
-  private _applyRemote(edits: readonly TextEdit[]): void {
+  /** An undo made in the doc: the change of this tab it is, shown where the user is typing. */
+  private _applyUndone({ edits, origin }: SharedTextChange): void {
+    this._origin = origin;
+    try {
+      this._follow('undone', edits);
+    } finally {
+      this._origin = undefined;
+    }
+    const last = edits.at(-1);
+    if (!last) return;
+    const moved = edits
+      .slice(0, -1)
+      .reduce((delta, { start, end, text }) => delta + text.length - (end - start), 0);
+    const position = this.model.getPositionAt(last.start + moved + last.text.length);
+    for (const editor of this._host.monaco.editor.getEditors()) {
+      if (editor.getModel() !== this.model || !editor.hasTextFocus()) continue;
+      editor.setPosition(position);
+      editor.revealPositionInCenterIfOutsideViewport(position);
+    }
+  }
+
+  /** Applies edits of the doc without moving the local cursors, and checks the texts still match. */
+  private _follow(change: 'remote' | 'undone', edits: readonly TextEdit[]): void {
     const { monaco } = this._host;
     const model = this.model;
     const editors = monaco.editor.getEditors().filter((editor) => editor.getModel() === model);
@@ -342,11 +373,11 @@ export class SharedEditorDocument implements OpenDocument {
         active: model.getOffsetAt(selection.getPosition()),
       })),
     );
-    this._remote = true;
+    this._following = change;
     try {
       applyToModel(monaco, model, edits);
     } finally {
-      this._remote = false;
+      this._following = undefined;
     }
     editors.forEach((editor, index) => {
       const saved = selections[index];
@@ -371,18 +402,18 @@ export class SharedEditorDocument implements OpenDocument {
     const shared = this._lease.document;
     let text = shared.text;
     if (/\r(?!\n)/.test(text) || (text.includes('\r\n') && /(?<!\r)\n/.test(text))) {
-      shared.change(toLf(text));
+      shared.operate(undefined, () => shared.change(toLf(text))).operation?.dispose();
       text = shared.text;
     }
     const { EndOfLineSequence } = this._host.monaco.editor;
     const eol = text.includes('\r\n') ? '\r\n' : text.includes('\n') ? '\n' : undefined;
-    this._remote = true;
+    this._following = 'remote';
     try {
       if (eol && this.model.getEOL() !== eol)
         this.model.setEOL(eol === '\n' ? EndOfLineSequence.LF : EndOfLineSequence.CRLF);
       this._replaceAll(text, REMOTE);
     } finally {
-      this._remote = false;
+      this._following = undefined;
     }
   }
 

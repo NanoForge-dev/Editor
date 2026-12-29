@@ -101,6 +101,53 @@ describe('SharedEditorDocument', () => {
     expect(origins).toEqual([{ kind: 'remote', id: 'collab' }]);
   });
 
+  it('undoes through the doc, never with the undo of Monaco, which has the edits of others', async () => {
+    const { shared, model } = await open();
+    shared.remote([{ start: 0, end: 3, text: 'ONE' }]);
+    expect(model.canUndo()).toBe(false);
+    shared.typing.canUndo = true;
+    expect(model.canUndo()).toBe(true);
+    model.undo();
+    model.redo();
+    expect(shared.typing.undo).toHaveBeenCalledOnce();
+    expect(shared.typing.redo).toHaveBeenCalledOnce();
+    expect(model.getValue()).toBe('ONE two three');
+  });
+
+  it('shows an undo made in the doc, with its origin and the cursor there, without sending it', async () => {
+    const { document, shared, model, monaco } = await open();
+    const editor = fakeEditor(model, 13);
+    monaco.editors.push(editor);
+    const origins: unknown[] = [];
+    document.onDidChange(({ origin }) => origins.push(origin));
+    const origin = { kind: 'user', id: 'me' } as const;
+    shared.undone(
+      [
+        { start: 0, end: 3, text: '1' },
+        { start: 4, end: 7, text: 'deux' },
+      ],
+      origin,
+    );
+    expect(model.getValue()).toBe('1 deux three');
+    expect(shared.sent).toEqual([]);
+    expect(origins).toEqual([origin]);
+    expect(editor.cursor).toBe(6);
+  });
+
+  it('gives the undo of Monaco back once the file is deleted, down to the text of then', async () => {
+    const { shared, model } = await open();
+    model.type(0, 'a');
+    shared.delete();
+    expect(model.canUndo()).toBe(false);
+    model.type(0, 'b');
+    expect(model.canUndo()).toBe(true);
+    model.undo();
+    expect(model.getValue()).toBe('aone two three');
+    model.undo();
+    expect(model.getValue()).toBe('aone two three');
+    expect(shared.typing.undo).not.toHaveBeenCalled();
+  });
+
   it('follows the dirty state of the shared doc, as everyone sees it', async () => {
     const { document, shared } = await open();
     expect(document.dirty.get()).toBe(false);
