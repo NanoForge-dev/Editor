@@ -8,6 +8,7 @@ import { RpcError } from '@nanoforge-dev/editor-rpc';
 
 import type { ApiClient } from '../api/api-client';
 import type { EditorEnv } from '../env/editor-env.type';
+import { assertSameUser } from '../session/auth';
 import type { Session } from '../session/session-store';
 import { shortHash } from '../util/hash';
 import { KeyedMutex } from '../util/keyed-mutex';
@@ -152,8 +153,9 @@ export class ApiAccountBackend implements AccountSettingsBackend {
       this._onDidChange.fire({ userId: user.id, revision: result.revision });
       return result;
     } catch (error) {
-      if (RpcError.is(error, 'CONFLICT')) throw conflict(await this.get(session));
-      throw error;
+      if (!RpcError.is(error, 'CONFLICT')) throw error;
+      assertSameUser(session, user.id);
+      throw conflict(await this.get(session));
     }
   }
 }

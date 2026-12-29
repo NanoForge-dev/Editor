@@ -54,6 +54,8 @@ export const followProjectCode = (options: {
   plugins: PluginHost;
   notifications: NotificationService;
   history: HistoryService;
+  /** Starts the keys of the histories kept in the browser (`browserDataPrefix`). */
+  browserPrefix: string;
   logger: Logger;
 }): CodeServices => {
   const { services, logger } = options;
@@ -93,7 +95,10 @@ export const followProjectCode = (options: {
         ),
       );
       scope.add(
-        options.history.persist((id) => id.startsWith('file:'), indexedDbHistoryStore(project.id)),
+        options.history.persist(
+          (id) => id.startsWith('file:'),
+          indexedDbHistoryStore(`${options.browserPrefix}${project.id}`),
+        ),
       );
       const service = scope.add(
         new CodeService({

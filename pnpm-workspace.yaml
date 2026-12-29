@@ -8,6 +8,12 @@ allowBuilds:
   bun: true
   esbuild: true
 
+# shortcut: a flaw in SvelteKit's remote functions, which the editor does not turn on (a static
+# build, no SvelteKit server). Fixed in SvelteKit 3.1.1: remove this with the migration (#283).
+auditConfig:
+  ignoreGhsas:
+    - GHSA-3r8g-jcqq-3p5j
+
 # Patched versions of transitive deps whose parents pin a vulnerable one: oxfmt (through
 # eslint-plugin-format) pins tinypool, monaco-editor pins dompurify. Monaco never imports that
 # dompurify package: it runs its own bundled copy, which this override does not patch.

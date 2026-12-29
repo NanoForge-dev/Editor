@@ -83,6 +83,25 @@ describe('ApiAccountBackend (mock NanoForge API)', () => {
     });
   });
 
+  it('answers a conflict with no document once someone else signed in', async () => {
+    const { api } = setup();
+    const user = session({ accessToken: 'access-1', refreshToken: 'refresh-1' });
+    const backend = new ApiAccountBackend(
+      new ApiClient(
+        loadEnv({ PUBLIC_MODE: 'ONLINE', API_KEY: 'test-key', API_URL: 'https://api.test' }),
+        (async (url: URL, init?: RequestInit) => {
+          const response = await api.fetch(url, init);
+          if (response.status === 409) user.user = { id: 'user-2', name: 'Bob' };
+          return response;
+        }) as typeof fetch,
+      ),
+    );
+    await backend.put(user, null, { a: 1 });
+    const refused = await backend.put(user, null, { a: 2 }).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'FORBIDDEN', data: undefined });
+    expect(api.calls).toEqual(['PUT /users/me/editor-settings', 'PUT /users/me/editor-settings']);
+  });
+
   it('refreshes expired access tokens once', async () => {
     const { api, backend } = setup();
     const user = session({ accessToken: 'access-1', refreshToken: 'refresh-1' });

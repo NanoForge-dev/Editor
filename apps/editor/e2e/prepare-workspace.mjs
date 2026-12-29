@@ -226,6 +226,7 @@ if (existsSync(join(donor, 'node_modules/.bin/nf')) && bridge) {
     'focus',
     'close',
     'shared',
+    'users',
   ]) {
     writeFileSync(
       join(scratch, `${name}.ts`),

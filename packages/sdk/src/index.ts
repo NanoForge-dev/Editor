@@ -89,6 +89,7 @@ export {
   PresenceToken,
   type PresenceUser,
   type ProjectCaches,
+  BrowserDataPrefixToken,
   ProjectCachesToken,
   type ProjectFs,
   type ProjectService,

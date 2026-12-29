@@ -75,6 +75,7 @@ const setup = (settings: Record<string, unknown> = {}, shared?: unknown, code?: 
     } as never,
     notifications: undefined,
     logger: { warn: vi.fn(), error: vi.fn() } as never,
+    browserPrefix: '',
   });
   return {
     service,

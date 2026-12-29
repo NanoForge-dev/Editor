@@ -32,3 +32,20 @@ env:
       secretKeyRef:
         name: editor-key
         key: api-key
+persistence:
+  enabled: true
+  size: 1Gi
+  volumeName: editor-pv
+  mounts:
+    - mountPath: /app/data
+      subPath: data
+    - mountPath: /app/projects
+      subPath: projects
+    - mountPath: /app/archives
+      subPath: archives
+  env:
+    DATA_DIR: /app/data
+  chown:
+    enabled: true
+    uid: 1000
+    gid: 1000
