@@ -224,10 +224,6 @@ export class SharedDocument implements Disposable {
   change(edits: readonly TextEdit[], origin?: CommandOrigin): void {
     if (!edits.length) return;
     const text = this._text();
-    /** An undo step is a word at most, as in the code editor. A line break or a paste is one alone. */
-    const alone = edits.some((edit) => /\n|../.test(edit.text));
-    if (!this._operation && (alone || edits.some((edit) => /^\s/.test(edit.text))))
-      this._undo.breakTyping();
     this._origin = origin;
     try {
       this._doc.transact(
@@ -239,7 +235,6 @@ export class SharedDocument implements Disposable {
         },
         this._operation ? OPERATION : TYPING,
       );
-      if (alone && !this._operation) this._undo.breakTyping();
     } finally {
       this._origin = undefined;
     }
@@ -264,6 +259,11 @@ export class SharedDocument implements Disposable {
 
   get canRedo(): boolean {
     return !this._closed && this._undo.canRedo;
+  }
+
+  /** What is typed next is another undo step: the code editor says where one ends. */
+  breakTyping(): void {
+    this._undo.breakTyping();
   }
 
   /** Undoes the last typing of this tab: never an operation, nor what others did. */
@@ -338,7 +338,7 @@ export class SharedDocument implements Disposable {
 
   private _revert(
     change: SharedChange,
-    label: string,
+    label: string | undefined,
     origin: CommandOrigin | undefined,
   ): SharedChange | undefined {
     let reverted: SharedChange | undefined;
@@ -359,9 +359,10 @@ export class SharedDocument implements Disposable {
 
   /** Follows the doc: changes go out, and are told as edits. */
   private _watch(): void {
-    this._undo = new SharedUndo(this._text());
+    this._undo = new SharedUndo(this._doc, this._text());
     this._operations = {
       doc: {
+        overwritten: (change) => this._undo.overwritten(change),
         revert: (change, label, origin) => this._revert(change, label, origin),
         drop: (change) => this._undo.drop(change),
       },

@@ -10,9 +10,10 @@ import type { SharedChange } from './shared-undo';
 export interface OperationHost {
   doc?:
     | {
+        overwritten(change: SharedChange): boolean;
         revert(
           change: SharedChange,
-          label: string,
+          label: string | undefined,
           origin?: CommandOrigin,
         ): SharedChange | undefined;
         drop(change: SharedChange): void;
@@ -23,8 +24,8 @@ export interface OperationHost {
 export const sharedOperation = (host: OperationHost, made: SharedChange): SharedOperation => {
   let change: SharedChange | undefined = made;
   return {
-    get live() {
-      return host.doc !== undefined;
+    get revertible() {
+      return host.doc !== undefined && !(change && host.doc.overwritten(change));
     },
     revert: (label, origin) => {
       if (change && host.doc) change = host.doc.revert(change, label, origin);

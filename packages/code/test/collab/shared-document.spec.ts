@@ -455,16 +455,47 @@ describe('operations and undo of a shared doc', () => {
     expect(b.document.text).toBe('1\n2\n3\n');
   });
 
-  it('undoes typing word by word, a line break or a paste on its own', async () => {
+  it('undoes typing by the steps the code editor tells', async () => {
     const { document } = await joined();
-    let at = 0;
-    for (const char of ['l', 'e', 't', ' ', 'm', 'e', '\n', 'g', 'o', 'pasted', 'x']) {
-      document.change([{ start: at, end: at, text: char }]);
-      at += char.length;
-    }
-    const undone = [];
-    while (document.undo()) undone.push(document.text.slice(0, -'one\ntwo\nthree\n'.length));
-    expect(undone).toEqual(['let me\ngopasted', 'let me\ngo', 'let me\n', 'let me', 'let', '']);
+    const type = (at: number, text: string) => document.change([{ start: at, end: at, text }]);
+    type(0, 'a');
+    type(1, 'b');
+    document.breakTyping();
+    type(2, 'c');
+    document.undo();
+    expect(document.text).toBe('abone\ntwo\nthree\n');
+    document.undo();
+    expect(document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('does not revert an operation this tab has overwritten, until that is undone', async () => {
+    const { document } = await joined();
+    const done = operation(document, 'Set', 'two', '200');
+    edit(document, '200', '300');
+    expect(done.revertible).toBe(false);
+    document.undo();
+    expect(document.text).toBe('one\n200\nthree\n');
+    expect(done.revertible).toBe(true);
+
+    const over = operation(document, 'Set again', '200', '400');
+    expect(done.revertible).toBe(false);
+    over.revert('Undo');
+    expect(done.revertible).toBe(true);
+    done.revert('Undo');
+    expect(document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('leaves alone what others put in place of the whole operation', async () => {
+    const a = await joined();
+    const b = await joined();
+    const done = operation(a.document, 'Set', 'two', '200');
+    await same(a.document, b.document);
+    edit(b.document, '200', '300');
+    await same(a.document, b.document);
+    expect(done.revertible).toBe(true);
+    done.revert('Undo');
+    done.revert('Redo');
+    expect(a.document.text).toBe('one\n300\nthree\n');
   });
 
   it('undoes operations in any order, and makes them again', async () => {
@@ -519,9 +550,9 @@ describe('operations and undo of a shared doc', () => {
     dropped.dispose();
     dropped.revert('Undo');
     expect(document.text).toBe('1\n2\nthree\n');
-    expect(closed.live).toBe(true);
+    expect(closed.revertible).toBe(true);
     shared.dispose();
-    expect(closed.live).toBe(false);
+    expect(closed.revertible).toBe(false);
     expect(() => closed.revert('Undo')).not.toThrow();
     expect(document.canUndo).toBe(false);
   });
@@ -565,6 +596,22 @@ describe('document history on a shared doc', () => {
     await until(() => b.past().length === 2);
     expect(b.past()[1]!.command.label).toBe('Undo: Set ONE');
     expect(b.document.text).toBe('one\ntwo\nthree\n');
+  });
+
+  it('refuses to undo a step typed over, rather than write both texts', async () => {
+    const { documents, document, stack } = await tab();
+    await set(documents, 4, '200');
+    document.change([{ start: 4, end: 7, text: '300' }]);
+    expect(await stack().undo()).toBe(false);
+    expect(document.text).toBe('one\n300\nthree\n');
+  });
+
+  it('takes an operation back when it could not be saved: no step would undo it', async () => {
+    const { documents, document, past } = await tab();
+    vi.spyOn(document, 'save').mockRejectedValueOnce(new Error('Disk full'));
+    await expect(set(documents, 0, 'ONE')).rejects.toThrow('Disk full');
+    expect(document.text).toBe('one\ntwo\nthree\n');
+    expect(past()).toEqual([]);
   });
 
   it('undoes and redoes a step after a remote change of the same line, and keeps the history', async () => {

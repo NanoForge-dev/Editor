@@ -270,7 +270,14 @@ export class DocumentService implements Disposable {
       );
       const after = document.text;
       /** As a write through the backend: the file has the edit, and everyone's text with it. */
-      await document.save();
+      try {
+        await document.save();
+      } catch (error) {
+        /** No step will undo it: it must not stay, to be saved by someone else. */
+        if (operation?.revertible) operation.revert(label && `Undo: ${label}`, origin);
+        operation?.dispose();
+        throw error;
+      }
       return { inverse: result, after, operation };
     });
     if (shared) {
@@ -285,7 +292,7 @@ export class DocumentService implements Disposable {
     return { inverse, after: text };
   }
 
-  /** Reverts what is left of an operation; undefined when its shared doc is gone. */
+  /** Reverts what is left of an operation; undefined when it can't be (`revertible`). */
   private async _revert(
     uri: string,
     operation: SharedOperation,
@@ -293,7 +300,7 @@ export class DocumentService implements Disposable {
     label: string,
   ): Promise<Applied | undefined> {
     const revert = (read: () => string): Applied | undefined => {
-      if (!operation.live) return undefined;
+      if (!operation.revertible) return undefined;
       const before = read();
       operation.revert(label, origin);
       const after = read();
@@ -309,7 +316,7 @@ export class DocumentService implements Disposable {
         await document.save();
       } catch (error) {
         /** The step stays where it was in the history: so does the text. */
-        if (operation.live) operation.revert(label, origin);
+        if (operation.revertible) operation.revert(label, origin);
         throw error;
       }
       this._onDidChange.fire({ uri, edits: editsBetween(before, reverted.after), origin });
@@ -350,7 +357,7 @@ export class DocumentService implements Disposable {
     };
     const again = async (edits: readonly TextEdit[], label: string) => {
       const reverted =
-        shared?.live && (await this._revert(state.uri, shared, options.origin, label));
+        shared?.revertible && (await this._revert(state.uri, shared, options.origin, label));
       if (reverted) return keep(reverted).inverse;
       const operations = await current(edits);
       if (!operations) throw new InvalidCommandError(options.label);
@@ -386,7 +393,8 @@ export class DocumentService implements Disposable {
         undone = false;
       },
       isValid: async () =>
-        !!shared?.live || (await current(undone ? state.forward : state.inverse)) !== undefined,
+        !!shared?.revertible ||
+        (await current(undone ? state.forward : state.inverse)) !== undefined,
       dispose: () => {
         shared?.dispose();
         shared = undefined;
