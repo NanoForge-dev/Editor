@@ -9,8 +9,9 @@ import {
   PluginsContract,
   ProjectsContract,
   SessionContract,
+  SettingsContract,
 } from '@nanoforge-dev/editor-protocol';
-import { type RpcClient, defineContract } from '@nanoforge-dev/editor-rpc';
+import { RpcClient, USER_HEADER, defineContract } from '@nanoforge-dev/editor-rpc';
 
 import { loadEnv } from '../../src/env/load-env';
 import { createEditorServer } from '../../src/server/create-editor-server';
@@ -286,5 +287,74 @@ describe('editor server', () => {
     expect(String.fromCharCode(bytes[0]!, bytes[1]!)).toBe('PK');
 
     expect((await fetchFile('..%2Foutside')).status).toBe(404);
+  });
+});
+
+describe('hosted editor server', () => {
+  /** A browser: its pages share cookies, whoever is signed in. An access token is a user's id. */
+  const browser = () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'nf-data-'));
+    const hosted = createEditorServer({
+      env: loadEnv({
+        PUBLIC_MODE: 'ONLINE',
+        API_KEY: 'test-key',
+        API_URL: 'https://api.test',
+        SESSION_SECRET: 'secret',
+        DATA_DIR: dataDir,
+      }),
+      version: '0.0.0-test',
+      fetch: (async (_url: URL, init?: RequestInit) => {
+        const id = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '');
+        return Response.json({ id: decodeURIComponent(id!), username: 'Someone' });
+      }) as typeof fetch,
+    });
+    let editorSession = '';
+    let signedIn = '';
+    const page = (openedBy?: string) =>
+      new RpcClient({
+        baseUrl: ORIGIN,
+        headers: (): Record<string, string> =>
+          openedBy ? { [USER_HEADER]: encodeURIComponent(openedBy) } : {},
+        fetch: async (url, init) => {
+          const headers = new Headers(init?.headers);
+          const token = signedIn && `accessToken=${encodeURIComponent(signedIn)}; refreshToken=r`;
+          headers.set('cookie', [editorSession, token].filter(Boolean).join('; '));
+          const response = (await hosted.fetch(new Request(String(url), { ...init, headers })))!;
+          const created = response.headers.get('set-cookie');
+          if (created) editorSession = created.split(';')[0]!;
+          return response;
+        },
+      });
+    return {
+      page,
+      signIn: (user: string) => (signedIn = user),
+      close: () => {
+        hosted.dispose();
+        rmSync(dataDir, { recursive: true, force: true });
+      },
+    };
+  };
+
+  it('answers a page only as the user it was opened by', async () => {
+    const { page, signIn, close } = browser();
+    signIn('ada');
+    const adas = page('ada').api(SettingsContract);
+    await adas.accountPut({ baseRevision: null, values: { 'editor.fontSize': 18 } });
+
+    signIn('zoé');
+    const refused = { code: 'FORBIDDEN' };
+    await expect(adas.accountGet(null)).rejects.toMatchObject(refused);
+    await expect(
+      adas.accountPut({ baseRevision: null, values: { 'editor.fontSize': 18 } }),
+    ).rejects.toMatchObject(refused);
+    /** The page can still ask who is signed in now. */
+    expect((await page('ada').api(SessionContract).info(null)).user?.id).toBe('zoé');
+    const empty = { revision: null, values: {} };
+    expect(await page('zoé').api(SettingsContract).accountGet(null)).toEqual(empty);
+    expect(await page().api(SettingsContract).accountGet(null)).toEqual(empty);
+
+    signIn('ada');
+    expect((await adas.accountGet(null)).values).toEqual({ 'editor.fontSize': 18 });
+    close();
   });
 });
