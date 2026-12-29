@@ -91,7 +91,7 @@ A file can change between a step and its undo: typing in the code editor, a git 
 
 A step is never applied to the wrong text. When its place is not certain, the editor clears the history it is in, past and future steps, and says so. That happens when:
 
-- its lines changed too, or, for removed lines to put back, the line just above or below them;
+- its lines changed too, or, for lines to put back (removed, or added then undone), the line just above or below them;
 - its lines are repeated in the file, and the change was made among the copies;
 - the file is over 64,000 characters, or changed in two places more than about 2,000 lines apart with the step between them;
 - the step was restored after a reload, and the file is not exactly as the step left it.
