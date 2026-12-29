@@ -75,6 +75,8 @@ export class Changes {
    */
   private async _undo(check: boolean): Promise<void> {
     if (check) {
+      const created = this._steps.flatMap(({ created }) => created ?? []);
+      if (created.length) await this._io.assertNotOpenElsewhere?.(created);
       /** Unsaved edits count: the undo would write over them. */
       const read = (path: string) => (this._io.readEdited ?? this._io.read).call(this._io, path);
       const last = new Map<string, string>();
@@ -90,8 +92,6 @@ export class Changes {
         throw new WorkspaceError(
           `Not undone: ${changed.join(', ')} changed since. Undo those edits first, or change it back by hand.`,
         );
-      const created = this._steps.flatMap(({ created }) => created ?? []);
-      if (created.length) await this._io.assertNotOpenElsewhere?.(created);
     }
     const failures: unknown[] = [];
     for (const step of this._steps.splice(0).reverse()) {
