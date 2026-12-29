@@ -243,15 +243,20 @@ As built (#232), with where it differs from the plan.
   - Each shared doc has two `Y.UndoManager`s (`packages/code/src/collab/shared-undo.ts`): one tracks
     the typing origin, one the operation origin, and neither sees the other's changes. So Ctrl+Z
     never undoes an operation, nor what others did.
-  - Typing replaces Monaco's undo on shared docs. A step is a word at most; a line break or a paste
-    is a step of its own.
+  - Typing replaces Monaco's undo on shared docs. Its steps end where Monaco ends its own
+    (`model.pushStackElement`).
   - An operation (`DocumentService.edit`) on a shared doc is one change of its own
     (`SharedDocument.operate`). The plan mapped the stack items of one manager to `HistoryStack`
     steps; as built, the manager's stacks are empty between calls and each step holds its own item,
     since steps of several histories (the file's, _Scenes_) are undone in any order. The item is
     dropped when its step leaves the history.
-  - While this tab keeps the doc joined, a step is not checked at all: undo and redo revert what is
-    left of its own items, so remote edits, in the same range too, leave it undoable.
+  - While this tab keeps the doc joined, a step's check looks at its own items: undo and redo revert
+    what is left of them, so remote edits, in the same range too, leave it undoable. When others
+    replaced all the text it inserted, nothing is left: undo changes nothing.
+  - A step whose text this tab itself typed over, or changed by another operation, takes the
+    text-based undo below. Bringing the old text back would put both in the file: `100` set to
+    `200`, then typed over with `300`, would give `100300`. Undoing what covers it makes it
+    revertible again.
   - Once the tab has let go of the doc (about 5 s after nothing here uses it), after a reload, or
     when the doc was replaced, a step falls back to the text-based undo (`rebaseEdits`, #366), which
     clears the history when the place of the edit is uncertain.
@@ -271,6 +276,10 @@ As built (#232), with where it differs from the plan.
   before deleting, and the step stays. "Open" means joined to its shared doc. The sessions are
   compared, not the users or tabs: two tabs of one browser are one session and don't refuse each
   other. The check and the deletion are two calls, so a file opened in between is still deleted.
+  A tab that reads an open file in the background joins its doc for about 5 s too: just after a
+  creation, the undo may name someone who does not show the file.
+- **Known limit:** the server takes 50,000 inserts in one update, so undoing the deletion of a very
+  large text made of more pieces is refused, and the text goes to the conflict dialog.
 
 ## Security
 

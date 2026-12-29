@@ -145,7 +145,7 @@ Dependency rule: `kernel` ← everything else. `sdk` re-exports the public surfa
   - Monaco keeps its native undo;
   - the history panel shows every context.
 - **Limit**: the `history.limit` setting (default 100) applies to each stack, to your steps and, apart, to the changes of others, and the oldest entries are dropped.
-- **Codegen consistency**: a document step keeps the text it produced. If the file changed since (typing, git pull, a collaborator), undo and redo move the step to where its lines are now (#366). When those lines changed, that context's history is cleared, with a notice. On a shared doc the tab still has joined, undo reverts what is left of the step instead (ADR 0008, #232).
+- **Codegen consistency**: a document step keeps the text it produced. If the file changed since (typing, git pull, a collaborator), undo and redo move the step to where its lines are now (#366). When those lines changed, that context's history is cleared, with a notice. On a shared doc the tab still has joined, undo reverts what is left of the step instead, unless this tab overwrote it (ADR 0008, #232).
 
 ### 6. Project, FS, RPC and server (`project`, `rpc`, `server-core`, `apps/editor`)
 

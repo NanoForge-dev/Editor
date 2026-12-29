@@ -99,7 +99,7 @@ An edit is a list of `{ start, end, text }` offsets in the file's current text. 
 
 A file can change between a step and its undo: typing in the code editor, a git pull, a collaborator. The step still applies, moved to where its lines are now.
 
-On a file shared live (a local editor), undo and redo revert what is left of the step's own changes, as long as the tab keeps the file joined (open in it, and for a few seconds after). The rules below apply once it let go, after a reload, and to files that are not shared. Each `documents.edit` there is also listed, with its `label`, in the history of the others who have the file open.
+On a file shared live (a local editor), undo and redo revert what is left of the step's own changes, as long as the tab keeps the file joined (open in it, and for a few seconds after). The rules below apply once it let go, after a reload, when the user typed over the step's own text, and to files that are not shared. Each `documents.edit` there is also listed, with its `label`, in the history of the others who have the file open.
 
 A step is never applied to the wrong text. When its place is not certain, the editor clears the history it is in, past and future steps, and says so. That happens when:
 
