@@ -251,12 +251,17 @@ As built (#232), with where it differs from the plan.
     since steps of several histories (the file's, _Scenes_) are undone in any order. The item is
     dropped when its step leaves the history.
   - While this tab keeps the doc joined, a step's check looks at its own items: undo and redo revert
-    what is left of them, so remote edits, in the same range too, leave it undoable. When others
-    replaced all the text it inserted, nothing is left: undo changes nothing.
-  - A step whose text this tab itself typed over, or changed by another operation, takes the
-    text-based undo below. Bringing the old text back would put both in the file: `100` set to
-    `200`, then typed over with `300`, would give `100300`. Undoing what covers it makes it
+    what is left of them, so remote edits, in the same range too, leave it undoable.
+  - Old text does not come back next to what replaced it (`left-of-change.ts`, for typing and for
+    operations). Where all the text a change had put is gone and something later stands in its place,
+    that place stays as it is: `100` set to `200`, which someone replaced with `300`, stays `300`,
+    not `100300`. When that leaves nothing to revert, undo changes nothing and the step is kept as
+    it was, so a later undo can still revert it.
+  - A step whose text this tab itself deleted, by typing or by another operation, takes the
+    text-based undo below, which refuses when the lines changed. Undoing what covers it makes it
     revertible again.
+  - Yjs 13.6 follows a text brought back by an undo to its first piece only, and leaves the others
+    in the file once that text was split. `leftOf` gives it all the pieces.
   - Once the tab has let go of the doc (about 5 s after nothing here uses it), after a reload, or
     when the doc was replaced, a step falls back to the text-based undo (`rebaseEdits`, #366), which
     clears the history when the place of the edit is uncertain.
