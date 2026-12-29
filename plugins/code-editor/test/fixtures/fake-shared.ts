@@ -178,7 +178,7 @@ export const fakeShared = (
   const dirty = new ObservableValue(join.dirty);
   const connected = new ObservableValue(true);
   const sent: TextEdit[][] = [];
-  const typing = { canUndo: false, undo: vi.fn(() => true), redo: vi.fn(() => true) };
+  const typing = { canUndo: false, break: vi.fn(), undo: vi.fn(() => true), redo: vi.fn(() => true) };
   const document = {
     ready: Promise.resolve(),
     join,
@@ -204,12 +204,13 @@ export const fakeShared = (
     },
     operate: <T>(_label: string | undefined, run: () => T) => ({
       result: run(),
-      operation: { live: true, revert: vi.fn(), dispose: vi.fn() },
+      operation: { revertible: true, revert: vi.fn(), dispose: vi.fn() },
     }),
     get canUndo() {
       return typing.canUndo;
     },
     canRedo: false,
+    breakTyping: typing.break,
     undo: typing.undo,
     redo: typing.redo,
     save: vi.fn(async () => dirty.set(false)),

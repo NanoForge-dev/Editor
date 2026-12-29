@@ -107,6 +107,8 @@ describe('SharedEditorDocument', () => {
     expect(model.canUndo()).toBe(false);
     shared.typing.canUndo = true;
     expect(model.canUndo()).toBe(true);
+    model.pushStackElement();
+    expect(shared.typing.break).toHaveBeenCalled();
     model.undo();
     model.redo();
     expect(shared.typing.undo).toHaveBeenCalledOnce();

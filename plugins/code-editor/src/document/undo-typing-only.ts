@@ -18,6 +18,12 @@ export const undoTypingOnly = (
     redo: model.redo.bind(model),
     canUndo: model.canUndo.bind(model),
     canRedo: model.canRedo.bind(model),
+    pushStackElement: model.pushStackElement.bind(model),
+  };
+  /** Where Monaco ends an undo step: a word, a line break, a paste, the cursor moved. */
+  model.pushStackElement = () => {
+    own.pushStackElement();
+    shared.breakTyping();
   };
   model.undo = () => void shared.undo();
   model.redo = () => void shared.redo();
@@ -25,6 +31,7 @@ export const undoTypingOnly = (
   model.canRedo = () => shared.canRedo;
   return {
     detach: () => {
+      model.pushStackElement = own.pushStackElement;
       model.pushStackElement();
       const floor = model.getAlternativeVersionId();
       model.canUndo = () => model.getAlternativeVersionId() !== floor && own.canUndo();
