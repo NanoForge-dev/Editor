@@ -25,7 +25,8 @@ export const registerHistoryCommands = (
   const run = (action: 'undo' | 'redo') => async (): Promise<boolean> => {
     const target = resolveUndoTarget(context, options.fallbackContext);
     if (target.kind !== 'context') return false;
-    await history[action](target.id);
+    /** `onDidFail` tells the user: the palette would tell it twice. */
+    await history[action](target.id).catch(() => undefined);
     return true;
   };
   store.add(

@@ -13,6 +13,7 @@ export interface HistoryEntry {
 export interface StackOptions {
   /** Local user: the only origin undo/redo may target. */
   readonly localOrigin: () => CommandOrigin;
+  /** Steps kept: this many local ones, and as many of other origins. */
   readonly limit: () => number;
   /** Memory budget of the stack in bytes (sum of `sizeBytes`). */
   readonly budgetBytes: () => number;
@@ -29,6 +30,13 @@ export interface StackState {
 }
 
 export type InvalidationReason = 'external-change' | 'invalid-command' | 'manual';
+
+/** An undo or a redo that threw: the step stays where it was. */
+export interface StepFailure {
+  readonly action: 'undo' | 'redo';
+  readonly label: string;
+  readonly error: unknown;
+}
 
 /** Collects commands of a transaction; `push` executes a command inside the transaction. */
 export interface Transaction {
