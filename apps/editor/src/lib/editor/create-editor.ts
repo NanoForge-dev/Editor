@@ -50,6 +50,7 @@ import {
   StyleServiceToken,
   ThemeServiceToken,
   TourServiceToken,
+  notifyError,
   setupShell,
 } from '@nanoforge-dev/editor-ui';
 
@@ -332,6 +333,12 @@ export const createEditor = async (
         );
       }
     }),
+  );
+
+  store.add(
+    history.onDidFail(({ action, label, error }) =>
+      notifyError(shell.notifications, `Could not ${action}: ${label}`, error),
+    ),
   );
 
   onProgress(
