@@ -9,6 +9,8 @@ import pkg from './package.json' with { type: 'json' };
 
 const API_PORT = Number(process.env.EDITOR_API_PORT ?? 5174);
 
+const ROOT = searchForWorkspaceRoot(process.cwd());
+
 /** Built-in plugins run as dev plugins in dev: rebuilt by `vite build --watch`, hot reloaded. */
 const PLUGINS_ROOT = join(import.meta.dirname, '../../plugins');
 const builtInPlugins = existsSync(PLUGINS_ROOT)
@@ -107,19 +109,11 @@ export default defineConfig({
   define: { __EDITOR_VERSION__: JSON.stringify(pkg.version) },
   worker: { format: 'es' },
   server: {
-    fs: {
-      allow: [searchForWorkspaceRoot(process.cwd())],
-      /** Vite's own list, and the settings of the host in a project kept in this repository. */
-      deny: [
-        '.env',
-        '.env.*',
-        '*.{crt,pem,key,p12,pfx,cer,der}',
-        '.npmrc',
-        '.yarnrc.yml',
-        '**/.git/**',
-        '**/.nanoforge/**',
-      ],
-    },
+    /**
+     * With what SvelteKit adds (this app's sources), only what the page is made of: guests of a
+     * share reach Vite too, and projects kept in this repository are not all shared.
+     */
+    fs: { allow: ['packages', 'node_modules'].map((folder) => join(ROOT, folder)) },
     proxy: {
       '/rpc/ws': { target: `ws://127.0.0.1:${API_PORT}`, ws: true },
       '/rpc': { target: `http://127.0.0.1:${API_PORT}` },
