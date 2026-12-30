@@ -51,7 +51,7 @@ export const RuntimeContract = defineContract('runtime', {
       input: z.object({ project: ProjectId }),
       output: z.object({
         builds: z.array(BuildStatus),
-        servers: z.array(z.object({ app: z.string(), state: GameServerState })),
+        servers: z.array(z.object({ app: z.string(), run: ServerRun, state: GameServerState })),
       }),
     },
     manifest: { input: Target, output: OutputManifest },
@@ -70,9 +70,13 @@ export const RuntimeContract = defineContract('runtime', {
      * once another run replaced it.
      */
     stopServer: { input: Target.extend({ run: ServerRun }), output: z.null() },
-    /** Sends an editor → engine event to the game server (`fromEditor`). */
+    /** Sends an editor → engine event to the game server of a run (`fromEditor`). */
     sendServer: {
-      input: Target.extend({ event: z.string().min(1), args: z.array(z.unknown()).default([]) }),
+      input: Target.extend({
+        run: ServerRun,
+        event: z.string().min(1),
+        args: z.array(z.unknown()).default([]),
+      }),
       output: z.null(),
     },
   },

@@ -1,7 +1,7 @@
 import { chmodSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { LoggerService } from '@nanoforge-dev/editor-kernel';
 import { type ProjectModel, ProjectsContract } from '@nanoforge-dev/editor-protocol';
@@ -341,8 +341,51 @@ describe('RuntimeService', () => {
     other.dispose();
   });
 
+  it('ends a game replaced or stopped while its tab was disconnected', async () => {
+    const other = createLoopbackClient(editor);
+    const project = () => editor.projects.get({ mode: 'OFFLINE' } as never, model.id);
+    const first = createService({ retryMs: 10 });
+    const second = createService({ rpc: other });
+    await first.play('server');
+    /** The end of the first game is never told: its tab is away. */
+    const lost = vi
+      .spyOn(first as unknown as { _onServerEvent: () => void }, '_onServerEvent')
+      .mockImplementation(() => undefined);
+    await second.play('server');
+    expect(first.session.get().state).toBe('running');
+    lost.mockRestore();
+    disconnect(client);
+    await until(first, 'crashed');
+    expect(first.session.get().error).toContain('started again');
+    expect(editor.runtime.get(project()).servers()).toMatchObject([{ state: 'running' }]);
+    await second.stop();
+    second.dispose();
+    other.dispose();
+
+    await first.play('server');
+    editor.projects.close(model.id);
+    disconnect(client);
+    await client.api(ProjectsContract).open({ path: 'pong' });
+    await until(first, 'crashed');
+    first.dispose();
+  });
+
+  it('refuses the commands of a tab whose game was replaced', async () => {
+    const service = createService();
+    await service.play('server');
+    const project = editor.projects.get({ mode: 'OFFLINE' } as never, model.id);
+    const runtime = editor.runtime.get(project);
+    expect(() => runtime.sendServer('apps/server', 'an older run', 'pause', [])).toThrow(
+      'not running',
+    );
+    expect(runtime.servers()).toMatchObject([{ state: 'running' }]);
+    await service.stop();
+    service.dispose();
+  });
+
   it('follows the project again after a refused subscription, and reads its builds', async () => {
-    const service = createService({ retryMs: 10 });
+    /** Far longer than the start of a game: Play does not wait for the next try. */
+    const service = createService({ retryMs: 60_000, serverStartTimeoutMs: 5000 });
     await service.play('server');
     await service.stop();
     editor.projects.close(model.id);

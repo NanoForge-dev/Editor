@@ -90,14 +90,15 @@ export class ProjectRuntime implements Disposable {
     });
   }
 
-  sendServer(appId: string, event: string, args: readonly unknown[]): void {
+  sendServer(appId: string, run: string, event: string, args: readonly unknown[]): void {
     const server = this._servers.get(appId);
-    if (!server) throw new RpcError('NOT_FOUND', `The game server of ${appId} is not running`);
+    if (server?.run !== run)
+      throw new RpcError('NOT_FOUND', `The game server of ${appId} is not running`);
     server.send(event, args);
   }
 
-  servers(): { app: string; state: GameServerProcess['state'] }[] {
-    return [...this._servers].map(([app, server]) => ({ app, state: server.state }));
+  servers(): { app: string; run: string; state: GameServerProcess['state'] }[] {
+    return [...this._servers].map(([app, { run, state }]) => ({ app, run, state }));
   }
 
   dispose(): void {

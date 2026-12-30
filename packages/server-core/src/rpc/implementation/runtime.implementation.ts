@@ -50,8 +50,8 @@ export const implementRuntimeRpc = (
         await runtimeOf(projects.get(session, project)).stopServer(app, run);
         return null;
       },
-      sendServer: ({ project, app, event, args }, { session }) => {
-        runtimeOf(projects.get(session, project)).sendServer(app, event, args);
+      sendServer: ({ project, app, run, event, args }, { session }) => {
+        runtimeOf(projects.get(session, project)).sendServer(app, run, event, args);
         return null;
       },
     },
