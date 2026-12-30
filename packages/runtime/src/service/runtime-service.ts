@@ -456,7 +456,7 @@ export class RuntimeService implements Disposable {
   private _serverExit(exitCode: number | null | undefined): PlayError {
     return new PlayError(
       this._serverTaken
-        ? 'The game was started again from another tab or by someone else: one of you can play it at a time'
+        ? 'The game was started again from another tab or by someone else: only one can play it at a time'
         : `The game server exited (code ${exitCode ?? 'unknown'})`,
     );
   }
