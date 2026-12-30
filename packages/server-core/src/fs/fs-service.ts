@@ -125,18 +125,23 @@ const hostSettingsReason = (path: string, files: readonly string[]): string | un
     : undefined;
 };
 
+/** {@link PathGuard} of a guest: the `.gitignore` keeps the host's settings out of the repository. */
+const settingsIgnoreReason = (path: string, files: readonly string[]): string | undefined => {
+  const compared = comparable(path);
+  return files.some((file) => `${compared}/`.startsWith(`${dirname(file)}/.gitignore/`))
+    ? `${path} keeps the settings of the host of this shared editor out of git`
+    : undefined;
+};
+
 /**
  * {@link PathGuard} refusing a guest to move, copy or replace a folder with the host's settings in
- * it, or the `.gitignore` that keeps them out of the repository.
+ * it, or their `.gitignore`.
  */
 const holdsHostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
   const compared = comparable(path);
-  return path === '' ||
-    files.some(
-      (file) => file.startsWith(`${compared}/`) || compared === `${dirname(file)}/.gitignore`,
-    )
+  return path === '' || files.some((file) => file.startsWith(`${compared}/`))
     ? `${path || 'The project'} holds the settings of the host of this shared editor`
-    : undefined;
+    : settingsIgnoreReason(path, files);
 };
 
 const assertWritable = (path: string) => {
@@ -411,7 +416,11 @@ export class ProjectFileSystem {
   mkdir(path: string): Promise<FileEntry> {
     return this._serial(async () => {
       assertWritable(path);
-      const absolute = await this.jail.resolve(path, packagesReason);
+      const kept = this._guest ? hostSettingsFiles(this.root) : [];
+      const absolute = await this.jail.resolve(
+        path,
+        (real) => packagesReason(real) ?? settingsIgnoreReason(real, kept),
+      );
       await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
       return (await this.stat(path))!;
     });

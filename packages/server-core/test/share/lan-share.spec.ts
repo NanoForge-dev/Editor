@@ -398,7 +398,10 @@ describe('a local editor shared on the LAN', () => {
     rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
     for (const path of [`${LOCAL}/x`, LOCAL, '.nanoforge/editor', '.nanoforge'])
       await expect(fs.write({ project, path, content }), path).rejects.toMatchObject(refused);
-    for (const path of [`${LOCAL}/x`, LOCAL])
+    const ignore = '.nanoforge/editor/.gitignore';
+    for (const path of [ignore, `${ignore}/x`])
+      await expect(fs.write({ project, path, content }), path).rejects.toMatchObject(refused);
+    for (const path of [`${LOCAL}/x`, LOCAL, ignore, `${ignore}/x`])
       await expect(fs.mkdir({ project, path }), path).rejects.toMatchObject(refused);
     await expect(
       fs.copy({ project, from: 'package.json', to: '.nanoforge/editor' }),
