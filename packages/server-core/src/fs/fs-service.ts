@@ -17,7 +17,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -97,35 +97,36 @@ const comparable = (path: string) => path.replaceAll('\\', '/').toLowerCase();
 const MAX_LINKS = 40;
 
 /**
- * Where the host's settings are, as {@link comparable} paths: their name, then each place a link on
- * the way (`.nanoforge` kept in another folder) puts them, even one that does not exist yet.
+ * Where the host's settings are, as {@link comparable} paths: each place a link on the way
+ * (`.nanoforge` kept in another folder) puts them, even one that does not exist yet. Names are
+ * followed one by one, as the system does: `..` after a link leaves the folder it leads to.
  */
 const hostSettingsFiles = (realRoot: string): readonly string[] => {
   const files = [HOST_SETTINGS_FILE];
-  let file: string | undefined = join(realRoot, HOST_SETTINGS_FILE);
-  while (file && files.length <= MAX_LINKS) {
-    file = followFirstLink(file, realRoot);
-    if (file) files.push(comparable(relative(realRoot, file)));
+  const names = HOST_SETTINGS_FILE.split('/');
+  let place = realRoot;
+  while (names.length && files.length <= MAX_LINKS) {
+    const next = join(place, names.shift()!);
+    const target = linkTarget(next);
+    if (target === undefined) {
+      place = next;
+      continue;
+    }
+    files.push(comparable(relative(realRoot, join(next, ...names))));
+    const { root } = parse(target);
+    if (root) place = root;
+    names.unshift(...target.slice(root.length).split(sep));
   }
-  return files;
+  return [...files, comparable(relative(realRoot, place))];
 };
 
-/**
- * An absolute path once the first link on its way is followed; nothing without a link. `realRoot`
- * has none on its own way.
- */
-const followFirstLink = (path: string, realRoot: string): string | undefined => {
-  const names = path.split(sep);
-  const known = path.startsWith(`${realRoot}${sep}`) ? realRoot.split(sep).length : 1;
-  for (let count = known + 1; count <= names.length; count++) {
-    const at = names.slice(0, count).join(sep);
-    try {
-      return resolve(dirname(at), readlinkSync(at), ...names.slice(count));
-    } catch (error) {
-      if (errno(error) === 'ENOENT') return undefined;
-    }
+/** What a link holds; nothing for any other entry, or none. */
+const linkTarget = (path: string): string | undefined => {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
   }
-  return undefined;
 };
 
 /** Why a guest of a shared editor can't reach a path: the host's settings are not its to see. */

@@ -468,6 +468,30 @@ describe('a local editor shared on the LAN', () => {
     await fs.write({ project, path: 'scratch/other.json', content });
   });
 
+  it("reads a link to the host's settings as the system does, `..` after a link included", async () => {
+    const root = join(workspace, 'pong');
+    const project = pong;
+    const refused = { code: 'FORBIDDEN' };
+    const content = new TextEncoder().encode('{}');
+    const { rpc } = await guestOf(link);
+    await rpc.api(SessionContract).join({ name: 'Eve' });
+    const fs = rpc.api(FsContract);
+    const path = 'fake/conf/editor/local.json';
+    /** `hop` leads to `fake/deep`: `hop/../conf` is `fake/conf`, not `conf`. */
+    mkdirSync(join(root, 'fake/deep'), { recursive: true });
+    symlinkSync('fake/deep', join(root, 'hop'));
+    for (const target of ['hop/../conf', `${root}/hop/../conf`]) {
+      rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
+      symlinkSync(target, join(root, '.nanoforge'));
+      await expect(fs.write({ project, path, content }), target).rejects.toMatchObject(refused);
+      mkdirSync(join(root, 'fake/conf/editor'), { recursive: true });
+      writeFileSync(join(root, '.nanoforge/editor/local.json'), '{ "of": "the host" }\n');
+      expect(readFileSync(join(root, path), 'utf8')).toContain('the host');
+      await expect(fs.read({ project, path }), target).rejects.toMatchObject(refused);
+      rmSync(join(root, 'fake/conf'), { recursive: true });
+    }
+  });
+
   it('ends on links that go round in circles', async () => {
     const root = join(workspace, 'pong');
     rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
