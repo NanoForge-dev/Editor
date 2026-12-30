@@ -337,6 +337,51 @@ describe('a local editor shared on the LAN', () => {
       rmSync(join(root, path), { recursive: true, force: true });
   });
 
+  it("keeps the host's own settings from guests in the trash too, not the guest's own files", async () => {
+    const root = join(workspace, 'pong');
+    const LOCAL = '.nanoforge/editor/local.json';
+    mkdirSync(join(root, '.nanoforge/editor'), { recursive: true });
+    writeFileSync(join(root, LOCAL), '{ "of": "the host" }\n');
+    symlinkSync('.nanoforge/editor', join(root, 'linked'));
+    const { rpc } = await guestOf(link);
+    await rpc.api(SessionContract).join({ name: 'Eve' });
+    const fs = rpc.api(FsContract);
+    const hosts = host.api(FsContract);
+    const project = pong;
+    const refused = { code: 'FORBIDDEN' };
+
+    for (const path of [LOCAL, 'linked/local.json']) {
+      const { trashPath } = await hosts.delete({ project, path });
+      const names = (await fs.list({ project, path: '.nanoforge', recursive: true })).map(
+        (entry) => entry.path,
+      );
+      expect(names).toContain('.nanoforge/editor/trash');
+      expect(names).not.toContain(trashPath);
+      await expect(fs.read({ project, path: trashPath })).rejects.toMatchObject(refused);
+      await expect(fs.copy({ project, from: trashPath, to: 'mine' })).rejects.toMatchObject(
+        refused,
+      );
+      await expect(
+        fs.copy({ project, from: '.nanoforge/editor/trash', to: 'mine' }),
+      ).rejects.toMatchObject(refused);
+      await expect(fs.rename({ project, from: trashPath, to: 'mine' })).rejects.toMatchObject(
+        refused,
+      );
+      await expect(fs.restore({ project, trashPath, path: 'mine' })).rejects.toMatchObject(refused);
+      expect(existsSync(join(root, 'mine'))).toBe(false);
+      await hosts.restore({ project, trashPath, path: LOCAL });
+      expect(readFileSync(join(root, LOCAL), 'utf8')).toContain('the host');
+    }
+
+    const content = new TextEncoder().encode('{}');
+    await fs.write({ project, path: 'scratch/local.json', content });
+    const { trashPath } = await fs.delete({ project, path: 'scratch/local.json' });
+    await fs.restore({ project, trashPath, path: 'scratch/local.json' });
+    expect(existsSync(join(root, 'scratch/local.json'))).toBe(true);
+    for (const path of ['linked', 'scratch', '.nanoforge'])
+      rmSync(join(root, path), { recursive: true, force: true });
+  });
+
   it('knows a guest again by its key once its session is gone, and nobody else', async () => {
     const { token } = await guestOf(link);
     const idOf = async (response: Response | undefined) =>

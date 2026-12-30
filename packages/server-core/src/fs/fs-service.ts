@@ -41,6 +41,12 @@ export const PACKAGES_DIR = 'nf_modules';
 const EDITOR_GITIGNORE = 'trash/\nlocal.json\n';
 /** The settings and layout of whoever runs a local editor, in the project: never a guest's. */
 const HOST_SETTINGS_FILE = `${EDITOR_DIR}/local.json`;
+/** Its name in the trash, told apart from any other `local.json` there. */
+const HOST_SETTINGS_TRASHED = 'host-settings.json';
+/** By its name only: the trash may be a link, or be moved with what it holds. */
+const TRASHED_HOST_SETTINGS = new RegExp(`(^|/)\\d+-[0-9a-f]{6}-${HOST_SETTINGS_TRASHED}$`);
+/** What `write` names the file while it writes it. */
+const HOST_SETTINGS_TEMP = `${EDITOR_DIR}/.local.json.nf-`;
 /** Deleted entries are kept this long in the trash (their name starts with when they went). */
 export const TRASH_TTL_MS = 30 * 24 * 3600 * 1000;
 
@@ -90,10 +96,14 @@ const packagesReason: PathGuard = (path) =>
 const comparable = (path: string) => path.replaceAll('\\', '/').toLowerCase();
 
 /** {@link PathGuard} of a guest of a shared editor: the host's settings are not its to see. */
-const hostSettingsReason: PathGuard = (path) =>
-  comparable(path) === HOST_SETTINGS_FILE
+const hostSettingsReason: PathGuard = (path) => {
+  const compared = comparable(path);
+  return compared === HOST_SETTINGS_FILE ||
+    compared.startsWith(HOST_SETTINGS_TEMP) ||
+    TRASHED_HOST_SETTINGS.test(compared)
     ? `${path} holds the settings of the host of this shared editor`
     : undefined;
+};
 
 /** {@link PathGuard} refusing a guest to move or copy the host's settings with a folder. */
 const holdsHostSettingsReason: PathGuard = (path) =>
@@ -450,14 +460,16 @@ export class ProjectFileSystem {
         throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
       }
       assertWritable(path);
-      const source = await this.jail.resolve(path, this._moveReason);
+      const { target: source, real } = await this.jail.locate(path, this._moveReason);
       if (!existsSync(source)) throw notFound(path);
+      const isHostSettings =
+        comparable(relative(await realpath(this.root), real)) === HOST_SETTINGS_FILE;
       const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
       await mkdir(trash, { recursive: true });
       await this._ensureEditorGitignore();
       const target = join(
         trash,
-        `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(source)}`,
+        `${Date.now()}-${randomBytes(3).toString('hex')}-${isHostSettings ? HOST_SETTINGS_TRASHED : basename(source)}`,
       );
       await rename(source, target).catch((error: unknown) => mapError(error, path));
       return { trashPath: `${TRASH_DIR}/${basename(target)}` };
