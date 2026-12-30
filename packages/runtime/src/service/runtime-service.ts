@@ -219,6 +219,8 @@ export class RuntimeService implements Disposable {
         if (check.message) this._log(check.source, check.app, 'warn', check.message);
       }
       this._set({ state: 'running', controllable: this._controllable(), compatibility });
+      /** Its server may have been replaced meanwhile, unseen when the connection dropped. */
+      if (server) this._resync();
     } catch (error) {
       if (run !== this._run) return;
       await this._teardown();

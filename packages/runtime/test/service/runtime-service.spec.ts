@@ -370,6 +370,29 @@ describe('RuntimeService', () => {
     first.dispose();
   });
 
+  it('ends a game replaced while it started, unseen', async () => {
+    const other = createLoopbackClient(editor);
+    const first = createService();
+    const second = createService({ rpc: other });
+    const greeted = new Promise((resolve) => first.onEvent(resolve));
+    const playing = first.play();
+    /** Its server runs; its client waits for the Game screen. */
+    await greeted;
+    vi.spyOn(
+      first as unknown as { _onServerEvent: () => void },
+      '_onServerEvent',
+    ).mockImplementation(() => undefined);
+    await second.play('server');
+    first.attach(fakeHost().host as unknown as HTMLElement);
+    await playing;
+    await until(first, 'crashed');
+    expect(first.session.get().error).toContain('started again');
+    expect(second.session.get().state).toBe('running');
+    await second.stop();
+    for (const service of [first, second]) service.dispose();
+    other.dispose();
+  });
+
   it('refuses the commands of a tab whose game was replaced', async () => {
     const service = createService();
     await service.play('server');
