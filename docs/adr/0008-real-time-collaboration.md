@@ -100,7 +100,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     are kept in `DATA_DIR/settings/guests` under its own user: the project's `local.json` is the
     host's, and the server refuses it to guests, whatever path or link leads to it
     (`ProjectFileSystem.forGuests`). This keeps the host's settings out of a guest's way; it is
-    no wall against one who edits code the host plays. A guest's id is a hash of a secret its
+    no wall in a trusted project, where a guest can run code on the host's computer (Play, a build,
+    an install). A guest's id is a hash of a secret its
     browser keeps (the `nf_editor_guest` cookie, 30 days): sessions live in memory, and the guest
     finds its settings again after a restart. Settings no guest used for 30 days go when the
     server starts. The second listener rather than

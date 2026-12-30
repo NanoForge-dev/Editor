@@ -382,6 +382,56 @@ describe('a local editor shared on the LAN', () => {
       rmSync(join(root, path), { recursive: true, force: true });
   });
 
+  it("finds the host's own settings behind a linked folder, before they exist and in git", async () => {
+    const root = join(workspace, 'pong');
+    const LOCAL = '.nanoforge/editor/local.json';
+    const project = pong;
+    const refused = { code: 'FORBIDDEN' };
+    const content = new TextEncoder().encode('{}');
+    const { rpc } = await guestOf(link);
+    await rpc.api(SessionContract).join({ name: 'Eve' });
+    const fs = rpc.api(FsContract);
+
+    /** Nothing there yet: a guest can't take the place of the file, nor of its folders. */
+    rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
+    for (const path of [`${LOCAL}/x`, LOCAL, '.nanoforge/editor', '.nanoforge'])
+      await expect(fs.write({ project, path, content }), path).rejects.toMatchObject(refused);
+    for (const path of [`${LOCAL}/x`, LOCAL])
+      await expect(fs.mkdir({ project, path }), path).rejects.toMatchObject(refused);
+    await expect(
+      fs.copy({ project, from: 'package.json', to: '.nanoforge/editor' }),
+    ).rejects.toMatchObject(refused);
+
+    mkdirSync(join(root, 'conf/editor'), { recursive: true });
+    symlinkSync('conf', join(root, '.nanoforge'));
+    writeFileSync(join(root, LOCAL), '{ "of": "the host" }\n');
+    for (const path of [LOCAL, 'conf/editor/local.json', 'conf/Editor/LOCAL.json']) {
+      await expect(fs.read({ project, path }), path).rejects.toMatchObject(refused);
+      await expect(fs.write({ project, path, content }), path).rejects.toMatchObject(refused);
+      await expect(
+        rpc.api(GitContract).show({ project, path, revision: 'HEAD' }),
+        path,
+      ).rejects.toMatchObject(refused);
+    }
+    await expect(fs.rename({ project, from: 'conf', to: 'mine' })).rejects.toMatchObject(refused);
+    const names = (await fs.list({ project, path: 'conf', recursive: true })).map(
+      (entry) => entry.path,
+    );
+    expect(names).toEqual(['conf/editor']);
+    /** What keeps the file out of the repository is not a guest's to change either. */
+    await expect(
+      fs.write({ project, path: '.nanoforge/editor/.gitignore', content }),
+    ).rejects.toMatchObject(refused);
+
+    /** Everything else there is a guest's to edit, and git's to show. */
+    await fs.write({ project, path: '.nanoforge/editor/settings.json', content });
+    await expect(
+      rpc.api(GitContract).show({ project, path: 'package.json', revision: 'HEAD' }),
+    ).resolves.toBeNull();
+    for (const path of ['.nanoforge', 'conf'])
+      rmSync(join(root, path), { recursive: true, force: true });
+  });
+
   it('knows a guest again by its key once its session is gone, and nobody else', async () => {
     const { token } = await guestOf(link);
     const idOf = async (response: Response | undefined) =>

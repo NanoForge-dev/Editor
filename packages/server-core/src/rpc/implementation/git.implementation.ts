@@ -53,8 +53,12 @@ export const implementGitRpc = (
       outgoing: ({ project }, { session }) => git.outgoing(repo(session, project)),
       commitFiles: ({ project, hash }, { session }) =>
         git.commitFiles(repo(session, project), hash),
-      show: ({ project, path, revision }, { session }) =>
-        git.show(repo(session, project), path, revision),
+      show: ({ project, path, revision }, { session }) => {
+        const root = repo(session, project);
+        if (share.files(session, projects.get(session, project)).isKeptBack(path))
+          throw new RpcError('FORBIDDEN', `${path} holds the settings of the host`);
+        return git.show(root, path, revision);
+      },
       stashes: ({ project }, { session }) => git.stashes(repo(session, project)),
       stash: nothing((root, { message }) => git.stash(root, message)),
       applyStash: nothing((root, { hash, pop }) => git.applyStash(root, hash, pop)),

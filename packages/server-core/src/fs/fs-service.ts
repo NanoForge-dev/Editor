@@ -45,8 +45,6 @@ const HOST_SETTINGS_FILE = `${EDITOR_DIR}/local.json`;
 const HOST_SETTINGS_TRASHED = 'host-settings.json';
 /** By its name only: the trash may be a link, or be moved with what it holds. */
 const TRASHED_HOST_SETTINGS = new RegExp(`(^|/)\\d+-[0-9a-f]{6}-${HOST_SETTINGS_TRASHED}$`);
-/** What `write` names the file while it writes it. */
-const HOST_SETTINGS_TEMP = `${EDITOR_DIR}/.local.json.nf-`;
 /** Deleted entries are kept this long in the trash (their name starts with when they went). */
 export const TRASH_TTL_MS = 30 * 24 * 3600 * 1000;
 
@@ -95,21 +93,51 @@ const packagesReason: PathGuard = (path) =>
 /** A path as {@link HOST_SETTINGS_FILE} is written, whatever its case (one file on macOS and Windows). */
 const comparable = (path: string) => path.replaceAll('\\', '/').toLowerCase();
 
+/**
+ * Where the host's settings are, as {@link comparable} paths: by their name, and where links on the
+ * way (`.nanoforge` kept in another folder) really put them.
+ */
+const hostSettingsFiles = (root: string): readonly string[] => {
+  for (let folder = HOST_SETTINGS_FILE; folder !== '.'; folder = dirname(folder)) {
+    try {
+      const real = relative(realpathSync(root), realpathSync(join(root, folder)));
+      return [HOST_SETTINGS_FILE, comparable(real + HOST_SETTINGS_FILE.slice(folder.length))];
+    } catch {
+      /** Not there yet: where its folder is, then. */
+    }
+  }
+  return [HOST_SETTINGS_FILE];
+};
+
 /** {@link PathGuard} of a guest of a shared editor: the host's settings are not its to see. */
-const hostSettingsReason: PathGuard = (path) => {
+const hostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
   const compared = comparable(path);
-  return compared === HOST_SETTINGS_FILE ||
-    compared.startsWith(HOST_SETTINGS_TEMP) ||
-    TRASHED_HOST_SETTINGS.test(compared)
+  const kept = files.some(
+    (file) =>
+      compared === file ||
+      /** A guest making a folder of that name would keep the host from saving its settings. */
+      compared.startsWith(`${file}/`) ||
+      /** What `write` names the file while it writes it. */
+      compared.startsWith(`${dirname(file)}/.${basename(file)}.nf-`),
+  );
+  return kept || TRASHED_HOST_SETTINGS.test(compared)
     ? `${path} holds the settings of the host of this shared editor`
     : undefined;
 };
 
-/** {@link PathGuard} refusing a guest to move or copy the host's settings with a folder. */
-const holdsHostSettingsReason: PathGuard = (path) =>
-  path === '' || HOST_SETTINGS_FILE.startsWith(`${comparable(path)}/`)
+/**
+ * {@link PathGuard} refusing a guest to move, copy or replace a folder with the host's settings in
+ * it, or the `.gitignore` that keeps them out of the repository.
+ */
+const holdsHostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
+  const compared = comparable(path);
+  return path === '' ||
+    files.some(
+      (file) => file.startsWith(`${compared}/`) || compared === `${dirname(file)}/.gitignore`,
+    )
     ? `${path || 'The project'} holds the settings of the host of this shared editor`
     : undefined;
+};
 
 const assertWritable = (path: string) => {
   assertAccessible(path);
@@ -146,7 +174,9 @@ export class ProjectFileSystem {
     this._hashes = hashes ?? new FileHashes({ maxBytes: MAX_READ_BYTES });
     this.jail = new PathJail(
       root,
-      _guest ? (path) => gitReason(path) ?? hostSettingsReason(path) : gitReason,
+      _guest
+        ? (path) => gitReason(path) ?? hostSettingsReason(path, hostSettingsFiles(root))
+        : gitReason,
     );
     this._changesKey = (() => {
       try {
@@ -165,7 +195,7 @@ export class ProjectFileSystem {
 
   /** Whether a path is kept from whoever these files are for. */
   isKeptBack(path: string): boolean {
-    return this._guest && hostSettingsReason(path) !== undefined;
+    return this._guest && hostSettingsReason(path, hostSettingsFiles(this.root)) !== undefined;
   }
 
   /** Whether `.nfignore` hides a path (directories are tested with and without a trailing /). */
@@ -179,7 +209,7 @@ export class ProjectFileSystem {
   /** Refuses a path `write` would refuse: outside the project, in `.git` or in `nf_modules`. */
   async assertWritable(path: string): Promise<void> {
     assertWritable(path);
-    await this.jail.resolve(path, packagesReason);
+    await this.jail.resolve(path, this._moveReason);
   }
 
   /** Reloads `.nfignore` when it changed (called before listings and by the watcher). */
@@ -226,6 +256,7 @@ export class ProjectFileSystem {
     await this.refreshIgnore();
     /** Where the folder really is: a link may lead to the one of the host's settings. */
     const realPath = relative(await realpath(this.root), real);
+    const kept = this._guest ? hostSettingsFiles(this.root) : undefined;
     const entries: FileEntry[] = [];
     /** Files to hash once the walk is done, a few at a time. */
     const files: { index: number; absolute: string; info: FileVersion }[] = [];
@@ -249,7 +280,11 @@ export class ProjectFileSystem {
         if (!info) continue;
         const kind = info.isDirectory() ? 'directory' : 'file';
         if (this.isIgnored(childRel, kind === 'directory')) continue;
-        if (this.isKeptBack(join(realPath, relative(absolute, join(dir, entry.name))))) continue;
+        if (
+          kept &&
+          hostSettingsReason(join(realPath, relative(absolute, join(dir, entry.name))), kept)
+        )
+          continue;
         if (options.leaveOut?.some((folder) => isUnder(childRel, folder))) continue;
         /** Pipes would block the read; the trash is never read, so its files cost nothing. */
         if (options.hash !== false && info.isFile() && !inTrash(childRel))
@@ -341,7 +376,7 @@ export class ProjectFileSystem {
        * A link is saved through to its target: the very path the jail checked, never looked up
        * again (a dangling link is replaced, even if its target appears meanwhile).
        */
-      const { target: absolute, real: target } = await this.jail.locate(path, packagesReason);
+      const { target: absolute, real: target } = await this.jail.locate(path, this._moveReason);
       if (options.expectedHash !== undefined) {
         const current = await readFile(absolute).then(
           (buffer) => sha1(buffer),
@@ -400,8 +435,12 @@ export class ProjectFileSystem {
     return this._serial(async () => {
       assertAccessible(from);
       assertWritable(to);
-      const named = await this.jail.locate(from, this._guest ? holdsHostSettingsReason : undefined);
-      const { target: destination, real: target } = await this.jail.locate(to, packagesReason);
+      const kept = this._guest ? hostSettingsFiles(this.root) : undefined;
+      const named = await this.jail.locate(
+        from,
+        kept && ((path) => holdsHostSettingsReason(path, kept)),
+      );
+      const { target: destination, real: target } = await this.jail.locate(to, this._moveReason);
       if (!existsSync(named.real)) throw notFound(from);
       if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink())
         throw new RpcError('FORBIDDEN', `${to} is a link: copy somewhere else`);
@@ -420,7 +459,7 @@ export class ProjectFileSystem {
       const created = !(await lstat(target).catch(() => undefined));
       const walk: CopyWalk = {
         overwrite,
-        refuse: this._guest ? hostSettingsReason : undefined,
+        refuse: kept && ((path) => hostSettingsReason(path, kept)),
         checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
         links: [],
         failed: false,
@@ -462,8 +501,9 @@ export class ProjectFileSystem {
       assertWritable(path);
       const { target: source, real } = await this.jail.locate(path, this._moveReason);
       if (!existsSync(source)) throw notFound(path);
-      const isHostSettings =
-        comparable(relative(await realpath(this.root), real)) === HOST_SETTINGS_FILE;
+      const isHostSettings = hostSettingsFiles(this.root).includes(
+        comparable(relative(await realpath(this.root), real)),
+      );
       const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
       await mkdir(trash, { recursive: true });
       await this._ensureEditorGitignore();
@@ -517,7 +557,8 @@ export class ProjectFileSystem {
 
   /** {@link PathGuard} of an entry that moves, goes or is replaced, with all it holds. */
   private readonly _moveReason: PathGuard = (path) =>
-    packagesReason(path) ?? (this._guest ? holdsHostSettingsReason(path) : undefined);
+    packagesReason(path) ??
+    (this._guest ? holdsHostSettingsReason(path, hostSettingsFiles(this.root)) : undefined);
 
   private _serial<T>(task: () => Promise<T>): Promise<T> {
     return CHANGES.run(this._changesKey, task);
