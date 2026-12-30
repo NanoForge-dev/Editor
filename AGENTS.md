@@ -5,8 +5,8 @@ The NanoForge editor, rewritten from scratch. The full plan, with status per pha
 ## Working rules
 
 - **Where to work.**
-  - This is the worktree `G-EIP-600/editor-v2`. Its branch changes with the work (`git branch --show-current`): start a branch of your own for new work rather than committing on the user's.
-  - Never commit on the user's own branches or checkouts (`G-EIP-600/editor`, `engine`, `loader`, `cli`): use a worktree.
+  - The checkout's branch changes with the work (`git branch --show-current`): start a branch of your own for new work rather than committing on the user's.
+  - Never commit on the user's own branches or checkouts (`editor`, and `engine`, `loader`, `cli` next to it): use a worktree.
   - Never push or publish. That is the user's call.
 - **Phases.**
   - The user advances phases explicitly ("move to phase N"). Don't start the next phase on your own.
@@ -57,8 +57,8 @@ pnpm example <name>  # opens a copied game in the built editor, port 4800 (FS_RO
 # E2E: against the production build. Build first, and rebuild after every change.
 cd apps/editor
 CHROME=/usr/bin/google-chrome-stable \
-NANOFORGE_ENGINE=/home/exelo/workspace/epitech/G6/G-EIP-600/engine \
-NANOFORGE_CLI=/home/exelo/workspace/epitech/G6/G-EIP-600/cli \
+NANOFORGE_ENGINE=../../../engine \
+NANOFORGE_CLI=../../../cli \
 npx playwright test [spec…] --reporter=line
 pnpm e2e:last-failure   # error-context.md of the last failed test, its last frame in test-results/last-failure.jpeg
 ```
@@ -124,7 +124,8 @@ pnpm e2e:last-failure   # error-context.md of the last failed test, its last fra
   - `scene` (the Scenes and Vars panels, for apps with `@nanoforge-dev/scene`; spec `docs/specs/scene.md`). It plugs into the ECS widgets through `ecs.sources`: they edit the selected scene's `setup` instead of `main`
 - **`tooling/`**:
   - `vite-plugin`: builds plugins;
-  - `example-plugin`: `@acme/hello`, the dev plugin loaded by the e2e tests.
+  - `example-plugin`: `@acme/hello`, the dev plugin loaded by the e2e tests;
+  - `example-theme`: `@acme/ocean`, a theme plugin with no code (a theme, icons and an icon theme).
 - **`plugins/scene/test/fixtures/breakout`**: a client-only test game made of scenes (`@nanoforge-dev/scene`, engine `modules/scene`), frozen: the scene unit goldens and `e2e/scene.spec.ts` pin its text. Its entities and systems all belong to scenes (`GameScene`), so the Scene screen and Hierarchy show none: use Play and the World panel.
 - **Example games** live in the examples repository; `pnpm examples` copies them into `.examples/` (see Commands).
 - **`examples/counter-plugin`**: a standalone plugin, outside the workspace, as `nf create plugin` writes it (the CLI command is in `../cli`).
@@ -315,18 +316,18 @@ Everything in our registry has a `nanoforge.manifest.json` and a name `@scope/na
   - `FILE_TEMPLATES` entries are offered where their `when` holds: it sees `fileFolder` and `appType` (`client`, `server`, `lib`, empty outside apps; `appAt` finds the app of a path). The ECS plugin's _Component_ and _System_ need an app.
 - **Asset params:** an `@asset .png` param picks among the app's assets, written as the game loads them: the CLI copies the assets folder to the build's root, so `<assets>/textures/hero.png` is `/textures/hero.png`.
 
-## Status (2026-10-02)
+## Status (2026-12-29)
 
-| Phase | Status                                                                                                                                                                                                                       |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0–7   | Done                                                                                                                                                                                                                         |
-| 8     | Done, except the ECS/graphics-2d engine hooks (8.2/8.4), moved to after the ECS requirements session. 8.7 became "open a project directly": `nf editor <path>` and `/load`                                                   |
-| 9     | Done: all five built-in plugins. Then: `@scope/name`, `plugin`/`package` split, project plugins, suggested plugins; last full e2e run 35/35                                                                                  |
-| 10    | Done: meta extractor and catalog, ECS plugin (hierarchy, inspector, param layout, Component panel, browser, systems, shared libraries, live mode, 2D scene), except dragging inside the Game screen; last full e2e run 44/44 |
-| 11    | Done: console + problems, command palette + keyboard shortcuts, inspectors, git (after IntelliJ's windows, VCS menu), marketplace (plugins in Settings, Packages dialog, on a folder registry); last full e2e run 60/60      |
-| 12    | Done: `docs/api/` hand-off (registry after npm's routes, settings sync, account plugin list as a settings key), contract tests (stand-ins and `CONTRACT_*` targets), `API_FEATURES` flags; last full e2e run 60/60           |
-| 13    | Done: plugin guide and `nf create plugin`, user docs, performance pass (compiler out of the page bundle), a v2 changelog (written, then removed). Not released: versions unchanged, nothing tagged or published              |
-| 14    | Planned: hosted editor parity (sandboxed runtime, dependencies, networked games, push from a hosted editor). Until then the runtime stays off in ONLINE                                                                      |
+| Phase | Status                                                                                                                                                                                                                                                  |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0–7   | Done                                                                                                                                                                                                                                                    |
+| 8     | Done. The ECS/graphics-2d engine hooks (8.2/8.4) moved to phase 10. 8.7 became "open a project directly": `nf editor <path>` and `/load`                                                                                                                |
+| 9     | Done: all five built-in plugins. Then: `@scope/name`, `plugin`/`package` split, project plugins, suggested plugins; last full e2e run 35/35                                                                                                             |
+| 10    | Done: meta extractor and catalog, ECS plugin (hierarchy, inspector, param layout, Component panel, browser, systems, shared libraries, live mode, 2D scene, dragging inside the Game screen); last full e2e run 44/44                                   |
+| 11    | Done: console + problems, command palette + keyboard shortcuts, inspectors, git (after IntelliJ's windows, VCS menu), marketplace (plugins in Settings, Packages dialog, on a folder registry), scene (Scenes and Vars panels); last full e2e run 73/73 |
+| 12    | Done: `docs/api/` hand-off (registry after npm's routes, settings sync, account plugin list as a settings key), contract tests (stand-ins and `CONTRACT_*` targets), `API_FEATURES` flags; last full e2e run 60/60                                      |
+| 13    | Done: plugin guide and `nf create plugin`, user docs, performance pass (compiler out of the page bundle), a v2 changelog (written, then removed). Released: editor 1.2.0, `editor-sdk` 1.0.0, `editor-vite-plugin` 1.0.0                                |
+| 14    | Planned: hosted editor parity (sandboxed runtime, dependencies, networked games, push from a hosted editor beyond the first commit of project setup, ADR 0009). Until then the runtime stays off in ONLINE                                              |
 
 ### Open design questions (ask the user)
 
