@@ -122,6 +122,14 @@ test('a guest edits, saves, sees the components, and is told when the share stop
     /** The guest's layout is its own: the project's `local.json` is the host's. */
     await saved(guest);
     expect(readFileSync(LOCAL_SETTINGS, 'utf8')).toBe(hostSettings);
+    await guest.locator('[data-nf-part="screen"]').click();
+    await guest.keyboard.press('Control+Alt+s');
+    await guest.getByRole('button', { name: 'Edit as JSON' }).click();
+    await expect(guest.getByRole('menuitem', { name: /settings\.json/ })).toBeVisible();
+    await expect(guest.getByRole('menuitem', { name: /local\.json/ })).toHaveCount(0);
+    await guest.keyboard.press('Escape');
+    await guest.keyboard.press('Escape');
+    await expect(guest.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
 
     await showPanel(guest, 'Files');
     /** Searched for: the tree renders the rows in view only, and earlier tests expand folders. */

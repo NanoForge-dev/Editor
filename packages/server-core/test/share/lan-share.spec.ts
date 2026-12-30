@@ -14,6 +14,7 @@ import {
   ProjectsContract,
   RuntimeContract,
   SessionContract,
+  SettingsContract,
   ShareContract,
 } from '@nanoforge-dev/editor-protocol';
 import { RPC_WS_PATH, type RpcClient, defineContract } from '@nanoforge-dev/editor-rpc';
@@ -226,6 +227,22 @@ describe('a local editor shared on the LAN', () => {
     const refused = new CollabTab(rpc, other, path);
     expect(await until(() => refused.error)).toMatchObject({ code: 'NOT_FOUND' });
     for (const tab of [hosts, guests]) tab.close();
+  });
+
+  it("keeps each guest's project-local settings to itself, on shared projects only", async () => {
+    const [ada, bob, early] = await Promise.all([guestOf(link), guestOf(link), guestOf(link)]);
+    await ada.rpc.api(SessionContract).join({ name: 'Ada' });
+    await bob.rpc.api(SessionContract).join({ name: 'Bob' });
+    const settings = (rpc: RpcClient) => rpc.api(SettingsContract);
+    const read = (rpc: RpcClient) => settings(rpc).projectLocalGet({ project: pong });
+    await settings(ada.rpc).projectLocalPut({ project: pong, values: { 'test.guest': 'Ada' } });
+    expect(await read(ada.rpc)).toEqual({ 'test.guest': 'Ada' });
+    expect(await read(bob.rpc)).toEqual({});
+    expect(await read(host)).toEqual({});
+    await expect(settings(ada.rpc).projectLocalGet({ project: other })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(read(early.rpc)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
   it('refuses a guest another project, opening and trusting folders, and git', async () => {
