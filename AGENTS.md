@@ -46,7 +46,7 @@ pnpm setup:check   # Node, pnpm, Bun, git, Chrome, a built engine and CLI: what 
 pnpm setup:engine  # clones and builds the engine and CLI CI pins (scripts/pinned-refs.json) into .engine/
 pnpm lint          # prettier --check . + workspace standards (scripts/check-workspaces.mjs) + knip + eslint in every package
 pnpm typecheck
-CHROME=/usr/bin/google-chrome-stable pnpm test       # unit + Vitest browser tests (packages/ui needs CHROME)
+CHROME=/usr/bin/google-chrome-stable pnpm test       # unit + Vitest browser tests (packages/ui and packages/project use CHROME)
 CHROME=/usr/bin/google-chrome-stable pnpm test:coverage   # the same with coverage, failing under coverage-floors.json
 node scripts/coverage-floors.mjs [--write]           # coverage per workspace; --write raises the floors
 pnpm dev           # editor + built-in plugins in watch mode (hot reload)

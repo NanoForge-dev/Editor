@@ -49,7 +49,7 @@ setup() {
 
     if [[ ! -d "node_modules" ]]; then
         echo "Installing dependencies..."
-        pnpm install --frozen-lockfile || pnpm install
+        pnpm install --frozen-lockfile || pnpm install || return 1
     fi
 
     # Check for system chromium (e.g. Alpine package) if executable path is not explicitly set
@@ -65,7 +65,7 @@ setup() {
 
     if [[ -z "${PLAYWRIGHT_LAUNCH_OPTIONS_EXECUTABLE_PATH:-}" ]]; then
         echo "Installing Playwright browser..."
-        pnpm exec playwright install chromium || true
+        pnpm --filter @nanoforge-dev/editor exec playwright install chromium || true
     fi
 
     echo "Syncing SvelteKit..."
@@ -103,9 +103,12 @@ run_unit_tests() {
     local exit_code=0
     unit_start=$(date +%s)
 
+    rm -f ./*/*/coverage/unit-results.json ./*/*/coverage/coverage-summary.json
+
     # Each package has its own tests and coverage floors: run them like CI, then add up their results.
     CHROME="${CHROME:-${PLAYWRIGHT_LAUNCH_OPTIONS_EXECUTABLE_PATH:-}}" \
         pnpm turbo run test:coverage --continue --concurrency=2 -- \
+        --coverage.reportOnFailure \
         --reporter=default \
         --reporter=json \
         --outputFile.json=coverage/unit-results.json || exit_code=$?
@@ -325,7 +328,7 @@ generate_report() {
             started_at: $started_at,
             finished_at: $finished_at,
             duration_seconds: $duration,
-            summary: {
+            summary: ({
                 tests_total: (($u.tests_total // 0) + ($e.tests_total // 0)),
                 tests_passed: (($u.tests_passed // 0) + ($e.tests_passed // 0)),
                 tests_failed: (($u.tests_failed // 0) + ($e.tests_failed // 0)),
@@ -333,9 +336,8 @@ generate_report() {
                 suites_total: (($u.suites_total // 0) + ($e.suites_total // 0)),
                 suites_passed: (($u.suites_passed // 0) + ($e.suites_passed // 0)),
                 suites_failed: (($u.suites_failed // 0) + ($e.suites_failed // 0)),
-                coverage_pct: ($coverage.lines.pct // null),
-                coverage: (if ($coverage | length) > 0 then $coverage else null end)
-            },
+                coverage_pct: ($coverage.lines.pct // null)
+            } + (if ($coverage | length) > 0 then {coverage: $coverage} else {} end)),
             suites: [ $u, $e ]
         }')
 
