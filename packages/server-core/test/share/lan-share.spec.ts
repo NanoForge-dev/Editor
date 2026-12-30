@@ -11,7 +11,7 @@ import {
 import type * as Os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
@@ -135,6 +135,12 @@ afterAll(() => {
 });
 
 describe('a local editor shared on the LAN', () => {
+  /** What the tests of the host's settings make in pong, even when one of them fails. */
+  afterEach(() => {
+    for (const path of ['linked', 'linked.json', 'hop', 'fake', 'scratch', '.nanoforge', 'conf'])
+      rmSync(join(workspace, 'pong', path), { recursive: true, force: true });
+  });
+
   let pong: string;
   let other: string;
   let link: string;
@@ -333,8 +339,6 @@ describe('a local editor shared on the LAN', () => {
       new TextDecoder().decode((await host.api(FsContract).read({ project, path: LOCAL })).content),
     ).toBe(secret);
     hosts.close();
-    for (const path of ['linked', 'linked.json', 'hop', 'fake', '.nanoforge'])
-      rmSync(join(root, path), { recursive: true, force: true });
   });
 
   it("keeps the host's own settings from guests in the trash too, not the guest's own files", async () => {
@@ -378,8 +382,6 @@ describe('a local editor shared on the LAN', () => {
     const { trashPath } = await fs.delete({ project, path: 'scratch/local.json' });
     await fs.restore({ project, trashPath, path: 'scratch/local.json' });
     expect(existsSync(join(root, 'scratch/local.json'))).toBe(true);
-    for (const path of ['linked', 'scratch', '.nanoforge'])
-      rmSync(join(root, path), { recursive: true, force: true });
   });
 
   it("finds the host's own settings behind a linked folder, before they exist and in git", async () => {
@@ -428,20 +430,18 @@ describe('a local editor shared on the LAN', () => {
     await expect(
       rpc.api(GitContract).show({ project, path: 'package.json', revision: 'HEAD' }),
     ).resolves.toBeNull();
-    for (const path of ['.nanoforge', 'conf'])
-      rmSync(join(root, path), { recursive: true, force: true });
   });
 
   it('knows a guest again by its key once its session is gone, and nobody else', async () => {
     const { token } = await guestOf(link);
-    const idOf = async (response: Response | undefined) =>
+    const joinedAs = async (response: Response | undefined) =>
       (await response!.json()) as { result?: { id: string }; id?: string };
     const joined = await call(LAN, 'session.join', { name: 'Ada' }, token);
     const key = cookieOf(joined, 'nf_editor_guest');
-    const first = await idOf(joined);
+    const first = await joinedAs(joined);
     /** As after a restart: no session, the key only. */
     const back = await call(LAN, 'session.join', { name: 'Ada' }, `${token}; ${key}`);
-    expect(await idOf(back)).toEqual(first);
+    expect(await joinedAs(back)).toEqual(first);
     expect(cookieOf(back, 'nf_editor_guest')).toBe(key);
     /** The others see the id: it is not the key, and does not work as one. */
     expect(JSON.stringify(first)).not.toContain(key.split('=')[1]);
@@ -452,7 +452,7 @@ describe('a local editor shared on the LAN', () => {
       { name: 'Ada' },
       `${token}; nf_editor_guest=${id}`,
     );
-    expect(JSON.stringify(await idOf(posing))).not.toContain(id);
+    expect(JSON.stringify(await joinedAs(posing))).not.toContain(id);
   });
 
   it('refuses a guest another project, opening and trusting folders, and git', async () => {
