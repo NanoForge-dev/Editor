@@ -1,6 +1,6 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
-import { constants, existsSync, realpathSync } from 'node:fs';
+import { constants, existsSync, readlinkSync, realpathSync } from 'node:fs';
 import {
   chmod,
   copyFile,
@@ -93,23 +93,42 @@ const packagesReason: PathGuard = (path) =>
 /** A path as {@link HOST_SETTINGS_FILE} is written, whatever its case (one file on macOS and Windows). */
 const comparable = (path: string) => path.replaceAll('\\', '/').toLowerCase();
 
+/** How many links the system follows on one path (Linux's limit). */
+const MAX_LINKS = 40;
+
 /**
- * Where the host's settings are, as {@link comparable} paths: by their name, and where links on the
- * way (`.nanoforge` kept in another folder) really put them.
+ * Where the host's settings are, as {@link comparable} paths: their name, then each place a link on
+ * the way (`.nanoforge` kept in another folder) puts them, even one that does not exist yet.
  */
-const hostSettingsFiles = (root: string): readonly string[] => {
-  for (let folder = HOST_SETTINGS_FILE; folder !== '.'; folder = dirname(folder)) {
-    try {
-      const real = relative(realpathSync(root), realpathSync(join(root, folder)));
-      return [HOST_SETTINGS_FILE, comparable(real + HOST_SETTINGS_FILE.slice(folder.length))];
-    } catch {
-      /** Not there yet: where its folder is, then. */
-    }
+const hostSettingsFiles = (realRoot: string): readonly string[] => {
+  const files = [HOST_SETTINGS_FILE];
+  let file: string | undefined = join(realRoot, HOST_SETTINGS_FILE);
+  while (file && files.length <= MAX_LINKS) {
+    file = followFirstLink(file, realRoot);
+    if (file) files.push(comparable(relative(realRoot, file)));
   }
-  return [HOST_SETTINGS_FILE];
+  return files;
 };
 
-/** {@link PathGuard} of a guest of a shared editor: the host's settings are not its to see. */
+/**
+ * An absolute path once the first link on its way is followed; nothing without a link. `realRoot`
+ * has none on its own way.
+ */
+const followFirstLink = (path: string, realRoot: string): string | undefined => {
+  const names = path.split(sep);
+  const known = path.startsWith(`${realRoot}${sep}`) ? realRoot.split(sep).length : 1;
+  for (let count = known + 1; count <= names.length; count++) {
+    const at = names.slice(0, count).join(sep);
+    try {
+      return resolve(dirname(at), readlinkSync(at), ...names.slice(count));
+    } catch (error) {
+      if (errno(error) === 'ENOENT') return undefined;
+    }
+  }
+  return undefined;
+};
+
+/** Why a guest of a shared editor can't reach a path: the host's settings are not its to see. */
 const hostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
   const compared = comparable(path);
   const kept = files.some(
@@ -125,7 +144,7 @@ const hostSettingsReason = (path: string, files: readonly string[]): string | un
     : undefined;
 };
 
-/** {@link PathGuard} of a guest: the `.gitignore` keeps the host's settings out of the repository. */
+/** Why a guest can't change a path: the `.gitignore` keeps the host's settings out of git. */
 const settingsIgnoreReason = (path: string, files: readonly string[]): string | undefined => {
   const compared = comparable(path);
   return files.some((file) => `${compared}/`.startsWith(`${dirname(file)}/.gitignore/`))
@@ -134,8 +153,8 @@ const settingsIgnoreReason = (path: string, files: readonly string[]): string | 
 };
 
 /**
- * {@link PathGuard} refusing a guest to move, copy or replace a folder with the host's settings in
- * it, or their `.gitignore`.
+ * Why a guest can't move, copy or replace a path: a folder with the host's settings in it, or their
+ * `.gitignore`.
  */
 const holdsHostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
   const compared = comparable(path);
@@ -161,8 +180,8 @@ const CHANGES = new KeyedMutex();
 /** File operations of one project, jailed to its root. */
 export class ProjectFileSystem {
   readonly jail: PathJail;
-  /** Key of the project in {@link CHANGES}: its real root, the same for every instance on it. */
-  private readonly _changesKey: string;
+  /** Also the key of the project in {@link CHANGES}, the same for every instance on it. */
+  private readonly _realRoot: string;
   private readonly _hashes: FileHashes;
   private _ignore: { mtime: number; rules: Ignore } | undefined;
   private _forGuests: ProjectFileSystem | undefined;
@@ -180,10 +199,10 @@ export class ProjectFileSystem {
     this.jail = new PathJail(
       root,
       _guest
-        ? (path) => gitReason(path) ?? hostSettingsReason(path, hostSettingsFiles(root))
+        ? (path) => gitReason(path) ?? hostSettingsReason(path, hostSettingsFiles(this._realRoot))
         : gitReason,
     );
-    this._changesKey = (() => {
+    this._realRoot = (() => {
       try {
         return realpathSync(root);
       } catch {
@@ -200,7 +219,7 @@ export class ProjectFileSystem {
 
   /** Whether a path is kept from whoever these files are for. */
   isKeptBack(path: string): boolean {
-    return this._guest && hostSettingsReason(path, hostSettingsFiles(this.root)) !== undefined;
+    return this._guest && hostSettingsReason(path, hostSettingsFiles(this._realRoot)) !== undefined;
   }
 
   /** Whether `.nfignore` hides a path (directories are tested with and without a trailing /). */
@@ -261,7 +280,7 @@ export class ProjectFileSystem {
     await this.refreshIgnore();
     /** Where the folder really is: a link may lead to the one of the host's settings. */
     const realPath = relative(await realpath(this.root), real);
-    const kept = this._guest ? hostSettingsFiles(this.root) : undefined;
+    const kept = this._guest ? hostSettingsFiles(this._realRoot) : undefined;
     const entries: FileEntry[] = [];
     /** Files to hash once the walk is done, a few at a time. */
     const files: { index: number; absolute: string; info: FileVersion }[] = [];
@@ -416,10 +435,10 @@ export class ProjectFileSystem {
   mkdir(path: string): Promise<FileEntry> {
     return this._serial(async () => {
       assertWritable(path);
-      const kept = this._guest ? hostSettingsFiles(this.root) : [];
+      const kept = this._guest ? hostSettingsFiles(this._realRoot) : undefined;
       const absolute = await this.jail.resolve(
         path,
-        (real) => packagesReason(real) ?? settingsIgnoreReason(real, kept),
+        (real) => packagesReason(real) ?? (kept && settingsIgnoreReason(real, kept)),
       );
       await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
       return (await this.stat(path))!;
@@ -444,7 +463,7 @@ export class ProjectFileSystem {
     return this._serial(async () => {
       assertAccessible(from);
       assertWritable(to);
-      const kept = this._guest ? hostSettingsFiles(this.root) : undefined;
+      const kept = this._guest ? hostSettingsFiles(this._realRoot) : undefined;
       const named = await this.jail.locate(
         from,
         kept && ((path) => holdsHostSettingsReason(path, kept)),
@@ -510,7 +529,7 @@ export class ProjectFileSystem {
       assertWritable(path);
       const { target: source, real } = await this.jail.locate(path, this._moveReason);
       if (!existsSync(source)) throw notFound(path);
-      const isHostSettings = hostSettingsFiles(this.root).includes(
+      const isHostSettings = hostSettingsFiles(this._realRoot).includes(
         comparable(relative(await realpath(this.root), real)),
       );
       const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
@@ -567,10 +586,10 @@ export class ProjectFileSystem {
   /** {@link PathGuard} of an entry that moves, goes or is replaced, with all it holds. */
   private readonly _moveReason: PathGuard = (path) =>
     packagesReason(path) ??
-    (this._guest ? holdsHostSettingsReason(path, hostSettingsFiles(this.root)) : undefined);
+    (this._guest ? holdsHostSettingsReason(path, hostSettingsFiles(this._realRoot)) : undefined);
 
   private _serial<T>(task: () => Promise<T>): Promise<T> {
-    return CHANGES.run(this._changesKey, task);
+    return CHANGES.run(this._realRoot, task);
   }
 
   private async _readOne(file: ReadRequest): Promise<ReadResult> {

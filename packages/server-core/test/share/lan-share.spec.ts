@@ -428,11 +428,56 @@ describe('a local editor shared on the LAN', () => {
       fs.write({ project, path: '.nanoforge/editor/.gitignore', content }),
     ).rejects.toMatchObject(refused);
 
+    const tab = new CollabTab(rpc, pong, '.nanoforge/editor/.gitignore');
+    expect(await until(() => tab.error)).toMatchObject(refused);
+
     /** Everything else there is a guest's to edit, and git's to show. */
     await fs.write({ project, path: '.nanoforge/editor/settings.json', content });
     await expect(
       rpc.api(GitContract).show({ project, path: 'package.json', revision: 'HEAD' }),
     ).resolves.toBeNull();
+  });
+
+  it("finds the host's own settings through links that lead nowhere yet, or to other links", async () => {
+    const root = join(workspace, 'pong');
+    const project = pong;
+    const refused = { code: 'FORBIDDEN' };
+    const content = new TextEncoder().encode('{}');
+    const { rpc } = await guestOf(link);
+    await rpc.api(SessionContract).join({ name: 'Eve' });
+    const fs = rpc.api(FsContract);
+
+    rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
+    symlinkSync('conf', join(root, '.nanoforge'));
+    await expect(
+      fs.write({ project, path: 'conf/editor/local.json', content }),
+    ).rejects.toMatchObject(refused);
+
+    mkdirSync(join(root, 'conf'));
+    symlinkSync('../fake/ed', join(root, 'conf/editor'));
+    await expect(fs.write({ project, path: 'fake/ed/local.json', content })).rejects.toMatchObject(
+      refused,
+    );
+    mkdirSync(join(root, 'fake/ed'), { recursive: true });
+    symlinkSync('../../scratch/my.json', join(root, 'fake/ed/local.json'));
+    await expect(fs.write({ project, path: 'scratch/my.json', content })).rejects.toMatchObject(
+      refused,
+    );
+    for (const from of ['conf', 'fake', 'fake/ed'])
+      await expect(fs.rename({ project, from, to: 'mine' }), from).rejects.toMatchObject(refused);
+    await fs.write({ project, path: 'scratch/other.json', content });
+  });
+
+  it('ends on links that go round in circles', async () => {
+    const root = join(workspace, 'pong');
+    rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
+    symlinkSync('conf', join(root, '.nanoforge'));
+    symlinkSync('.nanoforge', join(root, 'conf'));
+    const { rpc } = await guestOf(link);
+    await rpc.api(SessionContract).join({ name: 'Eve' });
+    await expect(
+      rpc.api(FsContract).read({ project: pong, path: 'package.json' }),
+    ).resolves.toBeTruthy();
   });
 
   it('knows a guest again by its key once its session is gone, and nobody else', async () => {
