@@ -1,15 +1,12 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type Plugin, defineConfig, searchForWorkspaceRoot } from 'vite';
 
 import pkg from './package.json' with { type: 'json' };
 
 const API_PORT = Number(process.env.EDITOR_API_PORT ?? 5174);
-
-const ROOT = searchForWorkspaceRoot(process.cwd());
 
 /** Built-in plugins run as dev plugins in dev: rebuilt by `vite build --watch`, hot reloaded. */
 const PLUGINS_ROOT = join(import.meta.dirname, '../../plugins');
@@ -29,25 +26,17 @@ const editorServer = (): Plugin => {
     name: 'nanoforge-editor-server',
     apply: 'serve',
     configureServer(server) {
-      const { httpServer } = server;
-      /** Once Vite has its port: guests of a share get the page from it, through the server. */
-      httpServer?.once('listening', () => {
-        const { port } = httpServer.address() as AddressInfo;
-        child = spawn('bun', ['--watch', 'server/main.ts'], {
-          stdio: 'inherit',
-          env: {
-            ...process.env,
-            NODE_ENV: 'development',
-            PORT: String(API_PORT),
-            EDITOR_VITE_URL: `http://localhost:${port}`,
-            FS_ROOT: process.env.FS_ROOT ?? process.env.INIT_CWD ?? process.cwd(),
-            DEV_PLUGINS: [...builtInPlugins, process.env.DEV_PLUGINS ?? '']
-              .filter(Boolean)
-              .join(','),
-          },
-        });
+      child = spawn('bun', ['--watch', 'server/main.ts'], {
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          NODE_ENV: 'development',
+          PORT: String(API_PORT),
+          FS_ROOT: process.env.FS_ROOT ?? process.env.INIT_CWD ?? process.cwd(),
+          DEV_PLUGINS: [...builtInPlugins, process.env.DEV_PLUGINS ?? ''].filter(Boolean).join(','),
+        },
       });
-      httpServer?.once('close', () => child?.kill());
+      server.httpServer?.once('close', () => child?.kill());
     },
   };
 };
@@ -109,11 +98,7 @@ export default defineConfig({
   define: { __EDITOR_VERSION__: JSON.stringify(pkg.version) },
   worker: { format: 'es' },
   server: {
-    /**
-     * With what SvelteKit adds (this app's sources), only what the page is made of: guests of a
-     * share reach Vite too, and projects kept in this repository are not all shared.
-     */
-    fs: { allow: ['packages', 'node_modules'].map((folder) => join(ROOT, folder)) },
+    fs: { allow: [searchForWorkspaceRoot(process.cwd())] },
     proxy: {
       '/rpc/ws': { target: `ws://127.0.0.1:${API_PORT}`, ws: true },
       '/rpc': { target: `http://127.0.0.1:${API_PORT}` },

@@ -325,8 +325,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
 
   const handleStatic = async (request: Request, pathname: string): Promise<Response> => {
     const accept = request.headers.get('accept-encoding');
-    if (!staticJail)
-      return (await options.servePage?.(request)) ?? json(404, { error: 'Not found' });
+    if (!staticJail) return json(404, { error: 'Not found' });
     let rel: string;
     try {
       rel = decodeURIComponent(pathname.slice(1));

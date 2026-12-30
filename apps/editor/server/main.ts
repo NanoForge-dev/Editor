@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { RpcError } from '@nanoforge-dev/editor-rpc';
 import {
   type SocketData,
   createEditorServer,
@@ -29,22 +30,14 @@ const handlers = {
   },
 };
 /**
- * The page in dev, where Vite makes it: a share's guests only reach this server. Vite's own routes
- * stay out (`/__open-in-editor` opens a file on this computer). Its hot reload does not get here:
- * a guest reloads the page to see a change of the editor's code.
+ * Next to the built server, or the last build's when run from the sources (dev): Vite serves the
+ * page there, but a share's guests only reach this server, never Vite and what it can read.
  */
-const pageOf =
-  (vite: string) =>
-  async (request: Request): Promise<Response> => {
-    const { pathname, search } = new URL(request.url);
-    if (pathname.startsWith('/__')) return new Response('Not found', { status: 404 });
-    const headers = new Headers(request.headers);
-    for (const name of ['host', 'origin', 'cookie', 'connection', 'upgrade']) headers.delete(name);
-    headers.set('accept-encoding', 'identity');
-    const page = await fetch(`${vite}${pathname}${search}`, { headers, redirect: 'manual' });
-    return new Response(page.body, { status: page.status, headers: page.headers });
-  };
-const staticDir = process.env.EDITOR_STATIC_DIR ?? join(import.meta.dir, 'client');
+const staticDir =
+  process.env.EDITOR_STATIC_DIR ??
+  [join(import.meta.dir, 'client'), join(import.meta.dir, '../dist/client')].find((dir) =>
+    existsSync(dir),
+  );
 const editor = createEditorServer({
   env: {
     ...env,
@@ -57,11 +50,14 @@ const editor = createEditorServer({
       ),
   },
   version: pkg.version,
-  ...(process.env.EDITOR_VITE_URL
-    ? { servePage: pageOf(process.env.EDITOR_VITE_URL) }
-    : { staticDir }),
+  ...(staticDir && { staticDir }),
   /** A share opens the editor on its LAN address too, on a free port, until it stops. */
   listenOnLan: (hostname, fromLan) => {
+    if (!staticDir)
+      throw new RpcError(
+        'PRECONDITION_FAILED',
+        'Guests get the built editor, and there is no build yet: run "pnpm build", start the editor again, then share',
+      );
     const lan = Bun.serve<SocketData>({
       ...handlers,
       fetch: (request, bun) => {

@@ -56,7 +56,6 @@ const listener = { port: 4999, stop: vi.fn() };
 /** Marks a request as the LAN listener's, as `apps/editor/server/main.ts` does. */
 let viaLan: (request: Request) => void = () => undefined;
 const clients: RpcClient[] = [];
-const servePage = vi.fn(() => Promise.resolve(new Response('the page')));
 
 /** The cookie a response sets, as a request sends it back. */
 const cookieOf = (response: Response | undefined, name: string) =>
@@ -121,7 +120,6 @@ beforeAll(() => {
   editor = createEditorServer({
     env,
     version: '0.0.0-test',
-    servePage,
     listenOnLan: (_hostname, fromLan) => {
       viaLan = fromLan;
       return listener;
@@ -187,14 +185,6 @@ describe('a local editor shared on the LAN', () => {
     /** A local proxy or a tunnel brings guests from loopback: the token is asked there too. */
     expect((await call(TEST_ORIGIN, 'session.info', null))?.status).toBe(401);
     expect((await visit(`${LAN}/project/${pong}`))?.status).toBe(401);
-  });
-
-  it('gives the page to guests with the link only, from the dev server too', async () => {
-    const page = `${LAN}/project/${pong}`;
-    expect((await visit(page))?.status).toBe(401);
-    expect(servePage).not.toHaveBeenCalled();
-    const { token } = await guestOf(link);
-    expect(await (await visit(page, token))?.text()).toBe('the page');
   });
 
   it('lets a guest with the link join the shared project under its name', async () => {

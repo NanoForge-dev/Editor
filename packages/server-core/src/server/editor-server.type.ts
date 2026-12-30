@@ -32,10 +32,8 @@ export type Upgrade = (
 export interface EditorServerOptions {
   env: EditorEnv;
   version: string;
-  /** Built SPA (index.html + assets). Omitted in dev, where Vite serves the UI. */
+  /** Built SPA (index.html + assets). Omitted in dev before the first build (Vite serves the UI). */
   staticDir?: string;
-  /** Answers the page and its files when there is no `staticDir` (the dev server's Vite). */
-  servePage?: (request: Request) => Promise<Response>;
   fetch?: typeof fetch;
   logger?: LoggerService;
   /**
