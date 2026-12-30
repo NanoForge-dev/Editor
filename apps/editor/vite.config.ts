@@ -110,7 +110,15 @@ export default defineConfig({
     fs: {
       allow: [searchForWorkspaceRoot(process.cwd())],
       /** Vite's own list, and the settings of the host in a project kept in this repository. */
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.nanoforge/**'],
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem,key,p12,pfx,cer,der}',
+        '.npmrc',
+        '.yarnrc.yml',
+        '**/.git/**',
+        '**/.nanoforge/**',
+      ],
     },
     proxy: {
       '/rpc/ws': { target: `ws://127.0.0.1:${API_PORT}`, ws: true },
