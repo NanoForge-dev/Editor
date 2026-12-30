@@ -97,12 +97,18 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     stop are host-only (`requireHost`). Guest status is decided at the gate, for the request
     (a share that stops while its body comes in leaves it a guest), and sockets opened before
     the share close when it starts, like guests' when it stops. A guest's `projectLocal` settings
-    are kept in `DATA_DIR` under its own user: the project's `local.json` is the host's. The second listener rather than
+    are kept in `DATA_DIR/settings/guests` under its own user: the project's `local.json` is the
+    host's, and the server refuses it to guests, whatever path or link leads to it
+    (`ProjectFileSystem.forGuests`). This keeps the host's settings out of a guest's way; it is
+    no wall against one who edits code the host plays. A guest's id is a hash of a secret its
+    browser keeps (the `nf_editor_guest` cookie, 30 days): sessions live in memory, and the guest
+    finds its settings again after a restart. Settings no guest used for 30 days go when the
+    server starts. The second listener rather than
     a non-loopback `HOST`: the user chose, for #365, a share started from the editor's UI, with
     no restart.
 - **Identity.**
   - ONLINE uses the API user (`id`, `name`). In LOCAL, the host is the OS user, and a guest picks a
-    display name when it joins, kept in its session.
+    display name when it joins, kept in its session; its id comes from its browser's secret.
   - **The server stamps** the author on every relayed change and the user on every presence
     entry. Clients never send them.
   - Presence and Yjs clients are keyed per tab (the Yjs client id), and grouped by user in the

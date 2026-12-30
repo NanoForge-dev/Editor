@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +13,13 @@ import { describe, expect, it } from 'vitest';
 import { ApiClient } from '../../src/api/api-client';
 import { loadEnv } from '../../src/env/load-env';
 import type { Session } from '../../src/session/session-store';
-import { ApiAccountBackend, FileAccountBackend } from '../../src/settings/account-backends';
+import {
+  ApiAccountBackend,
+  FileAccountBackend,
+  GUEST_SETTINGS_TTL_MS,
+  ProjectLocalSettingsStore,
+  purgeGuestSettings,
+} from '../../src/settings/account-backends';
 import { createMockApi } from '../mocks/nanoforge-api';
 
 const session = (tokens: Session['tokens'] = null): Session => ({
@@ -58,6 +71,51 @@ describe('FileAccountBackend', () => {
     await expect(backend().put(session(), null, values)).rejects.toMatchObject({
       code: 'PAYLOAD_TOO_LARGE',
     });
+  });
+});
+
+describe('settings of the guests of a shared editor', () => {
+  it('go once they are not back for a while, and nobody else’s do', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'nf-settings-'));
+    const env = loadEnv({ DATA_DIR: dataDir });
+    const accounts = new FileAccountBackend(env);
+    const projects = new ProjectLocalSettingsStore(env);
+    const of = (id: string, guest: boolean): Session => ({
+      ...session(),
+      user: { id, name: id },
+      guest,
+    });
+    const [gone, back, user] = [of('gone', true), of('back', true), of('user', false)];
+    for (const each of [gone, back, user]) {
+      await accounts.put(each, null, { 'editor.fontSize': 14 });
+      await projects.put(each, 'project-1', { 'layout.current': each.user!.id });
+    }
+    const files = () =>
+      readdirSync(dataDir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name));
+    const old = new Date(Date.now() - GUEST_SETTINGS_TTL_MS - 60_000);
+    for (const file of files()) utimesSync(file, old, old);
+    /** A guest that reads its settings is back. */
+    await accounts.get(back);
+    await projects.get(back, 'project-1');
+
+    await purgeGuestSettings(dataDir);
+    expect(await accounts.get(gone)).toEqual({ revision: null, values: {} });
+    expect(await projects.get(gone, 'project-1')).toEqual({});
+    for (const kept of [back, user]) {
+      expect((await accounts.get(kept)).values).toEqual({ 'editor.fontSize': 14 });
+      expect(await projects.get(kept, 'project-1')).toEqual({ 'layout.current': kept.user!.id });
+    }
+    expect(files()).toHaveLength(4);
+    /** The folder of the one that went, too. */
+    expect(readdirSync(join(dataDir, 'settings/guests/project-local'))).toHaveLength(1);
+  });
+
+  it('has nothing to purge before the first guest', async () => {
+    await expect(
+      purgeGuestSettings(mkdtempSync(join(tmpdir(), 'nf-settings-'))),
+    ).resolves.toBeUndefined();
   });
 });
 

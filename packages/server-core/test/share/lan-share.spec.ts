@@ -1,4 +1,13 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import type * as Os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -243,6 +252,112 @@ describe('a local editor shared on the LAN', () => {
       code: 'NOT_FOUND',
     });
     await expect(read(early.rpc)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+
+  it("keeps the host's own settings from guests, however they reach for them", async () => {
+    const LOCAL = '.nanoforge/editor/local.json';
+    const root = join(workspace, 'pong');
+    const secret = '{ "runtime.env": { "KEY": "of the host" } }\n';
+    mkdirSync(join(root, '.nanoforge/editor'), { recursive: true });
+    writeFileSync(join(root, LOCAL), secret);
+    writeFileSync(join(root, '.nanoforge/editor/settings.json'), '{}\n');
+    symlinkSync('.nanoforge/editor', join(root, 'linked'));
+    symlinkSync(LOCAL, join(root, 'linked.json'));
+    symlinkSync('.nanoforge', join(root, 'hop'));
+    const { token } = await guestOf(link);
+    const joined = await call(LAN, 'session.join', { name: 'Eve' }, token);
+    const cookies = `${token}; ${cookieOf(joined, 'nf_editor_session')}`;
+    const rpc = client(cookies, LAN);
+    const fs = rpc.api(FsContract);
+    const project = pong;
+    const refused = { code: 'FORBIDDEN' };
+    const content = new TextEncoder().encode('{}');
+    /** The host has it open, unsaved text included: the guest can't join that doc either. */
+    const hosts = new CollabTab(host, pong, LOCAL);
+    await hosts.ready();
+
+    for (const path of [
+      LOCAL,
+      '.nanoforge/Editor/LOCAL.json',
+      'linked/local.json',
+      'hop/editor/local.json',
+      'linked.json',
+    ]) {
+      await expect(fs.read({ project, path }), path).rejects.toMatchObject(refused);
+      await expect(fs.stat({ project, path }), path).rejects.toMatchObject(refused);
+      await expect(fs.write({ project, path, content }), path).rejects.toMatchObject(refused);
+      await expect(fs.copy({ project, from: path, to: 'mine.json' }), path).rejects.toMatchObject(
+        refused,
+      );
+      expect((await fs.readMany({ project, files: [{ path }] })).files, path).toMatchObject([
+        { error: refused },
+      ]);
+      const tab = new CollabTab(rpc, pong, path);
+      expect(await until(() => tab.error), path).toMatchObject(refused);
+      expect((await visit(`${LAN}/files/${pong}/${path}`, cookies))?.status, path).toBe(404);
+    }
+    for (const path of [LOCAL, '.nanoforge/editor', '.nanoforge', 'hop/editor']) {
+      await expect(fs.delete({ project, path }), path).rejects.toMatchObject(refused);
+      await expect(fs.rename({ project, from: path, to: 'moved' }), path).rejects.toMatchObject(
+        refused,
+      );
+      await expect(fs.copy({ project, from: path, to: 'copied' }), path).rejects.toMatchObject(
+        refused,
+      );
+    }
+    /** Nor replaced, by a folder that holds a file of that name. */
+    await fs.write({ project, path: 'fake/editor/local.json', content });
+    await expect(
+      fs.copy({ project, from: 'fake', to: '.nanoforge', overwrite: true }),
+    ).rejects.toMatchObject(refused);
+
+    /** Not listed, in a zip neither; the project's shared settings are. */
+    for (const path of ['.nanoforge', 'linked', '']) {
+      const names = (await fs.list({ project, path, recursive: true })).map((entry) => entry.path);
+      expect(names.filter((name) => /(editor|linked)\/local\.json$/.test(name))).toEqual(
+        path === '' ? ['fake/editor/local.json'] : [],
+      );
+    }
+    const zip = await visit(`${LAN}/files/${pong}/.nanoforge?download`, cookies);
+    const zipped = Buffer.from(await zip!.arrayBuffer()).toString('latin1');
+    expect(zipped).toContain('editor/settings.json');
+    expect(zipped).not.toContain('local.json');
+    await expect(
+      fs.read({ project, path: '.nanoforge/editor/settings.json' }),
+    ).resolves.toBeTruthy();
+
+    expect(readFileSync(join(root, LOCAL), 'utf8')).toBe(secret);
+    for (const path of ['mine.json', 'moved', 'copied'])
+      expect(existsSync(join(root, path)), path).toBe(false);
+    expect(
+      new TextDecoder().decode((await host.api(FsContract).read({ project, path: LOCAL })).content),
+    ).toBe(secret);
+    hosts.close();
+    for (const path of ['linked', 'linked.json', 'hop', 'fake', '.nanoforge'])
+      rmSync(join(root, path), { recursive: true, force: true });
+  });
+
+  it('knows a guest again by its key once its session is gone, and nobody else', async () => {
+    const { token } = await guestOf(link);
+    const idOf = async (response: Response | undefined) =>
+      (await response!.json()) as { result?: { id: string }; id?: string };
+    const joined = await call(LAN, 'session.join', { name: 'Ada' }, token);
+    const key = cookieOf(joined, 'nf_editor_guest');
+    const first = await idOf(joined);
+    /** As after a restart: no session, the key only. */
+    const back = await call(LAN, 'session.join', { name: 'Ada' }, `${token}; ${key}`);
+    expect(await idOf(back)).toEqual(first);
+    expect(cookieOf(back, 'nf_editor_guest')).toBe(key);
+    /** The others see the id: it is not the key, and does not work as one. */
+    expect(JSON.stringify(first)).not.toContain(key.split('=')[1]);
+    const id = /guest-\w+/.exec(JSON.stringify(first))![0];
+    const posing = await call(
+      LAN,
+      'session.join',
+      { name: 'Ada' },
+      `${token}; nf_editor_guest=${id}`,
+    );
+    expect(JSON.stringify(await idOf(posing))).not.toContain(id);
   });
 
   it('refuses a guest another project, opening and trusting folders, and git', async () => {

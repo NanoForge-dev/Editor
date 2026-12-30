@@ -12,8 +12,9 @@ export const implementCollabRpc = (
 ): Disposable =>
   router.implement(CollabContract, {
     methods: {
-      unsavedTexts: ({ project }, { session }) => collab.of(session, project).unsavedTexts(),
-      recoverText: ({ project, id }, { session }) => collab.of(session, project).recoverText(id),
+      unsavedTexts: ({ project }, { session }) => collab.of(session, project).unsavedTexts(session),
+      recoverText: ({ project, id }, { session }) =>
+        collab.of(session, project).recoverText(session, id),
       openElsewhere: ({ project, paths }, { session }) =>
         collab.of(session, project).openElsewhere(session, paths),
     },

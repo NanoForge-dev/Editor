@@ -5,7 +5,7 @@ import type { Logger } from '@nanoforge-dev/editor-kernel';
 import type { FileEntry, UnsavedText } from '@nanoforge-dev/editor-protocol';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
-import { TRASH_DIR, TRASH_TTL_MS } from '../fs/fs-service';
+import { type ProjectFileSystem, TRASH_DIR, TRASH_TTL_MS } from '../fs/fs-service';
 import type { OpenProject } from '../project/project-registry';
 import { type DocPlace, type DocStore, UnreadableDocError } from './doc-store';
 import { type DiskText, MAX_DOC_BYTES, SharedDoc } from './shared-doc';
@@ -121,10 +121,11 @@ export class ProjectDocs {
     return found;
   }
 
-  async recoverText(id: string): Promise<FileEntry> {
+  /** Writes a kept text back, through the files of the one who asks. */
+  async recoverText(id: string, files: ProjectFileSystem): Promise<FileEntry> {
     const kept = this._store.readUnsaved(id);
     if (!kept) throw new RpcError('NOT_FOUND', 'This text is no longer kept');
-    const entry = await this._project.fs.write(kept.path, kept.text, { expectedHash: null });
+    const entry = await files.write(kept.path, kept.text, { expectedHash: null });
     this._store.removeUnsaved(id);
     return entry;
   }

@@ -11,7 +11,7 @@ import type {
 } from '@nanoforge-dev/editor-protocol';
 import { RpcError, type StreamSink } from '@nanoforge-dev/editor-rpc';
 
-import { TRASH_DIR } from '../fs/fs-service';
+import { type ProjectFileSystem, TRASH_DIR } from '../fs/fs-service';
 import type { OpenProject } from '../project/project-registry';
 import type { Session } from '../session/session-store';
 import { authorOf, sendTo } from './author';
@@ -62,6 +62,7 @@ export class CollabProject implements Disposable {
     readonly project: OpenProject,
     store: DocStore,
     private readonly _run: <T>(task: () => Promise<T>) => Promise<T>,
+    private readonly _filesOf: (session: Session) => ProjectFileSystem,
     private readonly _logger: Logger,
   ) {
     this._watching = project.watcher.onDidChange((changes) => this._onDiskChanges(changes));
@@ -74,6 +75,8 @@ export class CollabProject implements Disposable {
    */
   join(session: Session, path: string, sink: DocumentSink, check: () => void): Promise<() => void> {
     return this._run(async () => {
+      /** Even when its doc is in use: the one who opened it may reach more files. */
+      await this._filesOf(session).assertWritable(path);
       const channel = this._channels.get(path) ?? {
         doc: await this._docs.load(path),
         members: new Set<DocumentMember>(),
@@ -105,7 +108,7 @@ export class CollabProject implements Disposable {
   rename(session: Session, from: string, to: string, overwrite: boolean): Promise<FileEntry> {
     const author = authorOf(session);
     return this._run(async () => {
-      const entry = await this.project.fs.rename(from, to, overwrite);
+      const entry = await this._filesOf(session).rename(from, to, overwrite);
       if (from === to) return entry;
       this._docs.move({ place: 'docs', path: from }, { place: 'docs', path: to });
       this._close(to, () => ({ type: 'deleted', author }));
@@ -119,7 +122,7 @@ export class CollabProject implements Disposable {
   delete(session: Session, path: string): Promise<{ trashPath: string }> {
     const author = authorOf(session);
     return this._run(async () => {
-      const deleted = await this.project.fs.delete(path);
+      const deleted = await this._filesOf(session).delete(path);
       const inTrash = deleted.trashPath.slice(TRASH_DIR.length + 1);
       this._docs.move({ place: 'docs', path }, { place: 'trash', path: inTrash });
       this._close(path, () => ({ type: 'deleted', author }));
@@ -129,9 +132,9 @@ export class CollabProject implements Disposable {
   }
 
   /** Brings an entry back from the trash, with its docs. */
-  restore(trashPath: string, to: string): Promise<FileEntry> {
+  restore(session: Session, trashPath: string, to: string): Promise<FileEntry> {
     return this._run(async () => {
-      const entry = await this.project.fs.restore(trashPath, to);
+      const entry = await this._filesOf(session).restore(trashPath, to);
       const inTrash = trashPath.slice(TRASH_DIR.length + 1);
       this._docs.move({ place: 'trash', path: inTrash }, { place: 'docs', path: to });
       this._close(to, () => ({ type: 'deleted', author: null }));
@@ -141,12 +144,15 @@ export class CollabProject implements Disposable {
   }
 
   /** The unsaved texts of files gone from the disk, those gone while nobody had them open too. */
-  unsavedTexts(): Promise<UnsavedText[]> {
-    return this._run(() => this._docs.unsavedTexts((path) => this._channels.has(path)));
+  async unsavedTexts(session: Session): Promise<UnsavedText[]> {
+    const texts = await this._run(() =>
+      this._docs.unsavedTexts((path) => this._channels.has(path)),
+    );
+    return texts.filter(({ path }) => !this._filesOf(session).isKeptBack(path));
   }
 
-  recoverText(id: string): Promise<FileEntry> {
-    return this._run(() => this._docs.recoverText(id));
+  recoverText(session: Session, id: string): Promise<FileEntry> {
+    return this._run(() => this._docs.recoverText(id, this._filesOf(session)));
   }
 
   /** The files at `paths`, or under them, that other sessions have open. */

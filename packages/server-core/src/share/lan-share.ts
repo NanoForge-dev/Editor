@@ -1,10 +1,12 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 
 import type { User } from '@nanoforge-dev/editor-protocol';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
 import type { EditorEnv } from '../env/editor-env.type';
+import type { ProjectFileSystem } from '../fs/fs-service';
+import type { OpenProject } from '../project/project-registry';
 import {
   type LinkRefusal,
   launchTokenCheck,
@@ -13,6 +15,7 @@ import {
   sameToken,
 } from '../server/launch-token';
 import type { Session, SessionStore } from '../session/session-store';
+import { shortHash } from '../util/hash';
 
 /** A listener the editor opened on the LAN for a share. */
 export interface LanListener {
@@ -125,6 +128,11 @@ export class LanShare {
     return session.user !== null && this.active && this._projects.has(projectId);
   }
 
+  /** The files of a project, as the session may reach them: a guest's leave the host's settings out. */
+  files(session: Session, project: OpenProject): ProjectFileSystem {
+    return this.isGuest(session) ? project.fs.forGuests : project.fs;
+  }
+
   /** Throws FORBIDDEN for a guest: `what` stays with the host. */
   requireHost(session: Session, what: string): void {
     if (this.isGuest(session))
@@ -142,12 +150,16 @@ export class LanShare {
     session.user = null;
   }
 
-  /** A guest takes a display name; the id it was given first stays. */
-  join(session: Session, name: string): User {
+  /**
+   * A guest takes a display name; the id it was given first stays. The id comes from `key`, a
+   * secret its browser keeps (`GUEST_COOKIE`): after a restart, with the sessions gone, it is the
+   * same guest with its settings. Everyone sees the id, and none finds the key from it.
+   */
+  join(session: Session, name: string, key: string): User {
     if (session.mode !== 'OFFLINE' || !this.isGuest(session))
       throw new RpcError('FORBIDDEN', 'Only a guest of a shared editor joins with a name');
     this.admit(session);
-    session.user = { id: session.user?.id ?? `guest-${randomUUID()}`, name };
+    session.user = { id: session.user?.id ?? `guest-${shortHash(key, 32)}`, name };
     return session.user;
   }
 

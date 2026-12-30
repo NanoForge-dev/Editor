@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { type Disposable, DisposableStore, type Logger } from '@nanoforge-dev/editor-kernel';
 import { RpcError } from '@nanoforge-dev/editor-rpc';
 
-import type { ProjectRegistry } from '../project/project-registry';
+import type { ProjectFileSystem } from '../fs/fs-service';
+import type { OpenProject, ProjectRegistry } from '../project/project-registry';
 import type { Session, SessionStore } from '../session/session-store';
 import { KeyedMutex } from '../util/keyed-mutex';
 import { CollabProject, type DocumentSink } from './collab-project';
@@ -15,6 +16,8 @@ export interface CollabServiceOptions {
   readonly dataDir: string;
   readonly projects: ProjectRegistry;
   readonly sessions: SessionStore;
+  /** The files of a project, as a session may reach them. */
+  readonly files: (session: Session, project: OpenProject) => ProjectFileSystem;
   /** False: nobody joins a doc or the presence. File operations still go through. */
   readonly enabled: boolean;
   readonly logger: Logger;
@@ -49,6 +52,7 @@ export class CollabService implements Disposable {
         project,
         new DocStore(join(this._options.dataDir, 'collab', id)),
         (task) => this._files.run(id, task),
+        (each) => this._options.files(each, project),
         this._options.logger,
       );
       this._projects.set(id, collab);

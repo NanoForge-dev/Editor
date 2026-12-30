@@ -6,6 +6,8 @@ export interface RequestContext {
   readonly session: Session;
   /** The user the calling page was opened by, when it says so (`USER_HEADER`). */
   readonly pageUser?: string;
+  /** The secret of a guest its browser kept (`GUEST_COOKIE`). */
+  readonly guestKey?: string | undefined;
   /** `Set-Cookie` values to add to the HTTP response (ignored over WebSocket). */
   readonly responseCookies: string[];
 }

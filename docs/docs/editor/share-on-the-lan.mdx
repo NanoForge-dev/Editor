@@ -32,11 +32,12 @@ A guest opens the link, picks a name (1 to 40 characters, no control characters)
 - use the panels, **Play** and package installs of a shared project;
 - read the project's Git state (changes, history, branches).
 
-A guest's panels, open tabs and **Project (only me)** settings are their own: yours don't change.
+A guest's panels, open tabs and **Project (only me)** settings are their own: yours don't change, and the file that holds them (`.nanoforge/editor/local.json`) is not shown to guests. The editor keeps a guest's settings on your computer, for the browser they joined with: they find them again after you restart the editor or share again from the same address. They are removed when the editor starts, once the guest has not been back for 30 days.
 
 A guest can't:
 
 - reach a project you did not share;
+- open, change, move or download your own settings of the project, nor the folder that holds them;
 - open or locate another folder, **Trust this folder**, or create a project;
 - change the Git repository or call a remote (commit, pull, push, branches, stashes), reveal a file in your file manager, or change the plugins of your computer;
 - use the server side of plugins, which runs with your rights: a panel that needs it does not work for guests;

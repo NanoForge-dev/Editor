@@ -9,6 +9,8 @@ import type { EditorEnv } from '../env/editor-env.type';
 import { parseCookies, serializeCookie, sign, unsign } from './cookies';
 
 export const SESSION_COOKIE = 'nf_editor_session';
+/** The secret a guest of a shared local editor is known by, over restarts (`LanShare.join`). */
+export const GUEST_COOKIE = 'nf_editor_guest';
 /** Set by the NanoForge projects website (shared parent domain) in ONLINE mode. */
 export const ACCESS_TOKEN_COOKIE = 'accessToken';
 export const REFRESH_TOKEN_COOKIE = 'refreshToken';

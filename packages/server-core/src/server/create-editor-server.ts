@@ -33,6 +33,7 @@ import { type RequestContext, authorize } from '../session/auth';
 import { parseCookies, serializeCookie } from '../session/cookies';
 import {
   ACCESS_TOKEN_COOKIE,
+  GUEST_COOKIE,
   REFRESH_TOKEN_COOKIE,
   type Session,
   SessionStore,
@@ -41,6 +42,7 @@ import {
   ApiAccountBackend,
   FileAccountBackend,
   ProjectLocalSettingsStore,
+  purgeGuestSettings,
 } from '../settings/account-backends';
 import { LanShare } from '../share/lan-share';
 import type { EditorServer, EditorServerOptions } from './editor-server.type';
@@ -89,6 +91,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
       dataDir: env.dataDir,
       projects,
       sessions,
+      files: (session, project) => share.files(session, project),
       enabled: options.sharedEditing ?? env.mode === 'OFFLINE',
       logger: logs.getLogger('collab'),
     }),
@@ -151,13 +154,15 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
         error: `A call carries ${Math.round(MAX_RPC_BODY_BYTES / 1024 / 1024)} MiB at most`,
       });
     const cookie = request.headers.get('cookie');
-    const before = parseCookies(cookie)[ACCESS_TOKEN_COOKIE];
+    const cookies = parseCookies(cookie);
+    const before = cookies[ACCESS_TOKEN_COOKIE];
     const { session, setCookies } = await sessions.resolve(cookie);
     share.admit(session, request);
     const userId = session.user?.id;
     const context: RequestContext = {
       session,
       pageUser: request.headers.get(USER_HEADER) ?? undefined,
+      guestKey: cookies[GUEST_COOKIE],
       responseCookies: [],
     };
     const result = await router.handle(path, body, context, request.signal);
@@ -268,8 +273,10 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     try {
       const path = rest.map(decodeURIComponent).join('/');
       const project = projects.get(session, projectId);
-      const entry = await project.fs.stat(path);
-      if (!entry || (path && project.fs.isIgnored(path, entry.kind === 'directory'))) {
+      const files = share.files(session, project);
+      const entry = await files.stat(path);
+      await files.refreshIgnore();
+      if (!entry || (path && files.isIgnored(path, entry.kind === 'directory'))) {
         return json(404, { error: 'Not found' });
       }
       const name = path.split('/').at(-1) || project.name;
@@ -277,7 +284,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
         `attachment; filename="${file.replace(/["\\\r\n]/g, '_')}"`;
       if (entry.kind === 'directory') {
         if (!download) return json(400, { error: 'Folders can only be downloaded' });
-        const archive = await archiveFolder(project.fs, path);
+        const archive = await archiveFolder(files, path);
         return new Response(archive, {
           headers: {
             'content-type': 'application/zip',
@@ -293,7 +300,7 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
           status: 304,
           headers: { etag, 'cache-control': 'no-cache', 'content-security-policy': 'sandbox' },
         });
-      const response = await fileResponse(await project.fs.jail.resolve(path), 'no-cache');
+      const response = await fileResponse(await files.jail.resolve(path), 'no-cache');
       if (!response) return json(404, { error: 'Not found' });
       if (etag) response.headers.set('etag', etag);
       response.headers.set('content-security-policy', 'sandbox');
@@ -367,6 +374,9 @@ export const createEditorServer = (options: EditorServerOptions): EditorServer =
     share,
 
     async start() {
+      await purgeGuestSettings(env.dataDir).catch((error: unknown) =>
+        logger.warn('Could not remove the settings of past guests', error),
+      );
       for (const plugin of await plugins.list()) {
         if (plugin.manifest?.entry.server) await serverPlugins.activate(plugin);
       }

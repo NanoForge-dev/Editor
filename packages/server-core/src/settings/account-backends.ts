@@ -1,5 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { Emitter, type Event } from '@nanoforge-dev/editor-kernel';
@@ -22,6 +32,39 @@ export interface AccountSettingsBackend {
   get(session: Session): Promise<AccountSettingsDocument>;
   put(session: Session, baseRevision: string | null, values: Values): Promise<{ revision: string }>;
 }
+
+/** The settings of a guest of a shared editor go once it did not come back for this long. */
+export const GUEST_SETTINGS_TTL_MS = 30 * 24 * 3600 * 1000;
+
+const guestsDir = (dataDir: string) => join(dataDir, 'settings', 'guests');
+
+/** Where a kind of settings is for a session: guests' are apart, as they don't stay for ever. */
+const settingsDir = (env: EditorEnv, session: Session, kind: string) =>
+  session.guest ? join(guestsDir(env.dataDir), kind) : join(env.dataDir, 'settings', kind);
+
+/** A guest that reads its settings is still there: they stay for another while. */
+const keepGuestFile = async (session: Session, file: string): Promise<void> => {
+  if (!session.guest) return;
+  const now = new Date();
+  await utimes(file, now, now).catch(() => undefined);
+};
+
+/** Removes the settings of guests not seen for {@link GUEST_SETTINGS_TTL_MS}. */
+export const purgeGuestSettings = async (dataDir: string, now = Date.now()): Promise<void> => {
+  const purge = async (folder: string): Promise<void> => {
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        await purge(path);
+        /** Only when nothing is left in it. */
+        await rmdir(path).catch(() => undefined);
+      } else if (now - (await stat(path)).mtimeMs > GUEST_SETTINGS_TTL_MS)
+        await rm(path, { force: true });
+    }
+  };
+  await purge(guestsDir(dataDir));
+};
 
 const userOf = (session: Session) => {
   if (!session.user) throw new RpcError('UNAUTHORIZED', 'Not signed in');
@@ -82,8 +125,10 @@ export class FileAccountBackend implements AccountSettingsBackend {
 
   constructor(private readonly _env: EditorEnv) {}
 
-  get(session: Session): Promise<AccountSettingsDocument> {
-    return this._read(this._file(userOf(session).id));
+  async get(session: Session): Promise<AccountSettingsDocument> {
+    const file = this._file(session);
+    await keepGuestFile(session, file);
+    return this._read(file);
   }
 
   async put(
@@ -93,7 +138,7 @@ export class FileAccountBackend implements AccountSettingsBackend {
   ): Promise<{ revision: string }> {
     const user = userOf(session);
     checkLimits(values);
-    const file = this._file(user.id);
+    const file = this._file(session);
     return this._mutex.run(file, async () => {
       const current = await this._read(file);
       if (current.revision !== baseRevision) throw conflict(current);
@@ -104,8 +149,9 @@ export class FileAccountBackend implements AccountSettingsBackend {
     });
   }
 
-  private _file(userId: string): string {
-    return join(this._env.dataDir, 'settings', 'accounts', `${shortHash(userId)}.json`);
+  private _file(session: Session): string {
+    const name = `${shortHash(userOf(session).id)}.json`;
+    return join(settingsDir(this._env, session, 'accounts'), name);
   }
 
   private async _read(file: string): Promise<AccountSettingsDocument> {
@@ -167,7 +213,9 @@ export class ProjectLocalSettingsStore {
   constructor(private readonly _env: EditorEnv) {}
 
   async get(session: Session, projectId: string): Promise<Values> {
-    return ((await readJson(this._file(session, projectId))) as Values | undefined) ?? {};
+    const file = this._file(session, projectId);
+    await keepGuestFile(session, file);
+    return ((await readJson(file)) as Values | undefined) ?? {};
   }
 
   async put(session: Session, projectId: string, values: Values): Promise<void> {
@@ -180,6 +228,6 @@ export class ProjectLocalSettingsStore {
 
   private _file(session: Session, projectId: string): string {
     const user = shortHash(userOf(session).id);
-    return join(this._env.dataDir, 'settings', 'project-local', user, `${projectId}.json`);
+    return join(settingsDir(this._env, session, 'project-local'), user, `${projectId}.json`);
   }
 }
