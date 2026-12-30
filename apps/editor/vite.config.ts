@@ -1,6 +1,7 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type Plugin, defineConfig, searchForWorkspaceRoot } from 'vite';
 
@@ -26,18 +27,25 @@ const editorServer = (): Plugin => {
     name: 'nanoforge-editor-server',
     apply: 'serve',
     configureServer(server) {
-      child = spawn('bun', ['--watch', 'server/main.ts'], {
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          NODE_ENV: 'development',
-          PORT: String(API_PORT),
-          EDITOR_NO_STATIC: '1',
-          FS_ROOT: process.env.FS_ROOT ?? process.env.INIT_CWD ?? process.cwd(),
-          DEV_PLUGINS: [...builtInPlugins, process.env.DEV_PLUGINS ?? ''].filter(Boolean).join(','),
-        },
+      const { httpServer } = server;
+      /** Once Vite has its port: guests of a share get the page from it, through the server. */
+      httpServer?.once('listening', () => {
+        const { port } = httpServer.address() as AddressInfo;
+        child = spawn('bun', ['--watch', 'server/main.ts'], {
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            NODE_ENV: 'development',
+            PORT: String(API_PORT),
+            EDITOR_VITE_URL: `http://localhost:${port}`,
+            FS_ROOT: process.env.FS_ROOT ?? process.env.INIT_CWD ?? process.cwd(),
+            DEV_PLUGINS: [...builtInPlugins, process.env.DEV_PLUGINS ?? '']
+              .filter(Boolean)
+              .join(','),
+          },
+        });
       });
-      server.httpServer?.once('close', () => child?.kill());
+      httpServer?.once('close', () => child?.kill());
     },
   };
 };
@@ -99,7 +107,11 @@ export default defineConfig({
   define: { __EDITOR_VERSION__: JSON.stringify(pkg.version) },
   worker: { format: 'es' },
   server: {
-    fs: { allow: [searchForWorkspaceRoot(process.cwd())] },
+    fs: {
+      allow: [searchForWorkspaceRoot(process.cwd())],
+      /** Vite's own list, and the settings of the host in a project kept in this repository. */
+      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.nanoforge/**'],
+    },
     proxy: {
       '/rpc/ws': { target: `ws://127.0.0.1:${API_PORT}`, ws: true },
       '/rpc': { target: `http://127.0.0.1:${API_PORT}` },

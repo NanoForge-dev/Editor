@@ -34,6 +34,8 @@ export interface EditorServerOptions {
   version: string;
   /** Built SPA (index.html + assets). Omitted in dev, where Vite serves the UI. */
   staticDir?: string;
+  /** Answers the page and its files when there is no `staticDir` (the dev server's Vite). */
+  servePage?: (request: Request) => Promise<Response>;
   fetch?: typeof fetch;
   logger?: LoggerService;
   /**

@@ -28,6 +28,22 @@ const handlers = {
     close: (socket: Bun.ServerWebSocket<SocketData>) => editor.websocket.close(socket),
   },
 };
+/**
+ * The page in dev, where Vite makes it: a share's guests only reach this server. Vite's own routes
+ * stay out (`/__open-in-editor` opens a file on this computer). Its hot reload does not get here:
+ * a guest reloads the page to see a change of the editor's code.
+ */
+const pageOf =
+  (vite: string) =>
+  async (request: Request): Promise<Response> => {
+    const { pathname, search } = new URL(request.url);
+    if (pathname.startsWith('/__')) return new Response('Not found', { status: 404 });
+    const headers = new Headers(request.headers);
+    for (const name of ['host', 'origin', 'cookie', 'connection', 'upgrade']) headers.delete(name);
+    headers.set('accept-encoding', 'identity');
+    const page = await fetch(`${vite}${pathname}${search}`, { headers, redirect: 'manual' });
+    return new Response(page.body, { status: page.status, headers: page.headers });
+  };
 const staticDir = process.env.EDITOR_STATIC_DIR ?? join(import.meta.dir, 'client');
 const editor = createEditorServer({
   env: {
@@ -41,7 +57,9 @@ const editor = createEditorServer({
       ),
   },
   version: pkg.version,
-  ...(process.env.EDITOR_NO_STATIC ? {} : { staticDir }),
+  ...(process.env.EDITOR_VITE_URL
+    ? { servePage: pageOf(process.env.EDITOR_VITE_URL) }
+    : { staticDir }),
   /** A share opens the editor on its LAN address too, on a free port, until it stops. */
   listenOnLan: (hostname, fromLan) => {
     const lan = Bun.serve<SocketData>({
