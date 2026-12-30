@@ -105,19 +105,25 @@ const hostSettingsFiles = (realRoot: string): readonly string[] => {
   const files = [HOST_SETTINGS_FILE];
   const names = HOST_SETTINGS_FILE.split('/');
   let place = realRoot;
-  while (names.length && files.length <= MAX_LINKS) {
+  let links = 0;
+  while (names.length && links <= MAX_LINKS) {
     const next = join(place, names.shift()!);
+    /** With a `..` still to come, what is on the way counts too: moving it leads elsewhere. */
+    if (names.includes('..')) files.push(comparable(`${relative(realRoot, next)}/..`));
     const target = linkTarget(next);
     if (target === undefined) {
       place = next;
       continue;
     }
+    links++;
     files.push(comparable(relative(realRoot, join(next, ...names))));
     const { root } = parse(target);
     if (root) place = root;
     names.unshift(...target.slice(root.length).split(sep));
   }
-  return [...files, comparable(relative(realRoot, place))];
+  /** Links in a circle lead nowhere. */
+  if (!names.length) files.push(comparable(relative(realRoot, place)));
+  return files;
 };
 
 /** What a link holds; nothing for any other entry, or none. */

@@ -479,8 +479,10 @@ describe('a local editor shared on the LAN', () => {
     const path = 'fake/conf/editor/local.json';
     /** `hop` leads to `fake/deep`: `hop/../conf` is `fake/conf`, not `conf`. */
     mkdirSync(join(root, 'fake/deep'), { recursive: true });
+    mkdirSync(join(root, 'scratch'));
     symlinkSync('fake/deep', join(root, 'hop'));
-    for (const target of ['hop/../conf', `${root}/hop/../conf`]) {
+    symlinkSync('../fake/deep', join(root, 'scratch/hop'));
+    for (const target of ['hop/../conf', `${root}/hop/../conf`, 'scratch/hop/../../fake/conf']) {
       rmSync(join(root, '.nanoforge'), { recursive: true, force: true });
       symlinkSync(target, join(root, '.nanoforge'));
       await expect(fs.write({ project, path, content }), target).rejects.toMatchObject(refused);
@@ -488,6 +490,11 @@ describe('a local editor shared on the LAN', () => {
       writeFileSync(join(root, '.nanoforge/editor/local.json'), '{ "of": "the host" }\n');
       expect(readFileSync(join(root, path), 'utf8')).toContain('the host');
       await expect(fs.read({ project, path }), target).rejects.toMatchObject(refused);
+      /** Nor moved out of the way, for the file to be found nowhere and be read. */
+      for (const from of ['fake/deep', target.startsWith('scratch') ? 'scratch' : 'hop']) {
+        await expect(fs.delete({ project, path: from }), from).rejects.toMatchObject(refused);
+        await expect(fs.rename({ project, from, to: 'mine' }), from).rejects.toMatchObject(refused);
+      }
       rmSync(join(root, 'fake/conf'), { recursive: true });
     }
   });
@@ -502,6 +509,7 @@ describe('a local editor shared on the LAN', () => {
     await expect(
       rpc.api(FsContract).read({ project: pong, path: 'package.json' }),
     ).resolves.toBeTruthy();
+    await expect(rpc.api(FsContract).list({ project: pong, path: '' })).resolves.toBeTruthy();
   });
 
   it('knows a guest again by its key once its session is gone, and nobody else', async () => {

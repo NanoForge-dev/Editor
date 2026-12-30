@@ -512,6 +512,9 @@ describe('GitService on a project folder', () => {
     expect(await git.show(root, 'missing.txt', 'HEAD')).toBeNull();
     /** A name, never a stage of the index: guards read the path as a name. */
     expect(await git.show(root, '0:a.txt', 'INDEX')).toBeNull();
+    /** From a commit only: the hash of a folder would hide where the file is. */
+    const folder = raw(root, 'rev-parse', 'HEAD:src').trim();
+    expect(await git.show(root, 'b.txt', folder)).toBeNull();
 
     write(root, 'src/b.txt', 'two\nmore\n');
     write(root, 'fresh.txt', 'fresh\n');
