@@ -5,7 +5,7 @@ import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import type { ScopeStore, SettingValues } from './scope-store.type';
 import { applyPatch } from './setting-values';
 
-/** Project-local settings stored server-side (hosted editors, shared checkouts). */
+/** Project-local settings stored server-side (hosted editors, guests of a shared local one). */
 export class RemoteProjectLocalStore implements ScopeStore {
   private readonly _values = new ObservableValue<SettingValues>({});
   private _queue: Promise<void> = Promise.resolve();

@@ -160,7 +160,7 @@ export class ApiAccountBackend implements AccountSettingsBackend {
   }
 }
 
-/** Hosted editors: per user and project settings, outside the shared project checkout. */
+/** Hosted editors, and guests of a local one: settings per user and project, outside the project. */
 export class ProjectLocalSettingsStore {
   private readonly _mutex = new KeyedMutex();
 
