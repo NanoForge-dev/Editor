@@ -6,7 +6,7 @@ import {
   ObservableValue,
 } from '@nanoforge-dev/editor-kernel';
 import { CollabContract, type CollabFiles } from '@nanoforge-dev/editor-protocol';
-import type { RpcClient } from '@nanoforge-dev/editor-rpc';
+import { type RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 
 import { type RemoteOperation, SharedDocument } from './shared-document';
 
@@ -89,6 +89,36 @@ export class SharedDocuments implements Disposable {
         held.timer = setTimeout(() => this._forget(path, held), LINGER_MS);
       },
     };
+  }
+
+  /**
+   * Waits for a doc to be joined; false when the server does not share the file. Fails while the
+   * server is away: an edit would wait for it with nothing said, and be made much later.
+   */
+  async join(document: SharedDocument): Promise<boolean> {
+    let stop: (() => void) | undefined;
+    const away = new Promise<never>((_resolve, reject) => {
+      stop = this._rpc.state.subscribe((state) => {
+        if (state !== 'reconnecting') return;
+        reject(
+          new RpcError(
+            'UNAVAILABLE',
+            'The editor server cannot be reached: try again once it is back',
+          ),
+        );
+      });
+    });
+    try {
+      return await Promise.race([
+        away,
+        document.ready.then(
+          () => true,
+          () => false,
+        ),
+      ]);
+    } finally {
+      stop?.();
+    }
   }
 
   dispose(): void {

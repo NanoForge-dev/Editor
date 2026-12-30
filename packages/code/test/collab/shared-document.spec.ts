@@ -263,6 +263,40 @@ describe('DocumentService on shared docs', () => {
     expect(a.document.text).toBe('zero\none\ntwo\nthree\n');
   });
 
+  it('refuses an edit while the server is away, instead of making it once it is back', async () => {
+    const other = await joined();
+    const { client, project } = await session();
+    const shared = new SharedDocuments(client, project);
+    owned.push(shared);
+    await until(() => shared.exists('main.ts'));
+    const history = new HistoryService();
+    const documents = new DocumentService(
+      { onDidChange: () => ({ dispose: () => undefined }), read: never, write: never },
+      history,
+      shared,
+    );
+    const edit = (text: string) =>
+      documents.edit('main.ts', [{ start: 0, end: 3, text }], { label: 'Rename' });
+    disconnect(client);
+    await expect(edit('LOST')).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    await until(() => client.state.get() === 'open', 10_000);
+    await edit('ONE');
+    await until(() => other.document.text.startsWith('ONE'));
+
+    /** An undo refused for the same reason is told, and keeps its step. */
+    const failed = vi.fn();
+    history.onDidFail(failed);
+    disconnect(client);
+    await expect(history.undo(documentHistoryId('main.ts'))).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    });
+    expect(failed).toHaveBeenCalledOnce();
+    await until(() => client.state.get() === 'open', 10_000);
+    expect(await history.undo(documentHistoryId('main.ts'))).toBe(true);
+    await until(() => other.document.text === 'one\ntwo\nthree\n');
+  });
+
   it('writes through the backend when no shared doc exists', async () => {
     const { client, project } = await session();
     const shared = new SharedDocuments(client, project);

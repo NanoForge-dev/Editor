@@ -392,9 +392,10 @@ export class DocumentService implements Disposable {
         state.inverse = await again(state.forward, `Redo: ${options.label}`);
         undone = false;
       },
+      /** A text that can't be read (server away) says nothing of the step: running it tells why. */
       isValid: async () =>
         !!shared?.revertible ||
-        (await current(undone ? state.forward : state.inverse)) !== undefined,
+        (await current(undone ? state.forward : state.inverse).catch(() => null)) !== undefined,
       dispose: () => {
         shared?.dispose();
         shared = undefined;
@@ -406,7 +407,8 @@ export class DocumentService implements Disposable {
 
   /**
    * Runs on the file's shared doc when one exists; undefined when there is none, or when the
-   * server does not share the file (it is then written through the backend).
+   * server does not share the file (it is then written through the backend). Throws while the
+   * server is away.
    */
   private async _withShared<T>(
     uri: string,
@@ -415,11 +417,7 @@ export class DocumentService implements Disposable {
     if (!this.shared?.exists(uri)) return undefined;
     const lease = this.shared.acquire(uri);
     try {
-      const joined = await lease.document.ready.then(
-        () => true,
-        () => false,
-      );
-      return joined ? await run(lease.document) : undefined;
+      return (await this.shared.join(lease.document)) ? await run(lease.document) : undefined;
     } finally {
       lease.dispose();
     }
