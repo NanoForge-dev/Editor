@@ -96,7 +96,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     trusting, creating projects, git writes, reveal, the user plugin folder and share start and
     stop are host-only (`requireHost`). Guest status is decided at the gate, for the request
     (a share that stops while its body comes in leaves it a guest), and sockets opened before
-    the share close when it starts, like guests' when it stops. The second listener rather than
+    the share close when it starts, like guests' when it stops. A guest's `projectLocal` settings
+    are kept in `DATA_DIR` under its own user: the project's `local.json` is the host's. The second listener rather than
     a non-loopback `HOST`: the user chose, for #365, a share started from the editor's UI, with
     no restart.
 - **Identity.**

@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 
-import { openProject, resetLayout, showPanel } from './helpers';
+import { openProject, resetLayout, saved, showPanel } from './helpers';
 import { type Page, expect, test } from './test';
 import { PONG } from './workspace';
 
@@ -20,6 +20,7 @@ const people = (of: Page) => of.getByRole('list', { name: 'People on this projec
 test.skip(!lan, 'This machine has no LAN address to share on');
 
 const FILE = join(PONG, 'scratch/lan.ts');
+const LOCAL_SETTINGS = join(PONG, '.nanoforge/editor/local.json');
 
 /** Shares pong from the menu: the link for the guests. */
 const share = async (page: Page): Promise<string> => {
@@ -103,6 +104,8 @@ test('a guest edits, saves, sees the components, and is told when the share stop
   const errors: string[] = [];
   try {
     const link = await share(page);
+    await saved(page);
+    const hostSettings = readFileSync(LOCAL_SETTINGS, 'utf8');
     const guest = await context.newPage();
     guest.on('pageerror', (error) => errors.push(error.message));
     await guest.goto(link);
@@ -115,6 +118,10 @@ test('a guest edits, saves, sees the components, and is told when the share stop
     await expect(
       guest.getByRole('region', { name: 'Components', exact: true }).getByText('Velocity'),
     ).toBeVisible({ timeout: 30_000 });
+
+    /** The guest's layout is its own: the project's `local.json` is the host's. */
+    await saved(guest);
+    expect(readFileSync(LOCAL_SETTINGS, 'utf8')).toBe(hostSettings);
 
     await showPanel(guest, 'Files');
     /** Searched for: the tree renders the rows in view only, and earlier tests expand folders. */

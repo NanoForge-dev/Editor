@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ObservableValue } from '@nanoforge-dev/editor-kernel';
 import type { ConnectionState } from '@nanoforge-dev/editor-rpc';
 
-import { followGuestConnection } from '../../src/lib/share/follow-guest-connection';
+import { followConnection } from '../../src/lib/share/follow-connection';
 
-describe('followGuestConnection', () => {
+describe('followConnection', () => {
   const dismiss = vi.fn();
   const notify = vi.fn(() => ({ dismiss }));
   let state: ObservableValue<ConnectionState>;
@@ -19,7 +19,7 @@ describe('followGuestConnection', () => {
   afterEach(() => vi.useRealTimers());
 
   it('says once that the host is gone, until the connection is back', () => {
-    followGuestConnection(state, { notify });
+    followConnection(state, { notify }, true);
     state.set('reconnecting');
     vi.advanceTimersByTime(2999);
     expect(notify).not.toHaveBeenCalled();
@@ -40,7 +40,7 @@ describe('followGuestConnection', () => {
   });
 
   it('says nothing of a short drop, nor once disposed', () => {
-    const follow = followGuestConnection(state, { notify });
+    const follow = followConnection(state, { notify }, true);
     state.set('reconnecting');
     vi.advanceTimersByTime(1000);
     state.set('open');
@@ -49,5 +49,14 @@ describe('followGuestConnection', () => {
     follow.dispose();
     vi.advanceTimersByTime(60_000);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('tells the host and its other browsers too', () => {
+    followConnection(state, { notify }, false);
+    state.set('reconnecting');
+    vi.advanceTimersByTime(3000);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('error', 'Disconnected from the editor server', {
+      detail: expect.stringContaining('host link'),
+    });
   });
 });
