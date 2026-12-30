@@ -37,6 +37,8 @@ describe('followConnection', () => {
 
     state.set('open');
     expect(dismiss).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenLastCalledWith('success', 'Connected again');
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it('says nothing of a short drop, nor once disposed', () => {

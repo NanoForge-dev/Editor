@@ -37,7 +37,10 @@ export const followConnection = (
     shown = undefined;
   };
   const unsubscribe = state.subscribe((value) => {
-    if (value !== 'reconnecting') return clear();
+    if (value !== 'reconnecting') {
+      if (value === 'open' && shown) notifications.notify('success', 'Connected again');
+      return clear();
+    }
     timer ??= setTimeout(() => {
       shown = notifications.notify('error', title, { detail });
     }, GRACE_MS);
