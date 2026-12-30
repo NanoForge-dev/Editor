@@ -9,7 +9,8 @@ const root = (path: string) => fileURLToPath(new URL(`../../${path}`, import.met
 /**
  * Node tests (`*.spec.ts`) and real browser tests of the caches (`*.browser.spec.ts`: OPFS,
  * IndexedDB, Web Locks) on Chromium and Firefox. WebKit needs system libraries some Linux
- * distributions lack: `BROWSERS=chromium,firefox,webkit` adds it where it runs.
+ * distributions lack: `BROWSERS=chromium,firefox,webkit` adds it where it runs. Set CHROME to
+ * use a locally installed Chromium instead of Playwright's.
  */
 export default defineConfig({
   test: {
@@ -37,9 +38,16 @@ export default defineConfig({
             enabled: true,
             headless: true,
             provider: playwright(),
-            instances: (process.env.BROWSERS ?? 'chromium,firefox').split(',').map((browser) => ({
-              browser: browser.trim() as 'chromium' | 'firefox' | 'webkit',
-            })),
+            instances: (process.env.BROWSERS ?? 'chromium,firefox')
+              .split(',')
+              .map((browser) => browser.trim() as 'chromium' | 'firefox' | 'webkit')
+              .map((browser) => ({
+                browser,
+                ...(browser === 'chromium' &&
+                  process.env.CHROME && {
+                    provider: playwright({ launchOptions: { executablePath: process.env.CHROME } }),
+                  }),
+              })),
           },
         },
       },
