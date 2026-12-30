@@ -9,6 +9,8 @@ import type { EditorEnv } from '../env/editor-env.type';
 import { parseCookies, serializeCookie, sign, unsign } from './cookies';
 
 export const SESSION_COOKIE = 'nf_editor_session';
+/** The secret a guest of a shared local editor is known by, over restarts (`LanShare.join`). */
+export const GUEST_COOKIE = 'nf_editor_guest';
 /** Set by the NanoForge projects website (shared parent domain) in ONLINE mode. */
 export const ACCESS_TOKEN_COOKIE = 'accessToken';
 export const REFRESH_TOKEN_COOKIE = 'refreshToken';
@@ -31,6 +33,10 @@ export interface Session {
   lastSeen: number;
   /** Open WebSockets of this session: its projects stay open while there is one. */
   sockets: number;
+  /** A local editor's host: it shared the editor, or opened the host link (`LanShare`). */
+  host?: boolean;
+  /** A guest of a shared local editor, for good: its user is the name it joined with. */
+  guest?: boolean;
 }
 
 export interface SessionResolution {
@@ -81,9 +87,13 @@ export class SessionStore {
   private readonly _sessions = new Map<string, Session>();
   private readonly _verifications = new Map<string, Verification>();
   private readonly _onDidDrop = new Emitter<Session>();
+  private readonly _onDidRevoke = new Emitter<Session>();
 
   /** A session was pruned or evicted: what it held can be released. */
   readonly onDidDrop: Event<Session> = this._onDidDrop.event;
+
+  /** A session lost its projects (another user, a sign-out): what it follows there must stop. */
+  readonly onDidRevoke: Event<Session> = this._onDidRevoke.event;
 
   constructor(
     private readonly _env: EditorEnv,
@@ -134,8 +144,14 @@ export class SessionStore {
     return [...this._sessions.values()].filter((session) => session.projects.has(projectId));
   }
 
+  /** The user of a local editor's sessions: the OS user. */
+  localUser(): User {
+    return { id: 'local', name: localUserName() };
+  }
+
   dispose(): void {
     this._onDidDrop.dispose();
+    this._onDidRevoke.dispose();
   }
 
   /**
@@ -218,8 +234,11 @@ export class SessionStore {
    * none, after a sign-out) gets none of them, even on the same browser.
    */
   private _setUser(session: Session, user: User | null): void {
-    if (user?.id !== session.user?.id) session.projects.clear();
+    /** Without a user it has none, even when a refused token already took its user away. */
+    const revoked = (!user || user.id !== session.user?.id) && session.projects.size > 0;
+    if (revoked) session.projects.clear();
     session.user = user;
+    if (revoked) this._onDidRevoke.fire(session);
   }
 
   private _new(): Session {
@@ -227,7 +246,7 @@ export class SessionStore {
     return {
       id: randomUUID(),
       mode: this._env.mode,
-      user: offline ? { id: 'local', name: localUserName() } : null,
+      user: offline ? this.localUser() : null,
       tokens: null,
       projects: new Set(),
       lastSeen: Date.now(),

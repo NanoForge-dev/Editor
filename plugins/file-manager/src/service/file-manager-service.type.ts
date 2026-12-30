@@ -29,4 +29,6 @@ export interface FileManagerServiceOptions {
   readonly logger: Logger;
   /** Local editors can reveal files in the OS file manager. */
   readonly local: boolean;
+  /** The files with shared text no one saved yet (ADR 0008): deleting them asks first. */
+  readonly unsavedShared?: () => readonly string[];
 }

@@ -30,6 +30,11 @@ export interface SettingsSetupOptions {
   services: Container;
   rpc: RpcClient;
   mode: 'OFFLINE' | 'ONLINE';
+  /**
+   * A guest of a shared local editor: the project's `local.json` is the host's, so the guest's
+   * projectLocal scope is kept by the server under its own user.
+   */
+  guest?: boolean;
   /** Identifies whose account data the browser caches (a user id). */
   userId: string;
   /**
@@ -100,7 +105,7 @@ export const setupSettings = async (options: SettingsSetupOptions): Promise<Sett
       projectFileAdapter(project.fs, PROJECT_SETTINGS_FILE),
     );
     const localStore =
-      options.mode === 'ONLINE'
+      options.mode === 'ONLINE' || options.guest
         ? new RemoteProjectLocalStore(rpc, project.id)
         : new JsonFileScopeStore(
             projectFileAdapter(project.fs, PROJECT_LOCAL_SETTINGS_FILE, { gitignored: true }),

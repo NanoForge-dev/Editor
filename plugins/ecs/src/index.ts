@@ -7,6 +7,7 @@ import {
   type CodegenTarget,
   EditorServices,
   type Observable,
+  PresenceToken,
   ProjectServiceToken,
   definePlugin,
   observe,
@@ -29,6 +30,7 @@ import { followLayoutDiagnostics } from './layout/layout-diagnostics';
 import { LiveService, LiveServiceToken } from './live/live-service';
 import { MOVE_IN_GAME_KEY, moveInGame } from './live/move-in-game';
 import type { EntryModel, EntryOp } from './model/ecs-model.type';
+import { tellSelectedEntity } from './presence/presence-marks';
 import { changeSceneView } from './scene/scene-cameras';
 import { ecsApps } from './service/ecs-data';
 import { EcsService, EcsServiceToken } from './service/ecs-service';
@@ -55,6 +57,8 @@ export default definePlugin({
     context.subscriptions.add(registerEcsChecks(context, ecs.catalogState));
     context.subscriptions.add(followLayoutDiagnostics(context, ecs));
     context.provide(EcsServiceToken, ecs);
+    const presence = context.services.tryGet(PresenceToken);
+    if (presence) context.subscriptions.add({ dispose: tellSelectedEntity(ecs, presence) });
     const live = context.subscriptions.add(new LiveService(context, ecs));
     context.provide(LiveServiceToken, live);
 

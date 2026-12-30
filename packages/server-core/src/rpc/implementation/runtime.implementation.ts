@@ -36,18 +36,22 @@ export const implementRuntimeRpc = (
       },
       manifest: ({ project, app }, { session }) =>
         runnable(projects.get(session, project), 'Playing').manifest(app),
-      env: ({ project, app, overrides }, { session }) =>
-        runtimeOf(projects.get(session, project)).env(app, overrides),
-      startServer: async ({ project, app, overrides }, { session }) => {
-        await runnable(projects.get(session, project), 'Playing').startServer(app, overrides);
+      env: ({ project, app, overrides }, { session }) => {
+        const open = projects.get(session, project);
+        /** The server side holds the host's `NANOFORGE_` variables: a guest may run the game. */
+        if (deps.share.isGuest(session)) projects.assertTrusted(open, 'Reading the game settings');
+        return runtimeOf(open).env(app, overrides);
+      },
+      startServer: async ({ project, app, run, overrides }, { session }) => {
+        await runnable(projects.get(session, project), 'Playing').startServer(app, run, overrides);
         return null;
       },
-      stopServer: async ({ project, app }, { session }) => {
-        await runtimeOf(projects.get(session, project)).stopServer(app);
+      stopServer: async ({ project, app, run }, { session }) => {
+        await runtimeOf(projects.get(session, project)).stopServer(app, run);
         return null;
       },
-      sendServer: ({ project, app, event, args }, { session }) => {
-        runtimeOf(projects.get(session, project)).sendServer(app, event, args);
+      sendServer: ({ project, app, run, event, args }, { session }) => {
+        runtimeOf(projects.get(session, project)).sendServer(app, run, event, args);
         return null;
       },
     },

@@ -56,6 +56,17 @@ describe('FileManagerService', () => {
     expect(service.pendingDelete.get()).toBeUndefined();
   });
 
+  it('asks before deleting a file with unsaved shared changes, or a folder holding one', async () => {
+    const { service } = makeService(undefined, undefined, { unsavedShared: ['src/main.ts'] });
+    await service.delete(['src/main.ts']);
+    expect(service.operations.delete).not.toHaveBeenCalled();
+    expect(service.pendingDelete.get()).toEqual(['src/main.ts']);
+    expect(service.unsavedShared(['src'])).toEqual(['src/main.ts']);
+    expect(service.unsavedShared(['nf_modules'])).toEqual([]);
+    await service.confirmDelete(true);
+    expect(service.operations.delete).toHaveBeenCalledWith(['src/main.ts']);
+  });
+
   it('pastes a cut once, then empties the clipboard', async () => {
     const { service } = makeService();
     service.copyToClipboard('cut', ['src/main.ts']);

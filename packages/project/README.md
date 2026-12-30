@@ -17,6 +17,8 @@
 
 Workspace discovery and project file system.
 
+Presence (who is on a project and what they edit, over Yjs awareness, ADR 0008): the `presence` export of the main entry holds the types and `PresenceToken`. `PresenceService`, which needs Yjs, is imported on demand from `@nanoforge-dev/editor-project/presence-service`.
+
 ## Links
 
 - [GitHub][source]

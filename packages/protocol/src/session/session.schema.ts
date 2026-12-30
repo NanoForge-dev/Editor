@@ -19,5 +19,18 @@ export const SessionInfo = z.object({
    * of plugins and packages answers).
    */
   features: z.array(z.enum(['settings', 'registry'])).default([]),
+  /**
+   * A guest of a local editor shared on the LAN (ADR 0008): it reaches only the shared projects,
+   * and its user is null until it joins with a display name (`session.join`).
+   */
+  guest: z.boolean().default(false),
 });
 export type SessionInfo = z.output<typeof SessionInfo>;
+
+/** The name a guest of a shared local editor shows to the others: one line of plain text. */
+export const DisplayName = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name')
+  .max(40, 'At most 40 characters')
+  .regex(/^[^\p{Cc}\p{Cf}]+$/u, 'Letters, digits, spaces and punctuation only');

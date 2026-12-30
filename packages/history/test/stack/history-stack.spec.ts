@@ -318,3 +318,50 @@ describe('HistoryStack', () => {
     });
   });
 });
+
+describe('changes of others', () => {
+  const remote = { kind: 'remote', id: 'bob', name: 'Bob' } as const;
+
+  it('never push the local steps out of the history', async () => {
+    const { stack } = setup({ limit: 2 });
+    const { state, set } = cell(0);
+    await stack.push(set(1));
+    for (let i = 0; i < 5; i++)
+      await stack.record({ ...cell(0).set(i), label: `theirs ${i}`, origin: remote });
+    expect(stack.state.past.map((entry) => entry.command.label)).toEqual([
+      'set 1',
+      'theirs 3',
+      'theirs 4',
+    ]);
+    expect(await stack.undo()).toBe(true);
+    expect(state.value).toBe(0);
+  });
+
+  it('go first when the history takes too much memory', async () => {
+    const { stack } = setup({ budgetBytes: 1000 });
+    const { set } = cell(0);
+    await stack.push(set(1, { sizeBytes: 400 }));
+    await stack.record({ ...set(2, { sizeBytes: 400 }), origin: remote });
+    await stack.push(set(3, { sizeBytes: 400 }));
+    expect(stack.state.past.map((entry) => entry.command.label)).toEqual(['set 1', 'set 3']);
+  });
+});
+
+it('tells a refused undo, and keeps its step for another try', async () => {
+  const { history, stack } = setup();
+  const { set } = cell(0);
+  const refused = new Error('open for Bob');
+  let open = true;
+  const undo = () => {
+    if (open) throw refused;
+  };
+  await stack.push(set(1, { undo }));
+  const failures: unknown[] = [];
+  history.onDidFail((failure) => failures.push(failure));
+  await expect(stack.undo()).rejects.toThrow(refused);
+  expect(failures).toEqual([
+    { contextId: 'scene', action: 'undo', label: 'set 1', error: refused },
+  ]);
+  open = false;
+  expect(await stack.undo()).toBe(true);
+});

@@ -234,14 +234,29 @@ export class FileManagerService implements Disposable {
     await this._run(async () => this.select(await this.operations.duplicate(copies)));
   }
 
-  /** Deletes at once for one file; asks first for folders or several entries. */
+  /**
+   * Deletes at once for one file; asks first for folders, several entries, or files with unsaved
+   * shared text (`unsavedShared`).
+   */
   async delete(paths = this._selection.get()): Promise<void> {
     const targets = paths.filter((path) => !this.readOnly(path));
     if (!targets.length) return;
     const [only] = targets;
-    if (targets.length === 1 && only !== undefined && this.entry(only)?.kind === 'file') {
+    if (
+      targets.length === 1 &&
+      only !== undefined &&
+      this.entry(only)?.kind === 'file' &&
+      !this.unsavedShared(targets).length
+    ) {
       await this._run(() => this.operations.delete(targets));
     } else this._pendingDelete.set(targets);
+  }
+
+  /** The files at these paths, or under them, with shared text no one saved yet. */
+  unsavedShared(paths: readonly string[]): string[] {
+    return (this._options.unsavedShared?.() ?? []).filter((file) =>
+      paths.some((path) => file === path || file.startsWith(`${path}/`)),
+    );
   }
 
   async confirmDelete(confirmed: boolean): Promise<void> {

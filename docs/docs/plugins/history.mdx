@@ -22,7 +22,7 @@ const add = (step: number) => ({
 
 - `redo`: when redoing differs from `do` (default: `do`);
 - `mergeKey`: commands with the same key pushed close together become one step, for a drag or a slider (`merge(next)` combines them yourself);
-- `isValid()`: false when the step can no longer apply;
+- `isValid()`: false when the step can no longer apply: undoing or redoing it then clears the context's history, with a warning;
 - `preview`: `{ title?, before, after }`, what changed, for the History panel;
 - `dispose()`: called when the step leaves the history.
 
@@ -53,6 +53,16 @@ await history.stack.transaction('Add twice', async (tx) => {
 ```
 
 If the function throws, the steps already done are undone in reverse order, and the error is thrown again. A transaction started inside another one joins it. `compositeCommand(label, commands)` builds one command from several when you have them up front.
+
+### Changes made by others
+
+`history.stack.record(command)` lists a change already applied elsewhere, without running it. Give the command an `origin` other than the local user, such as `{ kind: 'remote', id: userId, name: 'Ada' }`: it can't be undone, and the History panel shows it muted with the `name` (or the `id`). The history limit (_Undo limit_ in the settings) counts these apart from the user's steps.
+
+### When undo fails
+
+If `undo` or `redo` throws, the step stays where it was and the editor shows _Could not undo: …_ with the error message. `stack.undo()`, `stack.redo()` and `stack.goTo()` still reject, so catch the error if you call them. `onDidFail` on the history service and on a stack fires with `action`, `label` and `error`.
+
+If your step creates files, undo it with the project's `fs.undoCreate(paths)` rather than `fs.delete`: it refuses, deleting nothing, while another session has one of them open.
 
 ## Point undo at your context
 
@@ -87,7 +97,16 @@ await documents.edit('apps/client/src/main.ts', [{ start: 0, end: 0, text: '// h
 
 An edit is a list of `{ start, end, text }` offsets in the file's current text. The options also take `mergeKey`. With no history for the file, the edit is applied without an undo step.
 
-A step whose file changed underneath it (the content it produced is gone) is never applied to the wrong text: the editor clears that file's history instead, past and future steps.
+A file can change between a step and its undo: typing in the code editor, a git pull, a collaborator. The step still applies, moved to where its lines are now.
+
+On a file shared live (a local editor), undo and redo revert what is left of the step's own changes, as long as the tab keeps the file joined (open in it, and for a few seconds after). The rules below apply once it let go, after a reload, when the user typed over the step's own text, and to files that are not shared. Each `documents.edit` there is also listed, with its `label`, in the history of the others who have the file open.
+
+A step is never applied to the wrong text. When its place is not certain, the editor clears the history it is in, past and future steps, and says so. That happens when:
+
+- its lines changed too, or, for lines to put back (removed, or added then undone), the line just above or below them;
+- its lines are repeated in the file, and the change was made among the copies;
+- the file is over 64,000 characters, or changed in two places more than about 2,000 lines apart with the step between them;
+- the step was restored after a reload, and the file is not exactly as the step left it.
 
 To change code by its meaning rather than by offsets, see [code and code generation](./code-and-codegen).
 

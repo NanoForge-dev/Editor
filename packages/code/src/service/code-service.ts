@@ -354,16 +354,22 @@ export class CodeService implements Disposable {
               change.type !== 'deleted' &&
               change.kind === 'file' &&
               isCodeFile(change.path) &&
-              !this._options.documents.get(change.path),
+              /** An open file's edits come from its document, but not that it now exists. */
+              (change.type === 'created' || !this._options.documents.get(change.path)),
           );
           if (updated.length) {
+            const files = await Promise.all(
+              updated.map(async ({ path }) => ({
+                path,
+                text: await this._options.documents.getText(path),
+              })),
+            );
+            /** An open file may have been typed in while the others were read: its text now. */
             await engine.setFiles(
-              await Promise.all(
-                updated.map(async (change) => ({
-                  path: change.path,
-                  text: await this._options.documents.getText(change.path),
-                })),
-              ),
+              files.map(({ path, text }) => ({
+                path,
+                text: this._options.documents.get(path)?.getText() ?? text,
+              })),
             );
           }
           for (const path of deleted) this._scheduleDiagnostics(path, true, true);

@@ -10,18 +10,11 @@ import {
   errorCodeOf,
 } from '@nanoforge-dev/editor-sdk';
 
-import { type Monaco, type monaco, uriOf } from '../monaco/monaco';
+import type { monaco } from '../monaco/monaco';
 import type { Conflict, DocumentHost } from './editor-document.type';
+import { applyToModel, modelFor } from './model-edits';
 
-const PERSIST_DELAY_MS = 400;
-
-/** The model of a file (Monaco may have created it already, e.g. to peek a definition). */
-const modelFor = (monaco: Monaco, path: string, text: string): monaco.editor.ITextModel => {
-  const existing = monaco.editor.getModel(uriOf(path));
-  if (!existing) return monaco.editor.createModel(text, undefined, uriOf(path));
-  if (existing.getValue() !== text) existing.setValue(text);
-  return existing;
-};
+export const PERSIST_DELAY_MS = 400;
 
 const isConflict = (error: unknown): boolean => errorCodeOf(error) === 'CONFLICT';
 
@@ -106,31 +99,12 @@ export class EditorDocument implements OpenDocument {
   }
 
   applyEdits(edits: readonly TextEdit[], origin: CommandOrigin | undefined): TextEdit[] {
-    const model = this.model;
-    const operations = edits.map((edit) => ({
-      range: this._host.monaco.Range.fromPositions(
-        model.getPositionAt(edit.start),
-        model.getPositionAt(edit.end),
-      ),
-      text: edit.text,
-    }));
-    let inverse: monaco.editor.IValidEditOperation[] = [];
     this._origin = origin;
     try {
-      model.pushStackElement();
-      model.pushEditOperations(null, operations, (operations) => {
-        inverse = operations;
-        return null;
-      });
-      model.pushStackElement();
+      return applyToModel(this._host.monaco, this.model, edits);
     } finally {
       this._origin = undefined;
     }
-    return inverse.map((operation) => ({
-      start: model.getOffsetAt(operation.range.getStartPosition()),
-      end: model.getOffsetAt(operation.range.getEndPosition()),
-      text: operation.text ?? '',
-    }));
   }
 
   /**

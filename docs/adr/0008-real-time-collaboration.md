@@ -31,7 +31,8 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Typing and operations undo separately.** Typing stays in the Monaco model behind `OpenDocument`,
   with Monaco's own undo. Operations (`DocumentService.edit`) are `HistoryStack` steps.
   - Such a step checks itself with a fingerprint of the whole file. When the check fails,
-    `HistoryStack` drops the file's whole history (#366).
+    `HistoryStack` drops the file's whole history (#366). Since fixed: a step is moved around
+    changes to other lines, and the history is dropped only when its own lines changed.
 - **Saves are not only explicit.** There is a per-user autosave. Scene steps save after each edit.
   Play saves every open document first (`saveBeforePlay`).
 - **The seams.**
@@ -60,8 +61,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     session, it joins the file's shared doc if one exists, and otherwise writes through the backend
     as today.
   - `DocumentBackend` stays the store of files that no one shares.
-- **Dependencies:** `yjs` and `y-protocols`, in a `pnpm-workspace.yaml` catalog. Whether to use
-  `y-monaco` or a binding of our own is #231's choice (`y-monaco` pins Monaco versions).
+- **Dependencies:** `yjs` and `y-protocols`, in a `pnpm-workspace.yaml` catalog. The Monaco
+  binding is our own, not `y-monaco`, which pins Monaco versions (#231,
+  `docs/specs/code-editor.md` → Shared documents).
 
 ### Modes and who may join
 
@@ -71,20 +73,43 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   project.
 - **LOCAL (OFFLINE):** a **host** and **guests** (built in #365).
   - The host is a session that opened the **host link**, which the editor prints at start, with a
-    secret of its own. Any other session is a guest. Host status never comes from the peer address:
+    secret of its own, or the one that starts a share. While a share is on, any other session is a
+    guest. Host status never comes from the peer address:
     through an ssh tunnel or a local proxy, every guest would come from loopback.
   - The host shares projects. A guest reaches only the shared projects. Opening another folder,
     trusting a folder, and git (commit, pull, push, which use the host's credentials) stay with the
     host.
-  - Guests connect through the existing guards. Sharing sets a non-loopback `HOST` with
-    `ALLOW_REMOTE_OFFLINE=1`, adds the LAN name to `ALLOWED_HOSTS`, and sets a random
-    `EDITOR_TOKEN`. `ALLOW_REMOTE_OFFLINE` without `EDITOR_TOKEN` is refused at startup.
+  - Guests connect through the existing guards. While a share is on, the host guard also accepts
+    the LAN address, and a guest needs a random token of the share's own. `ALLOW_REMOTE_OFFLINE`
+    without `EDITOR_TOKEN` is refused at startup.
   - Stopping the share replaces the guest token and closes the guests' open sockets. The token is
     checked only before the WebSocket upgrade, so the server closes them itself. The host keeps its
     session.
+  - As built (#365): the host starts a share from _File › Share this project on the LAN…_ in a
+    project's window, after a warning. The server (`LanShare`, `packages/server-core/src/share`)
+    then opens a second listener on the computer's first private LAN address (192.168, then 10,
+    then 172.16/12; never a public one), on a free port, and the main one stays where it was. Until a share starts, every session has full rights; the session that shares, or that
+    opened the host link (`?host=<secret>`, printed at start), is the host, and while the share is
+    on every other session is a guest. A second shared project joins the same share; unsharing one
+    project is not built. A guest picks a display name (1 to 40 characters) before anything works,
+    and `ProjectRegistry.get` lets it reach shared projects only. Opening or locating a folder,
+    trusting, creating projects, git writes, reveal, the user plugin folder and share start and
+    stop are host-only (`requireHost`). Guest status is decided at the gate, for the request
+    (a share that stops while its body comes in leaves it a guest), and sockets opened before
+    the share close when it starts, like guests' when it stops. A guest's `projectLocal` settings
+    are kept in `DATA_DIR/settings/guests` under its own user: the project's `local.json` is the
+    host's, and the server refuses it to guests, whatever path or link leads to it
+    (`ProjectFileSystem.forGuests`). This keeps the host's settings out of a guest's way; it is
+    no wall in a trusted project, where a guest can run code on the host's computer (Play, a build,
+    an install). A guest's id is a hash of a secret its
+    browser keeps (the `nf_editor_guest` cookie, 30 days): sessions live in memory, and the guest
+    finds its settings again after a restart. Settings no guest used for 30 days go when the
+    server starts. The second listener rather than
+    a non-loopback `HOST`: the user chose, for #365, a share started from the editor's UI, with
+    no restart.
 - **Identity.**
   - ONLINE uses the API user (`id`, `name`). In LOCAL, the host is the OS user, and a guest picks a
-    display name when it joins, kept in its session.
+    display name when it joins, kept in its session; its id comes from its browser's secret.
   - **The server stamps** the author on every relayed change and the user on every presence
     entry. Clients never send them.
   - Presence and Yjs clients are keyed per tab (the Yjs client id), and grouped by user in the
@@ -136,7 +161,15 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   typing isn't overwritten.
 - **The server writes** with the hash of the last disk version it knows. It records the hash it
   wrote, so the watcher event of its own write is not a disk change. On a mismatch, it applies the
-  disk change first (below), then writes.
+  disk change first (below), then writes. As built (#230), the store records the save, with the hash
+  to be written, before the file is written: a server that stops in between finds its own text on
+  disk, not a change. The mark goes when the write fails. After a stop, if the file is neither the
+  old text nor the saved one, the server takes the save as done when the file is closer to the
+  saved text, and keeps that text with the unsaved ones: a wrong guess loses nothing, but can show
+  some text twice. When the store fails (a full `DATA_DIR`), the file is still written. If the
+  store has not caught up when the doc goes (a stop, or a store that still fails when the last tab
+  closes or when a disk change merges), the saved text can also show twice. A save tries 3 times at
+  most when the disk keeps changing.
 
 ### Conflicts and file lifecycle
 
@@ -145,7 +178,9 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **A file changed on disk while shared** (git pull or checkout, a hand edit, another tool) is a
   three-way merge.
   - The server diffs the last disk text it read or wrote against the new disk text. It applies
-    those hunks at the doc state it recorded at that last read or write (Yjs relative positions).
+    those hunks at the doc state it recorded at that last read or write. As built (#230), that state
+    is a second Yjs doc, stored with the shared one: the hunks are an edit of it, and that edit is
+    merged into the live doc like any concurrent edit. No relative positions are kept.
   - Everyone's unsaved edits stay. Where they overlap the disk change, both texts stay, as with
     concurrent edits.
   - The sessions that have the file open are told that the disk change was merged. This replaces
@@ -157,6 +192,15 @@ they happen. What the code does at this point (`main` at 7ef2df9):
   - A delete of a file whose doc has unsaved changes warns first.
   - A file deleted on disk (a git checkout, a hand delete) has no trash entry and gives no warning.
     Its doc's unsaved text is then kept as a recoverable "deleted on disk" entry.
+    As built (#231), `collab.files` lists the paths whose doc is open in a session and those with
+    unsaved shared text, open or not: the Files panel marks the latter, the file manager asks before
+    deleting them, and `DocumentService` edits a file it lists through its doc, then has the server
+    save it, as a write through the backend did.
+    As built (#230), such entries are listed by `collab.unsavedTexts`, written back by
+    `collab.recoverText` (`CONFLICT` when a file is at that path again), and kept for 30 days, the
+    trash's time. The text of a save the server only guesses to be done (above) is listed there
+    too, with the time of the guess. Its file exists, so `recoverText` gives `CONFLICT` until that
+    file is moved away. The file often has the text already: say "may be missing", not "lost".
   - The Files panel marks files with unsaved shared changes.
 - **Renamed or moved:** the doc follows the file. Its stored state moves, and open editors are
   retargeted, as the code editor does today.
@@ -172,38 +216,90 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Yjs awareness, per project:** user (stamped by the server), color, open file, selection, and
   the entity being edited. It is never stored, and its rate is throttled (set in #233). An entry
   goes when its tab's socket closes.
+- **As built (#233).**
+  - **Client:** `PresenceService` (`packages/project/src/presence`, imported from the subpath
+    `@nanoforge-dev/editor-project/presence-service` so Yjs stays out of the first chunk), state
+    schema in `packages/protocol/src/collab/presence.schema.ts`. Sends are throttled to 100 ms,
+    leading and trailing (`PRESENCE_THROTTLE_MS`).
+  - **Join:** the relay greets each member on join, even alone; a client sends its state only
+    after that first event, since a message sent right after subscribing is lost.
+  - **Colors:** `PRESENCE_PALETTE`, 8 colors, one per tab; collisions are resolved by client id
+    (the higher id moves). Each stands 3:1 on both themes' backgrounds and white text 4.5:1
+    (`packages/ui/test/theme`).
+  - **Entity:** `{ file, name }`, the file that defines it, not its app.
+  - **Markers:** Files rows (tree and grid) and ECS Hierarchy rows show a colored initial with an
+    accessible label ("open by ada", "edited by ada", "... in another of your tabs").
+  - **Limits:** cursors and selections are sent as line and column, not as Yjs relative
+    positions, so they can point elsewhere while edits are on their way (follow-up #420); local
+    editors only; the host's own sessions are one user, LAN guests (#365) each have their name.
 - **Colors** come from a fixed palette, checked against both themes' editor and panel backgrounds.
 - **Accessibility.**
   - A name always goes with a color.
   - The presence list is text with accessible names.
   - Joins and leaves are announced in a polite live region, throttled, never on cursor moves.
-  - Remote cursor labels can be read as text. #233 picks the mechanism.
+  - Remote cursor labels are Monaco content widgets with the name, hidden from assistive tech
+    (`aria-hidden`). The presence list gives the same as text (file, line, entity) for each tab.
+  - Joins and leaves are announced 3 s after the users change, against what was told last: a
+    reload or a reconnection shorter than that says nothing.
   - A disk merge is a notification. Remote typing is not announced.
 
 ### Undo and history
 
+As built (#232), with where it differs from the plan.
+
 - **Undo is local only.**
-  - Typing on a shared doc undoes through a `Y.UndoManager` tracking the local origin, in place of
-    Monaco's undo.
-  - An operation (`DocumentService.edit`) on a shared doc is one Yjs transaction with an origin of
-    its own. One `Y.UndoManager` per doc tracks the operations, and maps its stack items to their
-    `HistoryStack` steps. An item is dropped when its step leaves the stack.
-  - A step's check looks at that transaction's own items, not at a fingerprint of the whole file,
-    so remote edits elsewhere in the file leave it undoable.
-  - The typing manager leaves out the operations' origin, so Ctrl+Z never undoes an operation
-    twice.
-  - Where a remote change touched the same range, undo reverts what is left of yours.
-- **Remote operations go into the history.** Each relayed `DocumentService.edit` carries its label
-  and author. Other sessions add it with `HistoryStack.record` and
-  `{ kind: 'remote', id: <author id> }`, so it shows muted, with the author's name, and can't be
-  undone. Remote typing stays out of the history, as local typing does.
+  - Each shared doc has two `Y.UndoManager`s (`packages/code/src/collab/shared-undo.ts`): one tracks
+    the typing origin, one the operation origin, and neither sees the other's changes. So Ctrl+Z
+    never undoes an operation, nor what others did.
+  - Typing replaces Monaco's undo on shared docs. Its steps end where Monaco ends its own
+    (`model.pushStackElement`).
+  - An operation (`DocumentService.edit`) on a shared doc is one change of its own
+    (`SharedDocument.operate`). The plan mapped the stack items of one manager to `HistoryStack`
+    steps; as built, the manager's stacks are empty between calls and each step holds its own item,
+    since steps of several histories (the file's, _Scenes_) are undone in any order. The item is
+    dropped when its step leaves the history.
+  - While this tab keeps the doc joined, a step's check looks at its own items: undo and redo revert
+    what is left of them, so remote edits, in the same range too, leave it undoable.
+  - Old text does not come back next to what replaced it (`left-of-change.ts`, for typing and for
+    operations). Where all the text a change had put is gone and something later stands in its place,
+    that place stays as it is: `100` set to `200`, which someone replaced with `300`, stays `300`,
+    not `100300`. When that leaves nothing to revert, undo changes nothing and the step is kept as
+    it was, so a later undo can still revert it.
+  - A step whose text this tab itself deleted, by typing or by another operation, takes the
+    text-based undo below, which refuses when the lines changed. Undoing what covers it makes it
+    revertible again.
+  - Yjs 13.6 follows a text brought back by an undo to its first piece only, and leaves the others
+    in the file once that text was split. `leftOf` gives it all the pieces.
+  - Once the tab has let go of the doc (about 5 s after nothing here uses it), after a reload, or
+    when the doc was replaced, a step falls back to the text-based undo (`rebaseEdits`, #366), which
+    clears the history when the place of the edit is uncertain.
+- **Remote operations go into the history.**
+  - The `update` message carries an optional `operation` label (200 characters at most). The server
+    relays it with the author it stamped. Undo and redo are told too, as _Undo: …_ and _Redo: …_.
+  - A tab records it in the file's history with `HistoryStack.record` and
+    `{ kind: 'remote', id, name }`: muted, with the author's name, never undone. Remote typing
+    stays out of the history.
+  - Only for docs this tab has joined, and only for operations received live: those made while
+    either side was disconnected come merged, unlisted. Only document edits are operations: a file
+    created, renamed or deleted is not listed.
+  - `history.limit` keeps that many local steps and, apart, as many of others, so theirs never push
+    a local step out.
+- **Undoing a creation is refused while another session has the file open.** Not in the plan:
+  `collab.openElsewhere` names the users, `ProjectFs.undoCreate` and `assertNotOpenElsewhere` ask it
+  before deleting, and the step stays. "Open" means joined to its shared doc. The sessions are
+  compared, not the users or tabs: two tabs of one browser are one session and don't refuse each
+  other. The check and the deletion are two calls, so a file opened in between is still deleted.
+  A tab that reads an open file in the background joins its doc for about 5 s too: just after a
+  creation, the undo may name someone who does not show the file.
+- **Known limit:** the server takes 50,000 inserts in one update, so undoing the deletion of a very
+  large text made of more pieces is refused, and the text goes to the conflict dialog.
 
 ## Security
 
 - **ONLINE:** joining a document or presence channel goes through `ProjectRegistry.get`, so a
   session can't join a project it holds no grant for. Leaving follows the grant.
-- **LOCAL:** today, every OFFLINE session reaches every project under `FS_ROOT`. Under this
-  decision, guests reach only shared projects, and they can't open folders, trust them or run git
+- **LOCAL:** before a share, every OFFLINE session reaches every project under `FS_ROOT`. Under
+  this decision, guests reach only shared projects, and they can't open folders, trust them or run git
   (#365).
   - A guest can still run a shared, trusted project's code (Play, installs) on the host's machine.
     The share flow says so before it shows the link.
@@ -213,7 +309,22 @@ they happen. What the code does at this point (`main` at 7ef2df9):
     the server still stamps the session, so a guest can't pose as the host.
 - **Yjs messages are untrusted input.**
   - There is a size cap per message, a size cap per stored doc, and a rate cap per socket.
-  - A message that doesn't decode removes that socket from the channel.
+  - A message that doesn't decode removes that socket from the channel. As built (#230), any
+    refused message (too large, too fast, not a Yjs update, another generation) ends that stream
+    with an error, and the client subscribes again. Other streams of the socket stay. The rate cap
+    is per connection (the `messageRate` router option), and so are 500 streams and 32 MiB of
+    waiting messages.
+  - As built (#230), an update holds plain text of the shared text only, on edits the doc has, with
+    50,000 inserts at most and 4000 at one spot; an awareness message holds one entry. The server's
+    own Yjs client id is refused.
+  - When a change can't be stored, the doc is `broken`: everyone gets `UNAVAILABLE` and joins
+    again, to the stored doc. A doc that can't be read is set aside and starts a new generation.
+  - Known limits: updates are applied on the server's main thread, so the caps fit honest edits and
+    do not bound crafted ones. A worker with a time limit would; not built. Yjs promises equal
+    copies for the updates it makes itself, not for crafted ones: a client only marks its document
+    unsaved when its text differs from the `hash` of `saved`; joining again with a new doc then is
+    not built.
+    A doc that opens takes the text of the file when its own saved text is in another order.
   - A member can write anything they can already write with `fs.write`, and nothing more.
 - **Guards:** the host guard (`ALLOWED_HOSTS`), the origin check and the launch token stay in front
   of the WebSocket.
@@ -250,6 +361,11 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Storage.** `DATA_DIR` grows with the shared docs. Saving compacts them, and deleting a file
   removes its doc, except that unsaved changes are kept (with the trash entry, or as a "deleted on
   disk" entry).
+- **Local only for now (#230):** a hosted editor refuses `collab.document`, `collab.awareness`
+  and `collab.files` with `FORBIDDEN`, so the client does not subscribe there and keeps opening files
+  as before. It turns on
+  once updates are applied in a worker with a time limit: today one doc's edits run on the thread
+  that serves everyone.
 - **Hosted disk:** the hosted editor declares no volume (`nanoforge.yaml`). `DATA_DIR` and the
   projects folder are on the pod's own disk, so a pod rescheduling loses both: the docs change
   generation, and saved work not yet pushed is gone. A volume is phase 14's call.
@@ -258,10 +374,18 @@ they happen. What the code does at this point (`main` at 7ef2df9):
 - **Disk changes merge, with a notification.** A git checkout of another branch merges into open
   shared docs. Revisit if users lose work this way.
 - **Changed rule:** `AGENTS.md` says an operation "never writes a file behind an open document".
-  For a shared file, the open document is the shared doc. #231 updates the rule.
-- **Work items:**
+  For a shared file, the open document is the shared doc. #231 updated the rule.
+- **Work items** (all built):
   - #230: relay, channels, limits, doc storage and generations, server save, disk merge, and
     delete (trash) and rename handling on the server;
+  - #231 must treat each error as the contract says: `UNAVAILABLE` (the doc or project was loaded
+    again, or the connection was too slow): subscribe again and sync; `CONFLICT` (another
+    generation): the unsaved-text rule; `BAD_REQUEST`, `FORBIDDEN`, `PAYLOAD_TOO_LARGE`,
+    `TOO_MANY_REQUESTS` (refused: don't resend the same message, subscribe again). It waits longer
+    between tries while `UNAVAILABLE` comes back: a store that keeps failing ends everyone's
+    stream at each edit. The handshake sends the refused edit again, so a doc refused twice with
+    `PAYLOAD_TOO_LARGE` can't sync: keep its text aside for the user and join with a new doc. #233
+    does the same for `collab.awareness`.
   - #231: Monaco binding, `DocumentService.edit` and every save caller on shared docs, the
     unsaved-text rule, actions on save as a minimal diff, delete and rename in the code editor, the
     Files panel mark, and the `AGENTS.md` rule;

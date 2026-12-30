@@ -1,6 +1,7 @@
 export * from './base-css';
 export * from './kit-css';
 export * from './icon-theme';
+export * from './presence-palette';
 export * from './theme-colors';
 export * from './theme-contribution';
 export * from './theme-service';

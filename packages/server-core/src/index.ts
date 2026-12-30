@@ -1,4 +1,5 @@
 export * from './api';
+export * from './collab';
 export * from './env';
 export * from './fs';
 export * from './git';
@@ -9,3 +10,4 @@ export * from './runtime';
 export * from './server';
 export * from './session';
 export * from './settings';
+export * from './share';

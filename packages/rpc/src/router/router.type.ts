@@ -16,8 +16,14 @@ export type HandlerContext<Ctx> = Ctx & { readonly signal: AbortSignal };
 /** What a stream handler may return to be notified when the subscription ends. */
 export type StreamCleanup = Disposable | (() => void) | undefined;
 
-export interface StreamSink<E> {
+export interface StreamSink<E, M = never> {
   emit(event: E): void;
+  /**
+   * Receives what the subscriber sends (a stream with a `message`), in order. A message that
+   * arrives before a listener is set is lost: a protocol starts with an event of the server. A
+   * listener that throws ends the subscription with that error.
+   */
+  onMessage(listener: (message: M) => void): void;
   /** Ends the stream from the server side. */
   end(): void;
   error(error: unknown): void;
@@ -34,7 +40,10 @@ type StreamHandlers<C extends Contract, Ctx> = {
   [K in keyof C['streams']]: (
     params: z.output<C['streams'][K]['params']>,
     context: HandlerContext<Ctx>,
-    sink: StreamSink<z.input<C['streams'][K]['event']>>,
+    sink: StreamSink<
+      z.input<C['streams'][K]['event']>,
+      C['streams'][K] extends { readonly message: infer M extends z.ZodType } ? z.output<M> : never
+    >,
   ) => StreamCleanup | Promise<StreamCleanup>;
 };
 
@@ -51,6 +60,17 @@ export interface RouterOptions<Ctx> {
   onError?: (error: unknown, call: CallInfo) => void;
   /** Maximum queued events per subscription before dropping the oldest. */
   maxQueuedEvents?: number;
+  /** What one connection may send on its streams (see {@link MessageRate}). */
+  messageRate?: MessageRate;
+}
+
+/**
+ * Rate cap of a connection's messages: `burst` at once, then `perSecond`. A long message counts
+ * for several, one more per 16 Ki characters.
+ */
+export interface MessageRate {
+  readonly burst: number;
+  readonly perSecond: number;
 }
 
 export interface HttpResult {

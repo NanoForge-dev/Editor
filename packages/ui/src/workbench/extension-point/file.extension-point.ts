@@ -68,6 +68,7 @@ export interface FileDecoration {
   /** One or two characters (`M`, `U`…). */
   readonly badge: string;
   readonly tone?: 'modified' | 'added' | 'deleted' | 'conflict';
+  /** What the badge means: its tooltip, and what assistive tech reads in its place. */
   readonly tooltip?: string;
 }
 

@@ -69,6 +69,8 @@ Projects you create with **New project** are trusted, except those made from a c
 <Warning>
 On a computer other people use too, start the editor from its build with a token: `EDITOR_TOKEN=random pnpm start` in `apps/editor` of the editor repository. The editor then answers only to the link it prints when it starts (it ends with `?token=…`), so the other users can't reach your projects through its port.
 
+To let other people edit a project with you on purpose, see [Share a project on the LAN](../editor/share-on-the-lan).
+
 Don't set `EDITOR_TOKEN` with `nf editor`: the browser it opens has no token, and the editor refuses it.
 
 The browser keeps the token in a cookie, and also sends that cookie to the other local ports of this computer. Any server listening on one of them, another user's too, gets the token when this browser visits it.

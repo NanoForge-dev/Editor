@@ -208,9 +208,15 @@ export class SceneService implements Disposable {
       async () => ({
         label: `Create ${path}`,
         do: async () => void (await project.fs.write(path, text, { expectedHash: null })),
-        undo: async () => void (await project.fs.delete(path)),
+        undo: () => project.fs.undoCreate([path]),
       }),
       () => this._libraryStep(entry, { kind: 'addScene', className: name, from: path }),
+      /** Undone first: refused, the undo has not touched the library. */
+      async () => ({
+        label: `Keep ${path} while it is open elsewhere`,
+        do: () => undefined,
+        undo: () => project.fs.assertNotOpenElsewhere([path]),
+      }),
     ]);
     if (!ok) return false;
     this.select(name);
@@ -381,7 +387,16 @@ export class SceneService implements Disposable {
           detail: children.length
             ? `${children.map((child) => child.id).join(', ')} no longer ${children.length > 1 ? 'have' : 'has'} a parent. Code that still uses ${scene.className} must be changed.`
             : `Code that still uses ${scene.className} must be changed.`,
-          actions: [{ title: 'Undo', run: () => void this._steps.history()?.stack.undo() }],
+          actions: [
+            {
+              title: 'Undo',
+              run: () =>
+                void this._steps
+                  .history()
+                  ?.stack.undo()
+                  .catch(() => undefined),
+            },
+          ],
         });
     }
     return ok;
@@ -415,7 +430,7 @@ export class SceneService implements Disposable {
       async () => ({
         label: `Create ${path}`,
         do: async () => void (await project.fs.write(path, text, { expectedHash: null })),
-        undo: async () => void (await project.fs.delete(path)),
+        undo: () => project.fs.undoCreate([path]),
       }),
     ]);
   }

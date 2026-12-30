@@ -242,3 +242,32 @@ describe('CatalogService (new files)', () => {
     code.dispose();
   });
 });
+
+describe('CatalogService (deleted folders)', () => {
+  it('drops the items of a package whose folder is gone, without another refresh', async () => {
+    write(
+      'nf_modules/@acme/shapes/nanoforge.manifest.json',
+      JSON.stringify({
+        type: 'package',
+        name: '@acme/shapes',
+        version: '1.0.0',
+        contents: [{ kind: '@nanoforge/ecs:component', path: 'components/' }],
+      }),
+    );
+    write(
+      'nf_modules/@acme/shapes/components/hull.ts',
+      '/** @component @side shared */\nexport class Hull { name = "Hull"; }',
+    );
+    const { code, catalog } = await setup();
+    await catalog.refresh();
+    await vi.waitFor(() => expect(catalog.get('@acme/shapes#Hull')).toBeDefined(), 5000);
+    rmSync(join(workspace, 'pong/nf_modules/@acme'), { recursive: true });
+    await vi.waitFor(
+      () => expect(project.fs.entry('nf_modules/@acme/shapes')).toBeUndefined(),
+      5000,
+    );
+    await vi.waitFor(() => expect(catalog.get('@acme/shapes#Hull')).toBeUndefined(), 2000);
+    catalog.dispose();
+    code.dispose();
+  });
+});

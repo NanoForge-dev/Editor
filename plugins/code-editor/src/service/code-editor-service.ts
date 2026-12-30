@@ -5,10 +5,13 @@ import {
   type Event,
   type Observable,
   ObservableValue,
+  fingerprint,
 } from '@nanoforge-dev/editor-sdk';
 import { type ThemeDefinition, notifyError } from '@nanoforge-dev/editor-sdk/ui';
 
 import { EditorDocument } from '../document/editor-document';
+import type { CodeDocument } from '../document/editor-document.type';
+import { SharedEditorDocument } from '../document/shared-editor-document';
 import { createUnsavedStore } from '../document/unsaved-store';
 import { pathOf } from '../monaco/monaco';
 import { monacoThemeOf } from '../monaco/monaco-theme';
@@ -22,10 +25,13 @@ import type {
   OpenOptions,
   Reveal,
 } from './code-editor.type';
-import { minimalEdit, toMarker } from './editor-edits';
+import { textEdits, toMarker } from './editor-edits';
 import { pairRenames } from './pair-renames';
 
 const SCRIPT_LIKE = /\.[cm]?[jt]sx?$/;
+
+const isShared = (document: CodeDocument): boolean =>
+  document instanceof SharedEditorDocument && document.shared;
 const EMPTY: EditorLayout = { groups: [{ tabs: [], active: undefined }], focused: 0 };
 
 /**
@@ -39,8 +45,12 @@ export class CodeEditorService implements Disposable {
   private readonly _closing = new ObservableValue<{ group: number; path: string } | undefined>(
     undefined,
   );
-  private readonly _documents = new Map<string, EditorDocument>();
-  private readonly _loading = new Map<string, Promise<EditorDocument>>();
+  private readonly _documents = new Map<string, CodeDocument>();
+  private readonly _loading = new Map<string, Promise<CodeDocument>>();
+  /** Files being followed to their new path: told by the server, and by the changes on disk. */
+  private readonly _moving = new Set<string>();
+  /** Documents whose automatic save waits for the server. */
+  private readonly _held = new WeakSet<CodeDocument>();
   private readonly _onReveal = new Emitter<Reveal>();
   private readonly _onDidChangeDocuments = new Emitter<void>();
   private readonly _pendingReveals = new Map<number, Reveal>();
@@ -68,15 +78,12 @@ export class CodeEditorService implements Disposable {
         );
         for (const change of changes) {
           const document = this._documents.get(change.path);
-          if (!document) continue;
+          if (!document || this._moving.has(change.path)) continue;
           if (change.type !== 'deleted' || written.has(change.path)) {
             if (change.type !== 'deleted') void document.onDiskChange(false);
           } else if (renames.has(change.path))
-            void this._retarget(change.path, renames.get(change.path)!).catch((error: unknown) =>
-              this._options.logger.warn(`Could not follow ${change.path}`, error),
-            );
-          else if (!document.dirty.get() && !document.readOnly) this._closeEverywhere(change.path);
-          else void document.onDiskChange(true);
+            void this._follow(change.path, renames.get(change.path)!);
+          else this._gone(document);
         }
       }),
     );
@@ -105,7 +112,7 @@ export class CodeEditorService implements Disposable {
     return this._layout.readonly();
   }
 
-  document(path: string): EditorDocument | undefined {
+  document(path: string): CodeDocument | undefined {
     return this._documents.get(path);
   }
 
@@ -176,9 +183,13 @@ export class CodeEditorService implements Disposable {
     return this._closing.readonly();
   }
 
-  /** Closes a tab, after asking (`closing`) when its file has unsaved changes. */
+  /**
+   * Closes a tab, after asking (`closing`) when its file has unsaved changes. A shared file's
+   * text stays with its shared doc: its tab closes at once.
+   */
   requestClose(group: number, path: string): void {
-    if (this.document(path)?.dirty.get()) this._closing.set({ group, path });
+    const document = this.document(path);
+    if (document?.dirty.get() && !isShared(document)) this._closing.set({ group, path });
     else this.close(group, path);
   }
 
@@ -266,16 +277,22 @@ export class CodeEditorService implements Disposable {
     await this._guard(`revert ${path}`, async () => document?.revert());
   }
 
-  /** Reformats a file with Prettier (the project's, see `code.format`). */
+  /**
+   * Reformats a file with Prettier (the project's, see `code.format`), as the changed lines, and
+   * only when the text is still the one formatted: text typed meanwhile, by anyone, is never lost.
+   */
   async format(path = this.activePath()): Promise<void> {
     const document = path ? this._documents.get(path) : undefined;
     if (!document || document.readOnly || !this._options.code || !path) return;
     const before = document.getText();
     const result = await this._options.code.format(path, before);
     if (result.formatter === 'none' || document.getText() !== before) return;
-    const edit = minimalEdit(before, result.text);
-    if (edit.start !== edit.end || edit.text) {
-      await this._options.documents.edit(path, [edit], { label: 'Format with Prettier' });
+    const edits = textEdits(before, result.text);
+    if (edits.length) {
+      await this._options.documents.edit(path, edits, {
+        label: 'Format with Prettier',
+        basedOn: fingerprint(before),
+      });
     }
   }
 
@@ -286,7 +303,10 @@ export class CodeEditorService implements Disposable {
     const before = document.getText();
     const edits = await this._options.code.organizeImports(path);
     if (edits.length && document.getText() === before) {
-      await this._options.documents.edit(path, edits, { label: 'Organize imports' });
+      await this._options.documents.edit(path, edits, {
+        label: 'Organize imports',
+        basedOn: fingerprint(before),
+      });
     }
   }
 
@@ -338,13 +358,37 @@ export class CodeEditorService implements Disposable {
     }
   }
 
+  /** The file of a document is no longer there: only unsaved text keeps its tabs. */
+  private _gone(document: CodeDocument): void {
+    if (!document.dirty.get() && !document.readOnly) this._closeEverywhere(document.uri);
+    else void document.onDiskChange(true);
+  }
+
+  /** Retargets a file's tabs, once per move. When the new path can't be opened, it is a deletion. */
+  private async _follow(from: string, to: string): Promise<void> {
+    if (this._moving.has(from)) return;
+    this._moving.add(from);
+    try {
+      await this._retarget(from, to);
+    } catch (error) {
+      this._options.logger.warn(`Could not follow ${from}`, error);
+      const document = this._documents.get(from);
+      if (document) this._gone(document);
+    } finally {
+      this._moving.delete(from);
+    }
+  }
+
   /** A file was renamed or moved: its tabs show the new path, unsaved text included. */
   private async _retarget(from: string, to: string): Promise<void> {
     const old = this._documents.get(from);
     const unsaved = old?.dirty.get() ? old.getText() : undefined;
     const next = await this._load(to);
-    if (unsaved !== undefined && next.getText() !== unsaved)
+    /** A shared doc moves with its file, unsaved text included: it is merged, not copied. */
+    if (unsaved !== undefined && !isShared(next) && next.getText() !== unsaved)
       next.applyEdits([{ start: 0, end: next.getText().length, text: unsaved }], undefined);
+    if (old instanceof SharedEditorDocument && next instanceof SharedEditorDocument)
+      next.takeOver(old);
     const layout = this._layout.get();
     this._layout.set({
       ...layout,
@@ -357,7 +401,7 @@ export class CodeEditorService implements Disposable {
     this._release(from);
   }
 
-  private _load(path: string): Promise<EditorDocument> {
+  private _load(path: string): Promise<CodeDocument> {
     const open = this._documents.get(path);
     if (open) return Promise.resolve(open);
     let loading = this._loading.get(path);
@@ -368,13 +412,19 @@ export class CodeEditorService implements Disposable {
     return loading;
   }
 
-  private async _createDocument(path: string): Promise<EditorDocument> {
+  private async _createDocument(path: string): Promise<CodeDocument> {
     const { monaco, documents, code } = this._options;
     const host = {
       monaco,
       backend: documents.backend,
       unsaved: this._unsaved,
-      beforeSave: (document: EditorDocument) => this._beforeSave(document),
+      beforeSave: (document: CodeDocument) => this._beforeSave(document),
+      merged: (document: SharedEditorDocument) =>
+        this._options.notifications?.notify(
+          'info',
+          `${document.uri.split('/').at(-1)} changed on disk`,
+          { detail: 'The change was merged into the shared text: unsaved edits were kept.' },
+        ),
     };
     const packaged = path === 'nf_modules' || path.startsWith('nf_modules/');
     const library = packaged
@@ -384,7 +434,7 @@ export class CodeEditorService implements Disposable {
         : this.types.library(path);
     const document =
       library === undefined
-        ? await EditorDocument.open(host, path)
+        ? await this._openProjectFile(host, path)
         : EditorDocument.library(host, path, library);
     const store = new DisposableStore();
     if (!document.readOnly) {
@@ -399,12 +449,38 @@ export class CodeEditorService implements Disposable {
         }),
       );
       void this.types.resolveImports(path, document.getText());
+      if (document instanceof SharedEditorDocument) {
+        store.add(document.onDidMove(({ path: to }) => void this._follow(path, to)));
+        /** The automatic save that waited for the server. */
+        const unsubscribe = document.connected.subscribe((connected) => {
+          if (connected && this._held.delete(document) && this._canAutoSave(document))
+            void this.save(path);
+        });
+        store.add({ dispose: unsubscribe });
+      }
     }
     this._documents.set(path, document);
     this._perDocument.set(path, store);
     this._updateMarkers();
     this._onDidChangeDocuments.fire();
     return document;
+  }
+
+  /** A project file: on its shared doc in a local editor, else on its own (not shared there). */
+  private async _openProjectFile(
+    host: Parameters<typeof EditorDocument.open>[0],
+    path: string,
+  ): Promise<CodeDocument> {
+    const shared = this._options.documents.shared;
+    if (shared) {
+      const lease = shared.acquire(path);
+      try {
+        return await SharedEditorDocument.open(host, path, lease);
+      } catch {
+        lease.dispose();
+      }
+    }
+    return EditorDocument.open(host, path);
   }
 
   private _release(path: string): void {
@@ -420,7 +496,7 @@ export class CodeEditorService implements Disposable {
     this._onDidChangeDocuments.fire();
   }
 
-  private async _beforeSave(document: EditorDocument): Promise<void> {
+  private async _beforeSave(document: CodeDocument): Promise<void> {
     if (this.setting<boolean>(SETTING.organizeImportsOnSave)) {
       await this.organizeImports(document.uri).catch((error: unknown) =>
         this._options.logger.warn(`Could not organize the imports of ${document.uri}`, error),
@@ -441,15 +517,23 @@ export class CodeEditorService implements Disposable {
       setTimeout(() => {
         this._autoSaveTimers.delete(path);
         const document = this._documents.get(path);
-        if (document?.dirty.get() && !document.conflict.get()) void this.save(path);
+        if (document && this._canAutoSave(document)) void this.save(path);
       }, this.setting<number>(SETTING.autoSaveDelayMs)),
     );
   }
 
   private async _autoSaveAll(): Promise<void> {
     for (const document of this._documents.values()) {
-      if (document.dirty.get() && !document.conflict.get()) await this.save(document.uri);
+      if (this._canAutoSave(document)) await this.save(document.uri);
     }
+  }
+
+  /** Nobody asked for an automatic save: it waits for the server instead of failing again and again. */
+  private _canAutoSave(document: CodeDocument): boolean {
+    if (!document.dirty.get() || document.conflict.get()) return false;
+    if (!(document instanceof SharedEditorDocument) || !isShared(document)) return true;
+    if (!document.connected.get()) this._held.add(document);
+    return document.connected.get();
   }
 
   private _updateMarkers(): void {

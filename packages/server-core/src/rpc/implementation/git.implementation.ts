@@ -15,10 +15,15 @@ export const implementGitRpc = (
     if (env.mode !== 'OFFLINE') throw new RpcError('FORBIDDEN', 'Git is for local editors');
     return projects.get(session, project).root;
   };
-  const { git } = deps;
+  const { git, share } = deps;
+  /**
+   * A change of the repository or a remote call: the host's only, since git runs with the host's
+   * credentials. Guests of a shared editor may still read.
+   */
   const nothing =
     <I extends { project: string }>(run: (root: string, input: I) => Promise<unknown>) =>
     async (input: I, { session }: RequestContext) => {
+      share.requireHost(session, 'Git');
       await run(repo(session, input.project), input);
       return null;
     };
@@ -33,7 +38,10 @@ export const implementGitRpc = (
         git.commit(root, message, { all, amend, ...(paths && { paths }) }),
       ),
       fetch: nothing((root) => git.fetch(root)),
-      pull: ({ project }, { session }) => git.mergePull(repo(session, project)),
+      pull: ({ project }, { session }) => {
+        share.requireHost(session, 'Git');
+        return git.mergePull(repo(session, project));
+      },
       push: nothing((root) => git.push(root)),
       branches: ({ project }, { session }) => git.branches(repo(session, project)),
       switchBranch: nothing((root, { name }) => git.switchBranch(root, name)),
@@ -45,8 +53,12 @@ export const implementGitRpc = (
       outgoing: ({ project }, { session }) => git.outgoing(repo(session, project)),
       commitFiles: ({ project, hash }, { session }) =>
         git.commitFiles(repo(session, project), hash),
-      show: ({ project, path, revision }, { session }) =>
-        git.show(repo(session, project), path, revision),
+      show: ({ project, path, revision }, { session }) => {
+        const root = repo(session, project);
+        if (share.files(session, projects.get(session, project)).isKeptBack(path))
+          throw new RpcError('FORBIDDEN', `${path} holds the settings of the host`);
+        return git.show(root, path, revision);
+      },
       stashes: ({ project }, { session }) => git.stashes(repo(session, project)),
       stash: nothing((root, { message }) => git.stash(root, message)),
       applyStash: nothing((root, { hash, pop }) => git.applyStash(root, hash, pop)),

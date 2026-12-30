@@ -229,7 +229,8 @@ describe('runtime', () => {
   it('runs, pauses and stops the game server, three times in a row', async () => {
     for (let run = 0; run < 3; run++) {
       events.length = 0;
-      await runtime().startServer({ project, app: 'apps/server', overrides: {} });
+      const game = { project, app: 'apps/server', run: `run-${run}` };
+      await runtime().startServer({ ...game, overrides: {} });
       await waitFor(() =>
         events.find((event) => event.type === 'server' && event.state === 'running'),
       );
@@ -237,16 +238,16 @@ describe('runtime', () => {
         events.find((event) => event.type === 'log' && event.text.startsWith('port=')),
       ).toMatchObject({ source: 'server', text: 'port=4444 files=/data.txt,/main.js' });
 
-      await runtime().sendServer({ project, app: 'apps/server', event: 'pause', args: [] });
+      await runtime().sendServer({ ...game, event: 'pause', args: [] });
       await waitFor(() =>
         events.find((event) => event.type === 'server' && event.state === 'paused'),
       );
-      await runtime().sendServer({ project, app: 'apps/server', event: 'ping', args: [run] });
+      await runtime().sendServer({ ...game, event: 'ping', args: [run] });
       await waitFor(() =>
         events.find((event) => event.type === 'bridge' && event.event === 'pong'),
       );
 
-      await runtime().stopServer({ project, app: 'apps/server' });
+      await runtime().stopServer(game);
       expect(events.at(-1)).toMatchObject({ type: 'server', state: 'exited', exitCode: 0 });
       expect((await runtime().status({ project })).servers).toEqual([]);
     }
@@ -260,10 +261,12 @@ describe('runtime', () => {
     await runtime().build({ project, apps: ['apps/server'] });
     const server = editor.runtime.get(editor.projects.get({ mode: 'OFFLINE' } as never, project));
     events.length = 0;
-    await server.startServer('apps/server');
+    await server.startServer('apps/server', 'one');
     await waitFor(() => events.find((event) => event.type === 'log' || event.type === 'server'));
     const started = Date.now();
-    await server.stopServer('apps/server');
+    await server.stopServer('apps/server', 'other');
+    expect(server.servers()).toHaveLength(1);
+    await server.stopServer('apps/server', 'one');
     expect(Date.now() - started).toBeLessThan(3000);
     expect(events.at(-1)).toMatchObject({ type: 'server', state: 'exited' });
   });
@@ -279,7 +282,7 @@ describe('runtime', () => {
       editor.logs.getLogger('test'),
     );
     try {
-      await expect(failing.startServer('apps/server')).rejects.toThrow(/ENOTDIR|EEXIST/);
+      await expect(failing.startServer('apps/server', 'one')).rejects.toThrow(/ENOTDIR|EEXIST/);
       expect(failing.servers()).toEqual([]);
     } finally {
       failing.dispose();

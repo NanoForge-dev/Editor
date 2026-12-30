@@ -1,6 +1,7 @@
 import { type Component, mount, unmount } from 'svelte';
 
 import {
+  DocumentServiceToken,
   EditorServices,
   HistoryServiceToken,
   ProjectServiceToken,
@@ -68,6 +69,8 @@ export default definePlugin({
           executeCommand: (id, ...args) => context.executeCommand(id, ...args),
           logger: context.logger,
           local: services.tryGet(RuntimeServiceToken) !== undefined,
+          unsavedShared: () =>
+            services.tryGet(DocumentServiceToken)?.shared?.files.get().unsaved ?? [],
         }),
       );
     });

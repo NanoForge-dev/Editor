@@ -2,6 +2,8 @@
 export interface CommandOrigin {
   readonly kind: 'user' | 'plugin' | 'remote';
   readonly id: string;
+  /** Shown instead of the id: a collaborator's name. */
+  readonly name?: string;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -28,7 +30,7 @@ export interface HistoryCommand {
    * command's `undo` and the next one's `redo`.
    */
   merge?(next: HistoryCommand): HistoryCommand | undefined;
-  /** Checked before undo/redo; false means the state it relies on changed (step dropped). */
+  /** Checked before undo/redo; false means the state it relies on changed (history cleared). */
   isValid?(): MaybePromise<boolean>;
   /** Called when the command leaves the history (trimmed, cleared, invalidated). */
   dispose?(): void;

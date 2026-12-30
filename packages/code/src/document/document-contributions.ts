@@ -18,3 +18,5 @@ export const JSON_SCHEMAS = defineExtensionPoint<JsonSchemaContribution>('code.j
 
 /** Serialized type of document edit commands. */
 export const DOCUMENT_EDITS = 'document.edits';
+/** Serialized type of the operations of others, listed in a document's history. */
+export const REMOTE_EDIT = 'document.remote-edit';

@@ -17,6 +17,7 @@ import {
   MemoryTreeCache,
   ProjectService,
 } from '@nanoforge-dev/editor-project';
+import type { FileChange } from '@nanoforge-dev/editor-protocol';
 import type { RpcClient } from '@nanoforge-dev/editor-rpc';
 import { type EditorServer, createEditorServer, loadEnv } from '@nanoforge-dev/editor-server-core';
 import { createLoopbackClient } from '@nanoforge-dev/editor-server-core/testing';
@@ -191,6 +192,46 @@ describe('CodeService', () => {
     code.dispose();
   });
 
+  it('knows a new file whose document opened before the project heard of it', async () => {
+    const { documents, code } = setup();
+    await code.engine();
+    const path = 'checks/opened-first.ts';
+    documents.register(fakeDocument(path, 'export const unsaved = 1;\n'));
+    await project.fs.write(path, 'export const saved = 1;\n');
+    const engine = await code.engine();
+    await vi.waitFor(async () =>
+      expect((await engine.symbols(path)).map((symbol) => symbol.name)).toEqual(['unsaved']),
+    );
+    code.dispose();
+  });
+
+  it('keeps what is typed while the other new files are read', async () => {
+    const { documents, code } = setup();
+    const engine = await code.engine();
+    const names = async (path: string) => (await engine.symbols(path)).map((symbol) => symbol.name);
+    const typed = 'checks/typed.ts';
+    const slow = 'checks/slow.ts';
+    const document = fakeDocument(typed, 'export const before = 1;\n');
+    documents.register(document);
+    const getText = documents.getText.bind(documents);
+    const reading = Promise.withResolvers<string>();
+    vi.spyOn(documents, 'getText').mockImplementation((uri) =>
+      uri === slow ? reading.promise : getText(uri),
+    );
+    const changes = (project.fs as unknown as { _onDidChange: Emitter<readonly FileChange[]> })
+      ._onDidChange;
+    changes.fire([
+      { type: 'created', path: typed, kind: 'file' },
+      { type: 'created', path: slow, kind: 'file' },
+    ]);
+    document.applyEdits([{ start: 13, end: 19, text: 'after' }], undefined);
+    await vi.waitFor(async () => expect(await names(typed)).toEqual(['after']));
+    reading.resolve('export const slow = 1;\n');
+    await vi.waitFor(async () => expect(await names(slow)).toEqual(['slow']));
+    expect(await names(typed)).toEqual(['after']);
+    code.dispose();
+  });
+
   it('starts a new worker after a failed start', async () => {
     const { code } = setup();
     let starts = 0;
@@ -206,7 +247,7 @@ describe('CodeService', () => {
     code.dispose();
   });
 
-  it('edits closed files on disk, undoes, and drops undo after an outside change', async () => {
+  it('edits closed files on disk, and undoes around an outside change', async () => {
     const { code, history } = setup();
     await code.loadWorkerPlugin('test/rename', 'memory://plugin');
     const { stack } = history.registerContext({ id: 'file', label: MAIN });
@@ -224,8 +265,8 @@ describe('CodeService', () => {
     writeFileSync(path, `${readFileSync(path, 'utf8')}\n// hand edit\n`);
     /** Watcher → ProjectFs. */
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await stack.undo()).toBe(false);
-    expect(stack.state.canUndo).toBe(false);
+    expect(await stack.undo()).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(`${original}\n// hand edit\n`);
     code.dispose();
   });
 

@@ -59,7 +59,7 @@ A setting's value is the one of the highest scope that has it.
 | `account`      | with the user's account                       | preferences that follow the user |
 | `machine`      | in this browser                               | what depends on the machine      |
 | `project`      | `.nanoforge/editor/settings.json`, committed  | what the whole team shares       |
-| `projectLocal` | `.nanoforge/editor/local.json`, not committed | this user on this project        |
+| `projectLocal` | `.nanoforge/editor/local.json`, not committed; on the editor's server for a hosted editor or a LAN guest | this user on this project        |
 
 A project file cannot force a setting that does not allow the `project` scope: such values are ignored, like values that don't fit the type. Both show in `settings.inspect(key).ignored`, with a warning.
 

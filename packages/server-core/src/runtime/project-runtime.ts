@@ -78,22 +78,27 @@ export class ProjectRuntime implements Disposable {
   }
 
   /** Starts the game server of an app (restarts it when running). */
-  startServer(appId: string, overrides: Record<string, string> = {}): Promise<void> {
-    return this._serverLocks.run(appId, () => this._startServer(appId, overrides));
+  startServer(appId: string, run: string, overrides: Record<string, string> = {}): Promise<void> {
+    return this._serverLocks.run(appId, () => this._startServer(appId, run, overrides));
   }
 
-  stopServer(appId: string): Promise<void> {
-    return this._serverLocks.run(appId, () => this._stopServer(appId));
+  /** Stops the game server `run` started: not the one that replaced it since. */
+  stopServer(appId: string, run: string): Promise<void> {
+    return this._serverLocks.run(appId, async () => {
+      const server = this._servers.get(appId);
+      if (server?.run === run) await server.stop();
+    });
   }
 
-  sendServer(appId: string, event: string, args: readonly unknown[]): void {
+  sendServer(appId: string, run: string, event: string, args: readonly unknown[]): void {
     const server = this._servers.get(appId);
-    if (!server) throw new RpcError('NOT_FOUND', `The game server of ${appId} is not running`);
+    if (server?.run !== run)
+      throw new RpcError('NOT_FOUND', `The game server of ${appId} is not running`);
     server.send(event, args);
   }
 
-  servers(): { app: string; state: GameServerProcess['state'] }[] {
-    return [...this._servers].map(([app, server]) => ({ app, state: server.state }));
+  servers(): { app: string; run: string; state: GameServerProcess['state'] }[] {
+    return [...this._servers].map(([app, { run, state }]) => ({ app, run, state }));
   }
 
   dispose(): void {
@@ -103,14 +108,19 @@ export class ProjectRuntime implements Disposable {
     this._onEvent.dispose();
   }
 
-  private async _startServer(appId: string, overrides: Record<string, string>): Promise<void> {
+  private async _startServer(
+    appId: string,
+    run: string,
+    overrides: Record<string, string>,
+  ): Promise<void> {
     const app = this.app(appId);
     if (app.type !== 'server') throw new RpcError('BAD_REQUEST', `${app.name} is not a server`);
-    await this._stopServer(appId);
+    await this._servers.get(appId)?.stop();
     const manifest = await this.manifest(appId);
     const outDir = this.builds.output(app).dir;
     const server = new GameServerProcess({
       app: app.id,
+      run,
       cwd: join(this.project.root, app.root),
       main: join(outDir, manifest.entry),
       files: Object.fromEntries(
@@ -135,10 +145,6 @@ export class ProjectRuntime implements Disposable {
       throw error;
     }
     this._logger.info(`Started the game server of ${app.name}`);
-  }
-
-  private async _stopServer(appId: string): Promise<void> {
-    await this._servers.get(appId)?.stop();
   }
 
   /** Streams a CLI run made in this project (other than builds) as a console task. */

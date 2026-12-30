@@ -1,5 +1,5 @@
 import { type FileEntry, basename } from '@nanoforge-dev/editor-sdk';
-import type { FileDecoration, TreeNode } from '@nanoforge-dev/editor-sdk/ui';
+import type { FileDecoration, TreeMark, TreeNode } from '@nanoforge-dev/editor-sdk/ui';
 
 import { type FileFilter, PACKAGES, fuzzyScore, isPackagePath } from '../../filter/file-filter';
 import type { FileManagerService } from '../../service/file-manager-service';
@@ -11,6 +11,8 @@ export interface FileTreeContext {
   readonly showHidden: boolean;
   readonly expanded: ReadonlySet<string>;
   readonly decorate: (entry: FileEntry) => FileDecoration | undefined;
+  /** Who else has the file open. */
+  readonly marks: (entry: FileEntry) => readonly TreeMark[];
 }
 
 /** Entries shown under `path` (hidden ones only with the toggle; packages apart). */
@@ -29,6 +31,7 @@ export const treeNode = (
   const hidden = context.filter.excludes(entry);
   const readOnly = isPackagePath(entry.path);
   const decoration = context.decorate(entry);
+  const marks = context.marks(entry);
   return {
     id: entry.path,
     label: basename(entry.path),
@@ -43,6 +46,7 @@ export const treeNode = (
           ...(decoration.tone && { tone: decoration.tone }),
           ...(decoration.tooltip && { detailTitle: decoration.tooltip }),
         }),
+    ...(marks.length && { marks }),
     ...(readOnly && { draggable: false }),
     ...(directory && { children: children ?? [], droppable: !readOnly }),
   };

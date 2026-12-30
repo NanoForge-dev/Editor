@@ -78,7 +78,14 @@ export class CatalogService implements Disposable {
     this._store.add(
       project.fs.onDidChange((changes) => {
         for (const change of changes) {
-          if (change.path.endsWith('.json') && within(change.path, MODULES)) this._scheduleAll();
+          /** A folder can come alone: deleted without its files, or a package's after them. */
+          if (
+            change.kind === 'directory' &&
+            (change.type === 'deleted' || within(change.path, MODULES))
+          )
+            this._scheduleAll();
+          else if (change.path.endsWith('.json') && within(change.path, MODULES))
+            this._scheduleAll();
           else if (isCodeFile(change.path) && change.type !== 'changed') this._scheduleAll();
           else if (isCodeFile(change.path)) this._schedulePath(change.path);
         }

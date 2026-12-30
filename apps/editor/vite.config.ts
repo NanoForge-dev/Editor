@@ -32,7 +32,6 @@ const editorServer = (): Plugin => {
           ...process.env,
           NODE_ENV: 'development',
           PORT: String(API_PORT),
-          EDITOR_NO_STATIC: '1',
           FS_ROOT: process.env.FS_ROOT ?? process.env.INIT_CWD ?? process.cwd(),
           DEV_PLUGINS: [...builtInPlugins, process.env.DEV_PLUGINS ?? ''].filter(Boolean).join(','),
         },

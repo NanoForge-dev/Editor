@@ -31,6 +31,31 @@ const reading = (io: WorkspaceIo, files: Map<string, string>): WorkspaceIo => ({
 });
 
 describe('shared libraries', () => {
+  it('undoes nothing while another session has open a file the undo would delete', async () => {
+    const { io, snapshot } = project();
+    const before = snapshot();
+    const asked: (readonly string[])[] = [];
+    let open = true;
+    const undo = await createLibrary(
+      {
+        ...io,
+        assertNotOpenElsewhere: async (paths) => {
+          asked.push(paths);
+          if (open) throw new Error('open for Bob');
+        },
+      },
+      { folder: 'shared', packageName: '@pong/shared', usedBy: [client] },
+    );
+    const created = snapshot();
+    await expect(undo()).rejects.toThrow('open for Bob');
+    expect(snapshot()).toEqual(created);
+    expect(asked[0]).toContain('libs/shared');
+    expect(asked[0]).not.toContain('nanoforge.config.ts');
+    open = false;
+    await undo();
+    expect(snapshot()).toEqual(before);
+  });
+
   it('creates a library used by the chosen apps, and undoes it', async () => {
     const { io, files, snapshot } = project();
     const before = snapshot();

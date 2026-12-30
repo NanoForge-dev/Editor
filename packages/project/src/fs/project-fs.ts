@@ -9,10 +9,13 @@ import {
   errorCodeOf,
 } from '@nanoforge-dev/editor-kernel';
 import {
+  CollabContract,
   type FileChange,
   type FileContent,
   type FileEntry,
   FsContract,
+  MAX_OPEN_PATHS,
+  type OpenElsewhere,
 } from '@nanoforge-dev/editor-protocol';
 import { type RpcApi, type RpcClient, RpcError } from '@nanoforge-dev/editor-rpc';
 
@@ -310,6 +313,33 @@ export class ProjectFs implements Disposable {
     this._scheduleTreeSave();
     this._onDidChange.fire([{ type: 'deleted', path, kind }]);
     return result;
+  }
+
+  /**
+   * Undo of a creation: deletes the entries, last one first. Throws, deleting nothing, when
+   * another session has one of them open.
+   */
+  async undoCreate(paths: readonly string[]): Promise<void> {
+    await this.assertNotOpenElsewhere(paths);
+    for (const path of [...paths].reverse()) await this.delete(path);
+  }
+
+  /** Throws, naming them, when others have a file at these paths, or under them, open. */
+  async assertNotOpenElsewhere(paths: readonly string[]): Promise<void> {
+    const { openElsewhere } = this._rpc.api(CollabContract);
+    const open: OpenElsewhere[] = [];
+    for (let at = 0; at < paths.length; at += MAX_OPEN_PATHS)
+      open.push(
+        ...(await openElsewhere({
+          project: this.projectId,
+          paths: paths.slice(at, at + MAX_OPEN_PATHS),
+        })),
+      );
+    if (!open.length) return;
+    const names = (users: OpenElsewhere['users']) => users.map(({ name }) => name).join(', ');
+    throw new Error(
+      `${open.map(({ path, users }) => `${path} is open for ${names(users)}`).join('; ')}. Undo again once it is closed there.`,
+    );
   }
 
   /** Undo of `delete`: brings the entry back from the trash. */

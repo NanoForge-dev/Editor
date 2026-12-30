@@ -1,4 +1,5 @@
 import type { ApiClient } from '../api/api-client';
+import type { CollabService } from '../collab/collab-service';
 import type { EditorEnv } from '../env/editor-env.type';
 import type { GitService } from '../git/git-service';
 import type { LocatedPlugin, PluginSources } from '../plugin/plugin-sources';
@@ -12,6 +13,7 @@ import type {
   AccountSettingsBackend,
   ProjectLocalSettingsStore,
 } from '../settings/account-backends';
+import type { LanShare } from '../share/lan-share';
 
 export interface CoreRpcDependencies {
   readonly env: EditorEnv;
@@ -31,6 +33,10 @@ export interface CoreRpcDependencies {
   readonly projectLocalSettings: ProjectLocalSettingsStore;
   readonly runtime: RuntimeManager;
   readonly git: GitService;
+  /** The shared docs and presence of the open projects. */
+  readonly collab: CollabService;
+  /** The LAN share of a local editor: guests, and what stays with the host. */
+  readonly share: LanShare;
   /** The templates offered by New project and a hosted project's setup page. */
   readonly templates: TemplateCatalog;
   /** Sets up hosted projects whose repository was never pushed. */

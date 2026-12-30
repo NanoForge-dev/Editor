@@ -21,6 +21,8 @@ Each setting has a small menu that chooses where your change goes:
 | **Project**           | In `.nanoforge/editor/settings.json`, committed  | What the whole team should share    |
 | **Project (only me)** | In `.nanoforge/editor/local.json`, not committed | Your preferences for this project   |
 
+On a hosted editor, and for a guest of a [shared project](./share-on-the-lan), **Project (only me)** is kept by the editor's server instead of that file.
+
 When several scopes have a value, the more specific one wins: Project (only me), then Project, This machine, Account. The **inspect** popover of a setting shows its value in each scope and resets one.
 
 _Edit as JSON_ opens the project's settings file in the code editor, with completion.

@@ -50,6 +50,7 @@ import {
   StyleServiceToken,
   ThemeServiceToken,
   TourServiceToken,
+  notifyError,
   setupShell,
 } from '@nanoforge-dev/editor-ui';
 
@@ -60,9 +61,11 @@ import { AdoptionService, AdoptionServiceToken } from '../adoption/adoption-serv
 import { registerCoreChecks } from '../adoption/core-checks';
 import { followProjectCode } from '../code/follow-project-code';
 import { followProjectPlugins, toDescriptor } from '../plugin/follow-project-plugins';
+import { followProjectPresence } from '../presence/follow-project-presence';
 import { followProjectCaches } from '../project/follow-project-caches';
 import { followProjectTrust } from '../project/follow-project-trust';
 import { followProjectRuntime } from '../runtime/follow-project-runtime';
+import { followConnection } from '../share/follow-connection';
 import { WorkspaceActions, WorkspaceActionsToken } from '../workspace/workspace-actions';
 import { followSaved } from './follow-saved';
 import { registerAppContributions } from './register-app-contributions';
@@ -156,8 +159,14 @@ export const createEditor = async (
 
   const session = await rpc.api(SessionContract).info(null, { timeoutMs: STARTUP_TIMEOUT_MS });
   pageUser = session.user;
-  /** A hosted editor answers signed-in users only: signed out, the home page asks to sign in. */
-  const signedOut = session.mode === 'ONLINE' && !session.user;
+  /** Yjs only where files are shared (ADR 0008): a hosted editor never downloads it. */
+  const collab =
+    session.mode === 'OFFLINE' ? import('@nanoforge-dev/editor-code/collab') : undefined;
+  /**
+   * A hosted editor answers signed-in users only, and a shared one answers joined guests only:
+   * without a user, the page asks to sign in or to join.
+   */
+  const signedOut = !session.user;
   onProgress(
     'Loading settings',
     1,
@@ -171,6 +180,7 @@ export const createEditor = async (
       services,
       rpc,
       mode: session.mode,
+      guest: session.guest,
       userId: session.user?.id ?? 'anonymous',
       signedOut,
     }),
@@ -261,6 +271,7 @@ export const createEditor = async (
       services,
       projects,
       rpc,
+      sharedDocuments: (await collab)?.SharedDocuments,
       plugins,
       notifications: shell.notifications,
       history,
@@ -268,6 +279,9 @@ export const createEditor = async (
       logger: logs.getLogger('editor'),
     }),
   );
+  store.add(followProjectPresence({ services, projects, rpc, session }));
+  if (session.mode === 'OFFLINE')
+    store.add(followConnection(rpc.state, shell.notifications, session.guest));
   store.add(
     followProjectRuntime({
       services,
@@ -310,16 +324,23 @@ export const createEditor = async (
   store.add(registerAppContributions(services, session));
   store.add(
     history.onDidInvalidate(({ contextId, reason }) => {
-      if (reason === 'external-change') {
+      if (reason !== 'manual') {
         shell.notifications.notify(
           'warning',
           `Undo history of ${history.get(contextId)?.label ?? contextId} was cleared`,
           {
-            detail: 'The file changed outside of the editor.',
+            detail:
+              'What a step changed was modified since: its undo and redo steps were all removed.',
           },
         );
       }
     }),
+  );
+
+  store.add(
+    history.onDidFail(({ action, label, error }) =>
+      notifyError(shell.notifications, `Could not ${action}: ${label}`, error),
+    ),
   );
 
   onProgress(

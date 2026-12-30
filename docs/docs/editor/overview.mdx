@@ -78,8 +78,27 @@ Letters only need to be in order, not next to each other. The commands you ran l
 
 `Ctrl+Z` undoes the last change **of what has focus**: the file you edit, the Files panel, the layout. Each has its own history, so undoing a file move does not undo your code.
 
+A change you make from a panel (adding an entity, for example) can still be undone after the file changed elsewhere: you typed in it, or pulled new commits. If the same lines changed, or the ones next to a line you removed, it can't: when you try, the editor clears that history and tells you.
+
+In a file shared live (see [Editing together](./code-editor#editing-together)), undoing such a change takes back what is left of it, whatever others changed since. This holds while the file is open in your tab: after you close it or reload, or when you typed over the change yourself, the rule above applies again.
+
 The **History** panel (_View › Panels › History_) lists the steps of what you are working on. Click a step to go back to it. The _All_ switch shows every history.
+
+A change others make to a file you have open, from a panel or a command (not their typing), is listed in that file's history, muted, with their name. You can't undo it. Changes made while you were disconnected arrive without an entry.
+
+Undoing the creation of a file or folder is refused while someone else has one of those files open in the code editor: a notification names them. Undo again once they have closed it. A second browser of your own counts too; two tabs of the same browser don't.
 
 ## Problems and the status bar
 
 The status bar shows the project's name (click it for the Project screen), the count of errors and warnings in the code, the Git branch, and whether the editor is local or online. Click the count to open **Problems**, where each problem opens its file at the right line.
+
+## People on the project
+
+When the project is open in more than one browser tab, the top bar shows **People on this project**: each tab as a colored initial, grouped by person, with the file, line and entity it has open. The editor shows the same on the project itself:
+
+- In the code editor, the other tabs' cursors and selections are drawn with a name label in their color.
+- In **Files** (tree and grid) and in the **Hierarchy**, a colored initial marks a file open by someone else and an entity they edit.
+
+A screen reader reads the list, not the cursor labels, and hears a polite announcement when someone joins or leaves (a few seconds after the change, so a reload says nothing; never for cursor moves).
+
+This works in a local editor only: a hosted editor shows no presence yet. Your own tabs are grouped under **You** ("in another of your tabs"), and each guest of a [project shared on the LAN](share-on-the-lan) shows under the name they joined with.

@@ -180,6 +180,22 @@ export const followProjectRuntime = (options: {
             },
           });
         }
+        /** Said wherever the user is: a game can end long after Play, stopped by someone else. */
+        let last: string | undefined;
+        scope.add({
+          dispose: service.session.subscribe(({ state, error, diagnostics }) => {
+            const crashed = state === 'crashed' && last !== 'crashed';
+            last = state;
+            if (!crashed) return;
+            const first = diagnostics?.[0];
+            options.notifications.notify('error', error ?? 'The game crashed', {
+              ...(first && {
+                detail:
+                  `${first.path ?? ''}${first.line ? `:${first.line}` : ''} ${first.message}`.trim(),
+              }),
+            });
+          }),
+        });
         const notified = new Set<string>();
         scope.add({
           dispose: service.session.subscribe(({ state, compatibility }) => {
@@ -275,16 +291,6 @@ export const followProjectRuntime = (options: {
       }
     }
     await target.play(resolved);
-    const session = target.session.get();
-    if (session.state === 'crashed') {
-      const first = session.diagnostics?.[0];
-      options.notifications.notify('error', session.error ?? 'The game crashed', {
-        ...(first && {
-          detail:
-            `${first.path ?? ''}${first.line ? `:${first.line}` : ''} ${first.message}`.trim(),
-        }),
-      });
-    }
   };
 
   store.add(

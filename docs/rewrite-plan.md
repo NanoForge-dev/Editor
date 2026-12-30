@@ -30,7 +30,7 @@ No code from the current repo is kept. Only its tooling conventions carry over (
 | Plugin distribution | Built-in (bundled), user-installed (marketplace), local dev folders with hot reload.                                                                                                                                               |
 | Layout              | Godot style: switchable **main screens** in the center, **dock slots** around them, floating docks.                                                                                                                                |
 | Settings online     | Extend `api.nanoforge.eu` with a settings-sync API. IndexedDB offline cache.                                                                                                                                                       |
-| History             | Per-context stacks, transactional and mergeable commands, configurable limit. Monaco keeps its native text undo.                                                                                                                   |
+| History             | Per-context stacks, transactional and mergeable commands, configurable limit. Monaco keeps its native text undo (shared files: Yjs, ADR 0008).                                                                                     |
 | Codegen             | **AST round-trip** (ts-morph). Only recognised nodes are edited; unknown code is preserved and shown as "code-only".                                                                                                               |
 | No scene lib        | The Scene view edits the app's **entry file (`main.ts`) directly**, through the ECS plugin's default codegen target. Core only defines the extension point. A scene plugin overrides both the codegen target and the scene widget. |
 | Server              | Edit server-side ECS (client/server/lib context) and run/debug the server locally.                                                                                                                                                 |
@@ -144,8 +144,8 @@ Dependency rule: `kernel` ← everything else. `sdk` re-exports the public surfa
   - `HistoryRouter` sends Ctrl+Z/Y to the context of the focused widget;
   - Monaco keeps its native undo;
   - the history panel shows every context.
-- **Limit**: the `history.limit` setting (default 100) applies to each stack, and the oldest entries are dropped.
-- **Codegen consistency**: file-backed commands record the file's content hash after `do`. If the file changed outside the editor (hand edit, git pull), that context's stack is invalidated past that point, with a notice. This matches Godot and Unity behaviour.
+- **Limit**: the `history.limit` setting (default 100) applies to each stack, to your steps and, apart, to the changes of others, and the oldest entries are dropped.
+- **Codegen consistency**: a document step keeps the text it produced. If the file changed since (typing, git pull, a collaborator), undo and redo move the step to where its lines are now (#366). When those lines changed, that context's history is cleared, with a notice. On a shared doc the tab still has joined, undo reverts what is left of the step instead, unless this tab overwrote it (ADR 0008, #232).
 
 ### 6. Project, FS, RPC and server (`project`, `rpc`, `server-core`, `apps/editor`)
 
@@ -558,7 +558,7 @@ Implementation notes:
 4.5 ✅ **File-backed commands.**
 
 - `FileEditCommand(uri, edits)` applies edits through `TextDocumentService` (phase 6) and records the file hash afterwards.
-- `ProjectFs` change events whose hash doesn't match mean the file was changed from outside. The context is invalidated from that point, and a notification is shown.
+- A file changed from outside is found at the next undo or redo (section 5, Codegen consistency). The `FileHistoryTracker` that watched `ProjectFs` events is gone.
 
 4.6 ✅ **Change events.** `onDidChange(contextId)` with the entries, labels and current index, for the History panel.
 
@@ -665,8 +665,8 @@ Implementation notes:
   from the importing file).
 - Plugin worker entries receive an owner-bound sdk in `activate(sdk)`; `ts-morph` and
   `@nanoforge-dev/editor-sdk/worker` are shared modules of the worker.
-- Undo validity uses a fingerprint of the document content; the `FileHistoryTracker` of phase 4
-  stays for callers editing without the DocumentService.
+- Undo validity uses a fingerprint of the document content, then looks for the step's lines in
+  the changed text (#366).
 - Temporary `code.check` command (double click a code file in Files) until the code editor plugin.
 
 6.1 ✅ **Worker.**

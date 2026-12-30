@@ -54,7 +54,9 @@
     "prettier": "catalog:server",
     "typescript": "catalog:build",
     "unrun": "catalog:build",
+    "y-protocols": "catalog:collab",
     "yaml": "catalog:server",
+    "yjs": "catalog:collab",
     "zod": "catalog:libs"
   },
   "devDependencies": {

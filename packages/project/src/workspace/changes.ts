@@ -3,6 +3,8 @@ import type { ImportsEdit, Undo, WorkspaceIo } from './workspace.type';
 
 interface Step {
   readonly undo: Undo;
+  /** What this step made, and its undo deletes. */
+  readonly created?: string;
   /** The file this step wrote, and the text it left there. */
   readonly written?: { readonly path: string; readonly text: string };
   /** An edit made elsewhere (`renameImports`), with its own check. */
@@ -26,6 +28,7 @@ export class Changes {
         else if (this._io.exists(path)) await this._io.remove(path);
       },
       written: { path, text },
+      ...(before === undefined && { created: path }),
     });
   }
 
@@ -49,6 +52,7 @@ export class Changes {
       undo: async () => {
         if (this._io.exists(path)) await this._io.remove(path);
       },
+      created: path,
     });
   }
 
@@ -65,11 +69,14 @@ export class Changes {
 
   /**
    * Puts everything back, last change first. With `check`, nothing is undone when a file was
-   * edited since the operation (its edit would be lost); the steps stay for another try. A step
+   * edited since the operation (its edit would be lost), or when another session has open a file
+   * the undo would delete; the steps stay for another try. A step
    * that fails does not stop the others: the first failure is rethrown at the end.
    */
   private async _undo(check: boolean): Promise<void> {
     if (check) {
+      const created = this._steps.flatMap(({ created }) => created ?? []);
+      if (created.length) await this._io.assertNotOpenElsewhere?.(created);
       /** Unsaved edits count: the undo would write over them. */
       const read = (path: string) => (this._io.readEdited ?? this._io.read).call(this._io, path);
       const last = new Map<string, string>();

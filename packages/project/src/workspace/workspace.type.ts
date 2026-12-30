@@ -24,6 +24,8 @@ export interface WorkspaceIo {
   write(path: string, text: string): Promise<void>;
   /** Removes a file or folder; resolves with what brings it back. */
   remove(path: string): Promise<() => Promise<void>>;
+  /** Throws when another session has a file at these paths, or under them, open. */
+  assertNotOpenElsewhere?(paths: readonly string[]): Promise<void>;
   /** Copies a file or a folder with everything in it. */
   copy(from: string, to: string): Promise<void>;
   /**

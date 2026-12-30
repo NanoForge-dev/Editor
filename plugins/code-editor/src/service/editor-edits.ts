@@ -1,22 +1,19 @@
 import type { editor as MonacoEditor } from 'monaco-editor';
 
-import type { CodeDiagnostic } from '@nanoforge-dev/editor-sdk';
+import { type CodeDiagnostic, type TextEdit, textHunks } from '@nanoforge-dev/editor-sdk';
 
 import type { Monaco } from '../monaco/monaco';
 
-/** The smallest edit turning `before` into `after` (keeps cursors and folding elsewhere). */
-export const minimalEdit = (before: string, after: string) => {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  let end = 0;
-  while (
-    end < before.length - start &&
-    end < after.length - start &&
-    before[before.length - 1 - end] === after[after.length - 1 - end]
-  )
-    end++;
-  return { start, end: before.length - end, text: after.slice(start, after.length - end) };
-};
+/**
+ * The edits turning `before` into `after`, line by line: cursors, folding, and what others type
+ * between two changed lines of a shared file stay where they are (one hunk would replace them).
+ */
+export const textEdits = (before: string, after: string): TextEdit[] =>
+  textHunks(before, after).map(({ index, remove, insert }) => ({
+    start: index,
+    end: index + remove,
+    text: insert,
+  }));
 
 export const toMarker = (
   monaco: Monaco,

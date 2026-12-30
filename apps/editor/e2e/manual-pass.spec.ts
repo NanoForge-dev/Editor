@@ -58,7 +58,8 @@ test('a new file takes the keyboard, and its tab follows a rename then closes on
   await page.keyboard.type('# Notes');
   await expect(tabs.filter({ hasText: 'notes.md' }).getByLabel('Unsaved changes')).toBeVisible();
 
-  await tree.getByRole('treeitem', { name: 'notes.md', exact: true }).click();
+  /** Its unsaved text marks the row (`notes.md ●`). */
+  await tree.getByRole('treeitem', { name: /^notes\.md/ }).click();
   await page.keyboard.press('F2');
   await page.keyboard.press('Control+a');
   await page.keyboard.type('todo.md');

@@ -170,6 +170,8 @@ export class AdoptionService implements Disposable {
     }
     const store = new DisposableStore();
     store.add(project.fs.onDidChange(() => this._schedule()));
+    /** An install changes no file the editor follows, only the libraries of the model. */
+    store.add(observe(project.model, () => this._schedule(), { immediate: false }));
     this._project.value = store;
     void this.refresh();
   }

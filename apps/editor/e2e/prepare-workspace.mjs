@@ -225,6 +225,7 @@ if (existsSync(join(donor, 'node_modules/.bin/nf')) && bridge) {
     'autosave',
     'focus',
     'close',
+    'shared',
     'users',
   ]) {
     writeFileSync(

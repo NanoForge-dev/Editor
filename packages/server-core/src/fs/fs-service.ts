@@ -1,6 +1,6 @@
 import ignore, { type Ignore } from 'ignore';
 import { randomBytes } from 'node:crypto';
-import { constants, existsSync, realpathSync } from 'node:fs';
+import { constants, existsSync, readlinkSync, realpathSync } from 'node:fs';
 import {
   chmod,
   copyFile,
@@ -17,7 +17,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
 
 import type {
   FileContent,
@@ -39,6 +39,12 @@ export const NFIGNORE_FILE = '.nfignore';
 /** Installed bundles: usable, never modified (copy an entry into the project to change it). */
 export const PACKAGES_DIR = 'nf_modules';
 const EDITOR_GITIGNORE = 'trash/\nlocal.json\n';
+/** The settings and layout of whoever runs a local editor, in the project: never a guest's. */
+const HOST_SETTINGS_FILE = `${EDITOR_DIR}/local.json`;
+/** Its name in the trash, told apart from any other `local.json` there. */
+const HOST_SETTINGS_TRASHED = 'host-settings.json';
+/** By its name only: the trash may be a link, or be moved with what it holds. */
+const TRASHED_HOST_SETTINGS = new RegExp(`(^|/)\\d+-[0-9a-f]{6}-${HOST_SETTINGS_TRASHED}$`);
 /** Deleted entries are kept this long in the trash (their name starts with when they went). */
 export const TRASH_TTL_MS = 30 * 24 * 3600 * 1000;
 
@@ -84,6 +90,86 @@ const packagesReason: PathGuard = (path) =>
       'Copy it into your project to modify it.'
     : undefined;
 
+/** A path as {@link HOST_SETTINGS_FILE} is written, whatever its case (one file on macOS and Windows). */
+const comparable = (path: string) => path.replaceAll('\\', '/').toLowerCase();
+
+/** How many links the system follows on one path (Linux's limit). */
+const MAX_LINKS = 40;
+
+/**
+ * Where the host's settings are, as {@link comparable} paths: each place a link on the way
+ * (`.nanoforge` kept in another folder) puts them, even one that does not exist yet. Names are
+ * followed one by one, as the system does: `..` after a link leaves the folder it leads to.
+ */
+const hostSettingsFiles = (realRoot: string): readonly string[] => {
+  const files = [HOST_SETTINGS_FILE];
+  const names = HOST_SETTINGS_FILE.split('/');
+  let place = realRoot;
+  let links = 0;
+  while (names.length && links <= MAX_LINKS) {
+    const next = join(place, names.shift()!);
+    /** With a `..` still to come, what is on the way counts too: moving it leads elsewhere. */
+    if (names.includes('..')) files.push(comparable(`${relative(realRoot, next)}/..`));
+    const target = linkTarget(next);
+    if (target === undefined) {
+      place = next;
+      continue;
+    }
+    links++;
+    files.push(comparable(relative(realRoot, join(next, ...names))));
+    const { root } = parse(target);
+    if (root) place = root;
+    names.unshift(...target.slice(root.length).split(sep));
+  }
+  /** Links in a circle lead nowhere. */
+  if (!names.length) files.push(comparable(relative(realRoot, place)));
+  return files;
+};
+
+/** What a link holds; nothing for any other entry, or none. */
+const linkTarget = (path: string): string | undefined => {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Why a guest of a shared editor can't reach a path: the host's settings are not its to see. */
+const hostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
+  const compared = comparable(path);
+  const kept = files.some(
+    (file) =>
+      compared === file ||
+      /** A guest making a folder of that name would keep the host from saving its settings. */
+      compared.startsWith(`${file}/`) ||
+      /** What `write` names the file while it writes it. */
+      compared.startsWith(`${dirname(file)}/.${basename(file)}.nf-`),
+  );
+  return kept || TRASHED_HOST_SETTINGS.test(compared)
+    ? `${path} holds the settings of the host of this shared editor`
+    : undefined;
+};
+
+/** Why a guest can't change a path: the `.gitignore` keeps the host's settings out of git. */
+const settingsIgnoreReason = (path: string, files: readonly string[]): string | undefined => {
+  const compared = comparable(path);
+  return files.some((file) => `${compared}/`.startsWith(`${dirname(file)}/.gitignore/`))
+    ? `${path} keeps the settings of the host of this shared editor out of git`
+    : undefined;
+};
+
+/**
+ * Why a guest can't move, copy or replace a path: a folder with the host's settings in it, or their
+ * `.gitignore`.
+ */
+const holdsHostSettingsReason = (path: string, files: readonly string[]): string | undefined => {
+  const compared = comparable(path);
+  return path === '' || files.some((file) => file.startsWith(`${compared}/`))
+    ? `${path || 'The project'} holds the settings of the host of this shared editor`
+    : settingsIgnoreReason(path, files);
+};
+
 const assertWritable = (path: string) => {
   assertAccessible(path);
   const refused = packagesReason(path);
@@ -101,10 +187,11 @@ const CHANGES = new KeyedMutex();
 /** File operations of one project, jailed to its root. */
 export class ProjectFileSystem {
   readonly jail: PathJail;
-  /** Key of the project in {@link CHANGES}: its real root, the same for every instance on it. */
-  private readonly _changesKey: string;
+  /** Also the key of the project in {@link CHANGES}, the same for every instance on it. */
+  private readonly _realRoot: string;
   private readonly _hashes: FileHashes;
   private _ignore: { mtime: number; rules: Ignore } | undefined;
+  private _forGuests: ProjectFileSystem | undefined;
 
   constructor(
     readonly root: string,
@@ -112,10 +199,17 @@ export class ProjectFileSystem {
     hashes?: FileHashes,
     /** Told of a subfolder a recursive listing skips because it can't be read. */
     private readonly _onSkip?: (path: string, error: unknown) => void,
+    /** For the guests of a shared editor (see {@link forGuests}). */
+    private readonly _guest = false,
   ) {
     this._hashes = hashes ?? new FileHashes({ maxBytes: MAX_READ_BYTES });
-    this.jail = new PathJail(root, gitReason);
-    this._changesKey = (() => {
+    this.jail = new PathJail(
+      root,
+      _guest
+        ? (path) => gitReason(path) ?? hostSettingsReason(path, hostSettingsFiles(this._realRoot))
+        : gitReason,
+    );
+    this._realRoot = (() => {
       try {
         return realpathSync(root);
       } catch {
@@ -124,12 +218,29 @@ export class ProjectFileSystem {
     })();
   }
 
+  /** The same files as a guest of a shared editor reaches them: without the host's settings. */
+  get forGuests(): ProjectFileSystem {
+    this._forGuests ??= new ProjectFileSystem(this.root, this._hashes, this._onSkip, true);
+    return this._forGuests;
+  }
+
+  /** Whether a path is kept from whoever these files are for. */
+  isKeptBack(path: string): boolean {
+    return this._guest && hostSettingsReason(path, hostSettingsFiles(this._realRoot)) !== undefined;
+  }
+
   /** Whether `.nfignore` hides a path (directories are tested with and without a trailing /). */
   isIgnored(path: string, directory?: boolean): boolean {
     const rules = this._ignore?.rules;
     if (!rules || !path || path === NFIGNORE_FILE) return false;
     if (directory !== false && rules.ignores(`${path}/`)) return true;
     return directory !== true && rules.ignores(path);
+  }
+
+  /** Refuses a path `write` would refuse: outside the project, in `.git` or in `nf_modules`. */
+  async assertWritable(path: string): Promise<void> {
+    assertWritable(path);
+    await this.jail.resolve(path, this._moveReason);
   }
 
   /** Reloads `.nfignore` when it changed (called before listings and by the watcher). */
@@ -172,8 +283,11 @@ export class ProjectFileSystem {
     options: { hash?: boolean; leaveOut?: readonly string[] } = {},
   ): Promise<FileEntry[]> {
     assertAccessible(path);
-    const absolute = await this.jail.resolve(path);
+    const { target: absolute, real } = await this.jail.locate(path);
     await this.refreshIgnore();
+    /** Where the folder really is: a link may lead to the one of the host's settings. */
+    const realPath = relative(await realpath(this.root), real);
+    const kept = this._guest ? hostSettingsFiles(this._realRoot) : undefined;
     const entries: FileEntry[] = [];
     /** Files to hash once the walk is done, a few at a time. */
     const files: { index: number; absolute: string; info: FileVersion }[] = [];
@@ -197,6 +311,11 @@ export class ProjectFileSystem {
         if (!info) continue;
         const kind = info.isDirectory() ? 'directory' : 'file';
         if (this.isIgnored(childRel, kind === 'directory')) continue;
+        if (
+          kept &&
+          hostSettingsReason(join(realPath, relative(absolute, join(dir, entry.name))), kept)
+        )
+          continue;
         if (options.leaveOut?.some((folder) => isUnder(childRel, folder))) continue;
         /** Pipes would block the read; the trash is never read, so its files cost nothing. */
         if (options.hash !== false && info.isFile() && !inTrash(childRel))
@@ -288,7 +407,7 @@ export class ProjectFileSystem {
        * A link is saved through to its target: the very path the jail checked, never looked up
        * again (a dangling link is replaced, even if its target appears meanwhile).
        */
-      const { target: absolute, real: target } = await this.jail.locate(path, packagesReason);
+      const { target: absolute, real: target } = await this.jail.locate(path, this._moveReason);
       if (options.expectedHash !== undefined) {
         const current = await readFile(absolute).then(
           (buffer) => sha1(buffer),
@@ -323,7 +442,11 @@ export class ProjectFileSystem {
   mkdir(path: string): Promise<FileEntry> {
     return this._serial(async () => {
       assertWritable(path);
-      const absolute = await this.jail.resolve(path, packagesReason);
+      const kept = this._guest ? hostSettingsFiles(this._realRoot) : undefined;
+      const absolute = await this.jail.resolve(
+        path,
+        (real) => packagesReason(real) ?? (kept && settingsIgnoreReason(real, kept)),
+      );
       await mkdir(absolute, { recursive: true }).catch((error: unknown) => mapError(error, path));
       return (await this.stat(path))!;
     });
@@ -333,8 +456,8 @@ export class ProjectFileSystem {
     return this._serial(async () => {
       assertWritable(from);
       assertWritable(to);
-      const source = await this.jail.resolve(from, packagesReason);
-      const target = await this.jail.resolve(to, packagesReason);
+      const source = await this.jail.resolve(from, this._moveReason);
+      const target = await this.jail.resolve(to, this._moveReason);
       if (!existsSync(source)) throw notFound(from);
       if (!overwrite && existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
       await mkdir(dirname(target), { recursive: true });
@@ -347,8 +470,12 @@ export class ProjectFileSystem {
     return this._serial(async () => {
       assertAccessible(from);
       assertWritable(to);
-      const named = await this.jail.locate(from);
-      const { target: destination, real: target } = await this.jail.locate(to, packagesReason);
+      const kept = this._guest ? hostSettingsFiles(this._realRoot) : undefined;
+      const named = await this.jail.locate(
+        from,
+        kept && ((path) => holdsHostSettingsReason(path, kept)),
+      );
+      const { target: destination, real: target } = await this.jail.locate(to, this._moveReason);
       if (!existsSync(named.real)) throw notFound(from);
       if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink())
         throw new RpcError('FORBIDDEN', `${to} is a link: copy somewhere else`);
@@ -367,6 +494,7 @@ export class ProjectFileSystem {
       const created = !(await lstat(target).catch(() => undefined));
       const walk: CopyWalk = {
         overwrite,
+        refuse: kept && ((path) => hostSettingsReason(path, kept)),
         checkLink: (real, path) => this.jail.leadsInside(real, path, packagesReason),
         links: [],
         failed: false,
@@ -406,14 +534,17 @@ export class ProjectFileSystem {
         throw new RpcError('BAD_REQUEST', `Cannot delete ${path || 'the project root'}`);
       }
       assertWritable(path);
-      const source = await this.jail.resolve(path, packagesReason);
+      const { target: source, real } = await this.jail.locate(path, this._moveReason);
       if (!existsSync(source)) throw notFound(path);
+      const isHostSettings = hostSettingsFiles(this._realRoot).includes(
+        comparable(relative(await realpath(this.root), real)),
+      );
       const trash = await this.jail.resolve(TRASH_DIR, packagesReason);
       await mkdir(trash, { recursive: true });
       await this._ensureEditorGitignore();
       const target = join(
         trash,
-        `${Date.now()}-${randomBytes(3).toString('hex')}-${basename(source)}`,
+        `${Date.now()}-${randomBytes(3).toString('hex')}-${isHostSettings ? HOST_SETTINGS_TRASHED : basename(source)}`,
       );
       await rename(source, target).catch((error: unknown) => mapError(error, path));
       return { trashPath: `${TRASH_DIR}/${basename(target)}` };
@@ -450,7 +581,7 @@ export class ProjectFileSystem {
       assertWritable(to);
       /** The trash may be a link: what leaves it must not come out of nf_modules. */
       const source = await this.jail.resolve(trashPath, packagesReason);
-      const target = await this.jail.resolve(to, packagesReason);
+      const target = await this.jail.resolve(to, this._moveReason);
       if (!existsSync(source)) throw notFound(trashPath);
       if (existsSync(target)) throw new RpcError('CONFLICT', `Already exists: ${to}`);
       await mkdir(dirname(target), { recursive: true });
@@ -459,8 +590,13 @@ export class ProjectFileSystem {
     });
   }
 
+  /** {@link PathGuard} of an entry that moves, goes or is replaced, with all it holds. */
+  private readonly _moveReason: PathGuard = (path) =>
+    packagesReason(path) ??
+    (this._guest ? holdsHostSettingsReason(path, hostSettingsFiles(this._realRoot)) : undefined);
+
   private _serial<T>(task: () => Promise<T>): Promise<T> {
-    return CHANGES.run(this._changesKey, task);
+    return CHANGES.run(this._realRoot, task);
   }
 
   private async _readOne(file: ReadRequest): Promise<ReadResult> {
@@ -497,8 +633,8 @@ export class ProjectFileSystem {
 const SKIPPED_IN_RECURSIVE_LIST = new Set(['node_modules']);
 
 /** Each entry a copy makes, by its real project path: a copy into the root holds `nf_modules`. */
-const assertCopyTarget = (path: string) => {
-  const refused = path ? (gitReason(path) ?? packagesReason(path)) : undefined;
+const assertCopyTarget = (path: string, refuse?: PathGuard) => {
+  const refused = path ? (gitReason(path) ?? packagesReason(path) ?? refuse?.(path)) : undefined;
   if (refused) throw new RpcError('FORBIDDEN', refused);
 };
 
@@ -509,6 +645,8 @@ const childPath = (path: string, name: string) => (path ? `${path}/${name}` : na
 
 interface CopyWalk {
   readonly overwrite: boolean;
+  /** Refuses more places to copy to (a guest's). */
+  readonly refuse: PathGuard | undefined;
   /** Where a copied link really leads must still be inside the project (and not nf_modules). */
   readonly checkLink: (real: string, path: string) => Promise<unknown>;
   /** Links met by the walk: made once the whole tree is there, so any target they have exists. */
@@ -574,7 +712,7 @@ const copyEntry = async (
   walk: CopyWalk,
 ): Promise<string[]> => {
   if (walk.failed) return [];
-  assertCopyTarget(path);
+  assertCopyTarget(path, walk.refuse);
   const info = await lstat(from);
   if (info.isSymbolicLink()) {
     walk.links.push({ from, to, path });
@@ -652,7 +790,7 @@ const copyLink = async (
   { from, to, path }: CopyWalk['links'][number],
   walk: CopyWalk,
 ): Promise<boolean> => {
-  assertCopyTarget(path);
+  assertCopyTarget(path, walk.refuse);
   const existing = await lstat(to).catch(() => undefined);
   /** A link already there is never replaced: it could change where other links lead. */
   if (existing && (!walk.overwrite || existing.isDirectory() || existing.isSymbolicLink()))

@@ -13,6 +13,7 @@ export interface MethodDefinition<
 export interface StreamDefinition<
   P extends z.ZodType = z.ZodType,
   E extends z.ZodType = z.ZodType,
+  M extends z.ZodType = z.ZodType,
 > {
   readonly params: P;
   readonly event: E;
@@ -21,6 +22,14 @@ export interface StreamDefinition<
    * Otherwise events are queued (change logs).
    */
   readonly coalesce?: boolean;
+  /**
+   * What a subscriber may send on the stream (`RpcSubscription.send`). Without it, it only
+   * listens. Such a stream never loses an event: a client too slow to take them is cut off, and
+   * subscribes again.
+   */
+  readonly message?: M;
+  /** Longest message a subscriber may send, in characters once encoded (1 Mi by default). */
+  readonly maxMessageLength?: number;
 }
 
 export type MethodMap = Record<string, MethodDefinition>;
@@ -48,11 +57,17 @@ export type StreamParams<C extends Contract, K extends keyof C['streams']> = z.i
 export type StreamEvent<C extends Contract, K extends keyof C['streams']> = z.output<
   C['streams'][K]['event']
 >;
+/** What a subscriber sends on a stream; `never` when the stream only goes one way. */
+export type StreamMessage<
+  C extends Contract,
+  K extends keyof C['streams'],
+> = C['streams'][K] extends { readonly message: infer M extends z.ZodType } ? z.input<M> : never;
 
 /** Wire messages of the WebSocket channel. */
 export type ClientMessage =
   | { t: 'sub'; id: number; ns: string; topic: string; params: unknown }
   | { t: 'unsub'; id: number }
+  | { t: 'send'; id: number; data: unknown }
   | { t: 'ping' };
 
 export type ServerMessage =

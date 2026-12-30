@@ -68,4 +68,6 @@ export interface RuntimeServiceOptions {
   readonly helloTimeoutMs?: number;
   /** How long a started game server may take to report it runs. */
   readonly serverStartTimeoutMs?: number;
+  /** Wait before following the runtime events again, after the server refused. */
+  readonly retryMs?: number;
 }

@@ -1,4 +1,4 @@
-import { ObservableValue } from '@nanoforge-dev/editor-sdk';
+import { ObservableValue, type Presence } from '@nanoforge-dev/editor-sdk';
 
 import type { Monaco } from '../monaco/monaco';
 import type { CodeEditorService } from '../service/code-editor-service';
@@ -10,3 +10,6 @@ export const current = new ObservableValue<
 
 /** The side panel `codeEditor.open` asked for last (a new object per request). */
 export const sidePanelRequest = new ObservableValue<{ readonly id: string } | undefined>(undefined);
+
+/** Who else is on the project (a local editor only), for the remote cursors of the widgets. */
+export const presence = new ObservableValue<Presence | undefined>(undefined);

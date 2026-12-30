@@ -21,6 +21,7 @@ import {
 
 import { goto } from '$app/navigation';
 
+import { registerShareCommands } from '../share/register-share-commands';
 import { startTutorial } from '../tutorial/start-tutorial';
 import { TUTORIAL_TOUR } from '../tutorial/tutorial-tour.const';
 
@@ -75,6 +76,7 @@ export const registerAppContributions = (services: Container, session: SessionIn
     }),
   );
   store.add(extensions.contribute(TOURS, TourSchema.parse(TUTORIAL_TOUR), { owner: 'core' }));
+  if (session.mode === 'OFFLINE' && !session.guest) store.add(registerShareCommands(services));
   for (const item of [
     { menu: 'file', command: 'project.close', group: 'project' },
     { menu: 'view', command: 'workbench.focusNextPart', group: 'focus' },
@@ -112,7 +114,11 @@ export const registerAppContributions = (services: Container, session: SessionIn
         alignment: 'right',
         order: 10,
         text: derived([], () =>
-          session.mode === 'OFFLINE' ? 'Local' : `Online · ${session.user?.name ?? 'signed out'}`,
+          session.mode === 'ONLINE'
+            ? `Online · ${session.user?.name ?? 'signed out'}`
+            : session.guest
+              ? `Guest · ${session.user?.name ?? ''}`
+              : 'Local',
         ),
       },
       { owner: 'core' },

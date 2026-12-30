@@ -434,7 +434,8 @@ export class GitService {
   /** Text of a file at `HEAD`, in the index (`INDEX`) or before a commit (`<hash>^`). */
   show(path: string, file: string, revision: string): Promise<string | null> {
     return this._mutex.run(path, async () => {
-      const spec = revision === 'INDEX' ? `:${file}` : `${revision}:${file}`;
+      /** The stage is given: git would read one in a file named `0:…`. A revision is a commit. */
+      const spec = revision === 'INDEX' ? `:0:${file}` : `${revision}^{commit}:${file}`;
       const result = await this._exec(path, ['show', spec]);
       return result.exitCode === 0 && !result.truncated ? result.stdout : null;
     });

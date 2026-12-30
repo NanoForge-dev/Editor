@@ -6,7 +6,7 @@ import type {
   SerializedCommand,
 } from '../command/history-command.type';
 import { type HistoryStack } from '../stack/history-stack';
-import type { InvalidationReason, StackState } from '../stack/history-stack.type';
+import type { InvalidationReason, StackState, StepFailure } from '../stack/history-stack.type';
 
 export interface HistoryContextOptions {
   /** Stable id, e.g. `file:apps/client/src/main.ts`, `layout`, `settings`. */
@@ -52,6 +52,11 @@ export interface HistoryServiceOptions {
   readonly budgetBytes?: number;
   readonly localOrigin?: CommandOrigin;
   readonly now?: () => number;
+}
+
+/** A failed undo or redo, and the context it happened in. */
+export interface ContextFailure extends StepFailure {
+  readonly contextId: string;
 }
 
 export interface ContextInvalidation {

@@ -35,7 +35,11 @@ export const makeService = (
     { path: 'nf_modules/ball.ts', kind: 'file' },
   ] as FileEntry[],
   values: Record<string, unknown[]> = {},
-  { local = true, apps = [] as { root: string; type: string }[] } = {},
+  {
+    local = true,
+    apps = [] as { root: string; type: string }[],
+    unsavedShared = [] as string[],
+  } = {},
 ) => {
   const keys = contextKeys();
   const executeCommand = vi.fn(async () => undefined);
@@ -64,6 +68,7 @@ export const makeService = (
     executeCommand,
     logger: logger as never,
     local,
+    unsavedShared: () => unsavedShared,
   });
   for (const method of [
     'createFile',

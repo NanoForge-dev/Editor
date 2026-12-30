@@ -135,11 +135,16 @@
   const contributedPage = $derived(pages.find((contributed) => contributed.id === page));
 
   let kept = $state(false);
+  /** `local.json` holds this user's settings: for a LAN guest or a hosted editor, it does not. */
+  let localFile = $state(false);
   void services
     .get(RpcClientToken)
     .api(SessionContract)
     .info(null)
-    .then((session) => (kept = session.mode === 'ONLINE' && !session.features.includes('settings')))
+    .then((session) => {
+      kept = session.mode === 'ONLINE' && !session.features.includes('settings');
+      localFile = session.mode === 'OFFLINE' && !session.guest;
+    })
     .catch(() => undefined);
 
   const notify = (kind: 'info' | 'error', title: string, detail?: string) =>
@@ -185,7 +190,7 @@
           },
         ]
       : []),
-    ...(settings.hasStore('projectLocal')
+    ...(localFile && settings.hasStore('projectLocal')
       ? [
           {
             kind: 'item' as const,
