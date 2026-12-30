@@ -32,6 +32,15 @@ setup() {
         cp .env.example .env
     fi
 
+    # The image's Node may be older than the one the repository needs (.nvmrc): the build runs .ts files.
+    local node_version
+    node_version=$(tr -d 'v[:space:]' < .nvmrc)
+    if [[ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" != "${node_version%%.*}" ]]; then
+        echo "Installing Node $node_version..."
+        export PATH="$RAW_DIR/pnpm/bin:$PATH"
+        PNPM_HOME="$RAW_DIR/pnpm" pnpm runtime set node "$node_version" --global || return 1
+    fi
+
     # Ensure bun is available if possible
     if ! command -v bun >/dev/null 2>&1; then
         echo "bun not found, attempting npm install -g bun..."
@@ -40,7 +49,7 @@ setup() {
 
     if [[ ! -d "node_modules" ]]; then
         echo "Installing dependencies..."
-        pnpm install --frozen-lockfile || pnpm install
+        pnpm install --frozen-lockfile || pnpm install || return 1
     fi
 
     # Check for system chromium (e.g. Alpine package) if executable path is not explicitly set
@@ -56,11 +65,36 @@ setup() {
 
     if [[ -z "${PLAYWRIGHT_LAUNCH_OPTIONS_EXECUTABLE_PATH:-}" ]]; then
         echo "Installing Playwright browser..."
-        pnpm exec playwright install chromium || true
+        pnpm --filter @nanoforge-dev/editor exec playwright install chromium || true
     fi
 
     echo "Syncing SvelteKit..."
     pnpm --filter @nanoforge-dev/editor exec svelte-kit sync || pnpm exec svelte-kit sync || npx svelte-kit sync || true
+}
+
+merge_unit_results() {
+    local results=(*/*/coverage/unit-results.json)
+    local summaries=(*/*/coverage/coverage-summary.json)
+
+    if [[ -f "${results[0]}" ]]; then
+        jq -s 'map(with_entries(select(.key | startswith("num"))) | to_entries) | add
+            | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries' \
+            "${results[@]}" > "$RAW_DIR/unit-results.json"
+    fi
+
+    if [[ -f "${summaries[0]}" ]]; then
+        mkdir -p "$RAW_DIR/coverage"
+        jq -s 'map(.total) as $totals
+            | {total: (["lines", "statements", "functions", "branches"] | map(. as $metric
+                | ($totals | map(.[$metric].total) | add) as $total
+                | ($totals | map(.[$metric].covered) | add) as $covered
+                | {($metric): {
+                    total: $total,
+                    covered: $covered,
+                    pct: (if $total > 0 then ($covered * 10000 / $total | round / 100) else 0 end)
+                }}) | add)}' \
+            "${summaries[@]}" > "$RAW_DIR/coverage/coverage-summary.json"
+    fi
 }
 
 run_unit_tests() {
@@ -69,21 +103,17 @@ run_unit_tests() {
     local exit_code=0
     unit_start=$(date +%s)
 
-    mkdir -p "$RAW_DIR/coverage"
+    rm -f ./*/*/coverage/unit-results.json ./*/*/coverage/coverage-summary.json
 
-    local vitest_cfg="vitest.config.ts"
-    if [[ ! -f "$vitest_cfg" ]] && [[ -f "vite.config.ts" ]]; then
-        vitest_cfg="vite.config.ts"
-    fi
-
-    pnpm vitest run -c "$vitest_cfg" \
-        --coverage \
-        --coverage.reporter=text \
-        --coverage.reporter=json-summary \
-        --coverage.reportsDirectory="$RAW_DIR/coverage" \
+    # Each package has its own tests and coverage floors: run them like CI, then add up their results.
+    CHROME="${CHROME:-${PLAYWRIGHT_LAUNCH_OPTIONS_EXECUTABLE_PATH:-}}" \
+        pnpm turbo run test:coverage --continue --concurrency=2 -- \
+        --coverage.reportOnFailure \
         --reporter=default \
         --reporter=json \
-        --outputFile="$RAW_DIR/unit-results.json" || exit_code=$?
+        --outputFile.json=coverage/unit-results.json || exit_code=$?
+
+    merge_unit_results
 
     unit_end=$(date +%s)
     unit_duration=$((unit_end - unit_start))
@@ -101,6 +131,11 @@ run_unit_tests() {
         total_suites=$(jq -r '.numTotalTestSuites // 0' "$results_file")
         passed_suites=$(jq -r '.numPassedTestSuites // 0' "$results_file")
         failed_suites=$(jq -r '.numFailedTestSuites // 0' "$results_file")
+    fi
+
+    if [[ "$exit_code" -eq 0 ]] && [[ "$total_tests" -eq 0 ]]; then
+        echo "No unit test ran" >&2
+        exit_code=1
     fi
 
     if [[ "$exit_code" -eq 0 ]]; then
@@ -293,7 +328,7 @@ generate_report() {
             started_at: $started_at,
             finished_at: $finished_at,
             duration_seconds: $duration,
-            summary: {
+            summary: ({
                 tests_total: (($u.tests_total // 0) + ($e.tests_total // 0)),
                 tests_passed: (($u.tests_passed // 0) + ($e.tests_passed // 0)),
                 tests_failed: (($u.tests_failed // 0) + ($e.tests_failed // 0)),
@@ -301,9 +336,8 @@ generate_report() {
                 suites_total: (($u.suites_total // 0) + ($e.suites_total // 0)),
                 suites_passed: (($u.suites_passed // 0) + ($e.suites_passed // 0)),
                 suites_failed: (($u.suites_failed // 0) + ($e.suites_failed // 0)),
-                coverage_pct: ($coverage.lines.pct // null),
-                coverage: (if ($coverage | length) > 0 then $coverage else null end)
-            },
+                coverage_pct: ($coverage.lines.pct // null)
+            } + (if ($coverage | length) > 0 then {coverage: $coverage} else {} end)),
             suites: [ $u, $e ]
         }')
 
@@ -362,7 +396,11 @@ main() {
         exit 1
     fi
 
-    setup
+    if ! setup; then
+        echo "Setup failed" >&2
+        generate_report 1
+        exit 1
+    fi
 
     local unit_exit=0
     local overall_exit=0
