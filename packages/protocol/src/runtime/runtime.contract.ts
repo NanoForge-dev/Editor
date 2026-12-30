@@ -6,6 +6,11 @@ import { ProjectId } from '../project/project.schema';
 import { BuildStatus, EnvOverrides, GameServerState, OutputManifest } from './runtime.schema';
 
 const Target = z.object({ project: ProjectId, app: z.string() });
+/**
+ * Names one start of a game server, chosen by the tab that starts it: an app has one server for
+ * every tab and guest of a project, and each follows and stops only its own.
+ */
+const ServerRun = z.string().min(1).max(64);
 
 export const RuntimeEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('build'), status: BuildStatus }),
@@ -20,6 +25,7 @@ export const RuntimeEvent = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('server'),
     app: z.string(),
+    run: ServerRun,
     state: GameServerState,
     exitCode: z.number().nullable().optional(),
   }),
@@ -27,6 +33,7 @@ export const RuntimeEvent = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('bridge'),
     app: z.string(),
+    run: ServerRun,
     event: z.string(),
     args: z.array(z.unknown()),
   }),
@@ -53,12 +60,16 @@ export const RuntimeContract = defineContract('runtime', {
       input: Target.extend({ overrides: EnvOverrides.default({}) }),
       output: z.record(z.string(), z.string()),
     },
+    /** Starts the game server of an app; the one another run started stops first. */
     startServer: {
-      input: Target.extend({ overrides: EnvOverrides.default({}) }),
+      input: Target.extend({ run: ServerRun, overrides: EnvOverrides.default({}) }),
       output: z.null(),
     },
-    /** Asks the game to stop, kills it after a timeout; resolves once it exited. */
-    stopServer: { input: Target, output: z.null() },
+    /**
+     * Asks the game to stop, kills it after a timeout; resolves once it exited. Does nothing
+     * once another run replaced it.
+     */
+    stopServer: { input: Target.extend({ run: ServerRun }), output: z.null() },
     /** Sends an editor → engine event to the game server (`fromEditor`). */
     sendServer: {
       input: Target.extend({ event: z.string().min(1), args: z.array(z.unknown()).default([]) }),

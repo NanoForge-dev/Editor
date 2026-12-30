@@ -10,6 +10,7 @@ import { type EditorServer, createEditorServer, loadEnv } from '@nanoforge-dev/e
 import {
   TEST_ORIGIN,
   createLoopbackClient,
+  disconnect,
   openTrustedProject,
 } from '@nanoforge-dev/editor-server-core/testing';
 
@@ -309,6 +310,50 @@ describe('RuntimeService', () => {
     await service.play('server');
     await until(service, 'crashed');
     expect(service.session.get().error).toBe('The game server exited (code 3)');
+    service.dispose();
+  });
+
+  it('hands the game to the last tab that plays it, and tells the other one', async () => {
+    const other = createLoopbackClient(editor);
+    const first = createService();
+    const second = createService({ rpc: other });
+    for (const service of [first, second])
+      service.attach(fakeHost().host as unknown as HTMLElement);
+    await first.play();
+    expect(first.session.get().state).toBe('running');
+
+    await second.play();
+    expect(second.session.get()).toMatchObject({ state: 'running', controllable: true });
+    await until(first, 'crashed');
+    expect(first.session.get().error).toContain('started again');
+
+    /** Neither the end of the first game nor closing its tab stops the second one. */
+    await first.stop();
+    first.dispose();
+    second.pause();
+    await until(second, 'paused');
+    const project = editor.projects.get({ mode: 'OFFLINE' } as never, model.id);
+    expect(editor.runtime.get(project).servers()).toMatchObject([{ state: 'paused' }]);
+
+    await second.stop();
+    expect(editor.runtime.get(project).servers()).toEqual([]);
+    second.dispose();
+    other.dispose();
+  });
+
+  it('follows the project again after a refused subscription, and reads its builds', async () => {
+    const service = createService({ retryMs: 10 });
+    await service.play('server');
+    await service.stop();
+    editor.projects.close(model.id);
+    disconnect(client);
+    /** The server refuses the stream until the project is open again. */
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await client.api(ProjectsContract).open({ path: 'pong' });
+
+    await service.play('server');
+    expect(service.session.get()).toMatchObject({ state: 'running' });
+    await service.stop();
     service.dispose();
   });
 });

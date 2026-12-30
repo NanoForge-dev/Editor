@@ -81,6 +81,8 @@ const ensureRunner = (dataDir: string): Promise<string> => {
 
 export interface GameServerOptions {
   readonly app: string;
+  /** The start this process is, told with its events. */
+  readonly run: string;
   /** Directory the game runs in (the app root). */
   readonly cwd: string;
   readonly main: string;
@@ -113,6 +115,10 @@ export class GameServerProcess {
   readonly onEvent: Event<RuntimeEvent> = this._onEvent.event;
 
   constructor(private readonly _options: GameServerOptions) {}
+
+  get run(): string {
+    return this._options.run;
+  }
 
   get state(): GameServerState {
     return this._state;
@@ -227,6 +233,7 @@ export class GameServerProcess {
     this._onEvent.fire({
       type: 'bridge',
       app: this._options.app,
+      run: this.run,
       event: message.event,
       args: message.args,
     });
@@ -239,6 +246,7 @@ export class GameServerProcess {
     this._onEvent.fire({
       type: 'server',
       app: this._options.app,
+      run: this.run,
       state,
       ...(exitCode !== undefined && { exitCode }),
     });

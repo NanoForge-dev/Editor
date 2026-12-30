@@ -77,6 +77,10 @@ export class RuntimeService implements Disposable {
   private _client: { app: string; runner: GameClientRunner } | undefined;
   private _server: string | undefined;
   private _serverBridged = false;
+  /** The start of the game server this tab made: the events of any other are not its game's. */
+  private _serverRun: string | undefined;
+  /** The game server is stopping and this tab did not ask: another tab or person plays it. */
+  private _serverTaken = false;
   private _run = 0;
   private readonly _sourceMaps: SourceMaps;
 
@@ -90,15 +94,8 @@ export class RuntimeService implements Disposable {
       origin: _options.origin ?? globalThis.location?.origin ?? '',
       ...(_options.fetchText && { fetchText: _options.fetchText }),
     });
-    this._store.add(
-      _options.rpc.subscribe(RuntimeContract, 'events', { project: _options.projectId }, (event) =>
-        this._onServerEvent(event),
-      ),
-    );
-    void this._api
-      .status({ project: _options.projectId })
-      .then(({ builds }) => this._builds.set(new Map(builds.map((build) => [build.app, build]))))
-      .catch(() => undefined);
+    this._store.add(this._follow());
+    this._store.add(_options.rpc.onDidReconnect(() => this._readBuilds()));
   }
 
   get session(): Observable<PlaySession> {
@@ -357,7 +354,10 @@ export class RuntimeService implements Disposable {
   }
 
   private async _startServer(app: AppModel, run: number): Promise<void> {
+    const serverRun = `${Date.now()}-${Math.random()}`;
     this._server = app.id;
+    this._serverRun = serverRun;
+    this._serverTaken = false;
     this._serverBridged = false;
     const started = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
@@ -369,7 +369,7 @@ export class RuntimeService implements Disposable {
           clearTimeout(timer);
           listener.dispose();
           if (state === 'exited') {
-            reject(new PlayError(`The game server exited (code ${exitCode ?? 'unknown'})`));
+            reject(this._serverExit(exitCode));
           } else resolve();
         }
       });
@@ -379,6 +379,7 @@ export class RuntimeService implements Disposable {
       this._api.startServer({
         project: this._options.projectId,
         app: app.id,
+        run: serverRun,
         overrides: this._options.envOverrides?.() ?? {},
       }),
       started,
@@ -430,6 +431,7 @@ export class RuntimeService implements Disposable {
   private async _teardown(): Promise<void> {
     const client = this._client;
     const server = this._server;
+    const run = this._serverRun;
     this._client = undefined;
     this._server = undefined;
     await Promise.all([
@@ -442,12 +444,61 @@ export class RuntimeService implements Disposable {
         );
       }),
       server &&
+        run &&
         this._api
-          .stopServer({ project: this._options.projectId, app: server })
+          .stopServer({ project: this._options.projectId, app: server, run })
           .catch((error: unknown) =>
             this._options.logger.warn('Could not stop the game server', error),
           ),
     ]);
+  }
+
+  private _serverExit(exitCode: number | null | undefined): PlayError {
+    return new PlayError(
+      this._serverTaken
+        ? 'The game was started again from another tab or by someone else: one of you can play it at a time'
+        : `The game server exited (code ${exitCode ?? 'unknown'})`,
+    );
+  }
+
+  /**
+   * Follows the runtime events, again after a wait when the server refuses: after a restart or an
+   * idle sweep, the project is not open yet.
+   */
+  private _follow(): Disposable {
+    const { rpc, projectId } = this._options;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscription: Disposable | undefined;
+    let disposed = false;
+    const subscribe = () => {
+      subscription = rpc.subscribe(
+        RuntimeContract,
+        'events',
+        { project: projectId },
+        (event) => this._onServerEvent(event),
+        {
+          onError: () => {
+            if (!disposed) timer = setTimeout(subscribe, this._options.retryMs ?? 3000);
+          },
+        },
+      );
+      this._readBuilds();
+    };
+    subscribe();
+    return {
+      dispose: () => {
+        disposed = true;
+        clearTimeout(timer);
+        subscription?.dispose();
+      },
+    };
+  }
+
+  private _readBuilds(): void {
+    void this._api
+      .status({ project: this._options.projectId })
+      .then(({ builds }) => this._builds.set(new Map(builds.map((build) => [build.app, build]))))
+      .catch(() => undefined);
   }
 
   private _onServerState(listener: (state: string, exitCode?: number | null) => void): Disposable {
@@ -482,13 +533,14 @@ export class RuntimeService implements Disposable {
         }
         return;
       case 'bridge':
-        if (this._session.get().apps.includes(event.app)) {
+        if (event.run === this._serverRun && this._session.get().apps.includes(event.app)) {
           if (event.event === 'hello') this._serverBridged = true;
           this._onGameEvent('server', event.app, event.event, event.args);
         }
         return;
       case 'server':
-        if (event.app !== this._server) return;
+        if (event.app !== this._server || event.run !== this._serverRun) return;
+        if (event.state === 'stopping') this._serverTaken = true;
         this._onServerStateChange.fire([event.state, event.exitCode]);
         if (
           event.state === 'exited' &&
@@ -496,8 +548,7 @@ export class RuntimeService implements Disposable {
         ) {
           const run = ++this._run;
           void this._teardown().then(() => {
-            if (run === this._run)
-              this._crash(new PlayError(`The game server exited (code ${event.exitCode ?? '?'})`));
+            if (run === this._run) this._crash(this._serverExit(event.exitCode));
           });
         }
         return;

@@ -42,12 +42,12 @@ export const implementRuntimeRpc = (
         if (deps.share.isGuest(session)) projects.assertTrusted(open, 'Reading the game settings');
         return runtimeOf(open).env(app, overrides);
       },
-      startServer: async ({ project, app, overrides }, { session }) => {
-        await runnable(projects.get(session, project), 'Playing').startServer(app, overrides);
+      startServer: async ({ project, app, run, overrides }, { session }) => {
+        await runnable(projects.get(session, project), 'Playing').startServer(app, run, overrides);
         return null;
       },
-      stopServer: async ({ project, app }, { session }) => {
-        await runtimeOf(projects.get(session, project)).stopServer(app);
+      stopServer: async ({ project, app, run }, { session }) => {
+        await runtimeOf(projects.get(session, project)).stopServer(app, run);
         return null;
       },
       sendServer: ({ project, app, event, args }, { session }) => {
