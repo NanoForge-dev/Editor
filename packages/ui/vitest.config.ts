@@ -35,7 +35,11 @@ export default defineConfig({
             enabled: true,
             headless: true,
             provider: playwright({
-              launchOptions: process.env.CHROME ? { executablePath: process.env.CHROME } : {},
+              /** Without a usable GPU (the nightly image), Chromium's GPU process crashes and the page can hang. */
+              launchOptions: {
+                args: ['--disable-gpu'],
+                ...(process.env.CHROME && { executablePath: process.env.CHROME }),
+              },
             }),
             instances: [{ browser: 'chromium' }],
           },

@@ -152,6 +152,8 @@ export class GameServerProcess {
     child.on('message', (message: RunnerMessage) => this._onMessage(message));
     this._exited = new Promise((resolve) => {
       child.on('error', (error) => {
+        /** A started process also errors on a write it exits before reading: `exit` has its code. */
+        if (child.pid !== undefined) return;
         this._log('stderr', `Could not start the game server: ${error.message}`);
         this._setState('exited', null);
         resolve(null);
